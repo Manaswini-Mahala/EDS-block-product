@@ -1,0 +1,190 @@
+.ai-product-recommendation {
+  --recommendation-ink: #21093d;
+  --recommendation-accent: #8500df;
+  --recommendation-border: #9950d6;
+
+  box-sizing: border-box;
+  min-width: 0;
+  border-radius: 8px;
+  padding: 16px 20px;
+  background: linear-gradient(105deg, #ecd3ff, #e8dcff 55%, #dfd0ff);
+  color: var(--recommendation-ink);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ai-product-recommendation .ai-product-recommendation-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.ai-product-recommendation .ai-product-recommendation-heading :is(h1, h2, h3, h4, h5, h6) {
+  min-width: 0;
+  margin: 0;
+  color: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+
+.ai-product-recommendation :is(.ai-product-recommendation-sparkles, .ai-product-recommendation-wand) {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--recommendation-accent);
+}
+
+.ai-product-recommendation .ai-product-recommendation-sparkles::before,
+.ai-product-recommendation .ai-product-recommendation-sparkles::after,
+.ai-product-recommendation .ai-product-recommendation-wand::after {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: currentcolor;
+  clip-path: polygon(50% 0, 63% 37%, 100% 50%, 63% 63%, 50% 100%, 37% 63%, 0 50%, 37% 37%);
+  content: '';
+}
+
+.ai-product-recommendation .ai-product-recommendation-sparkles::before {
+  top: 0;
+  right: 0;
+}
+
+.ai-product-recommendation .ai-product-recommendation-sparkles::after {
+  bottom: 0;
+  left: 0;
+  width: 9px;
+  height: 9px;
+}
+
+.ai-product-recommendation .ai-product-recommendation-wand::before {
+  position: absolute;
+  bottom: 2px;
+  left: 8px;
+  box-sizing: border-box;
+  width: 6px;
+  height: 18px;
+  border: 2px solid currentcolor;
+  border-radius: 2px;
+  transform: rotate(40deg);
+  content: '';
+}
+
+.ai-product-recommendation .ai-product-recommendation-wand::after {
+  top: 0;
+  right: 0;
+  width: 10px;
+  height: 10px;
+}
+
+.ai-product-recommendation .ai-product-recommendation-layout,
+.ai-product-recommendation .ai-product-recommendation-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.ai-product-recommendation .ai-product-recommendation-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  border: 1px solid var(--recommendation-border);
+  border-radius: 6px;
+  padding-inline: 10px;
+  background: #fff;
+}
+
+.ai-product-recommendation input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  border: 0;
+  padding: 8px 0;
+  background: transparent;
+  color: var(--recommendation-ink);
+  font: inherit;
+  outline: none;
+}
+
+.ai-product-recommendation input::placeholder {
+  color: #4a3264;
+  opacity: 1;
+}
+
+.ai-product-recommendation .ai-product-recommendation-action {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid var(--recommendation-accent);
+  border-radius: 6px;
+  padding: 10px 20px;
+  background: var(--recommendation-accent);
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+
+.ai-product-recommendation .ai-product-recommendation-field:has(input:focus-visible),
+.ai-product-recommendation button:focus-visible {
+  outline: 3px solid var(--recommendation-accent);
+  outline-offset: 3px;
+}
+
+.ai-product-recommendation .ai-product-recommendation-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.ai-product-recommendation .ai-product-recommendation-suggestions p {
+  margin: 0;
+}
+
+.ai-product-recommendation .ai-product-recommendation-suggestions ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-product-recommendation .ai-product-recommendation-suggestions li {
+  box-sizing: border-box;
+  max-width: 100%;
+  border: 1px solid #d9baff;
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: #ffffff9c;
+}
+
+@media (width >= 600px) {
+  .ai-product-recommendation .ai-product-recommendation-controls:has(input):has(button) {
+    grid-template-columns: minmax(0, 1fr) minmax(100px, 180px);
+  }
+}
+
+@media (width >= 1100px) {
+  .ai-product-recommendation .ai-product-recommendation-layout:has(.ai-product-recommendation-controls):has(.ai-product-recommendation-suggestions) {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 24px;
+  }
+}

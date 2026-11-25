@@ -2,17 +2,129 @@
   {
     "id": "P001",
     "name": "Pro Laptop",
-    "brand": "TechPro",
+    "brand": "",
     "category": "Laptop",
     "price": 75000,
     "rating": 4.5,
     "availability": true,
     "image": "/images/pro-laptop.webp",
-    "description": "High-performance laptop for developers.",
+    "description": "High-performance laptop for developers and professionals.",
     "specifications": {
       "processor": "Intel i7",
       "ram": "16GB",
       "storage": "512GB SSD"
+    }
+  },
+  {
+    "id": "P002",
+    "name": "EliteBook 840",
+    "brand": "HCL",
+    "category": "Laptop",
+    "price": 65000,
+    "rating": 4.3,
+    "availability": true,
+    "image": "/images/elitebook-840.webp",
+    "description": "Reliable business laptop designed for productivity and everyday professional use.",
+    "specifications": {
+      "processor": "Intel i5",
+      "ram": "16GB",
+      "storage": "512GB SSD"
+    }
+  },
+  {
+    "id": "P003",
+    "name": "MacBook Air M3",
+    "brand": "Apple",
+    "category": "Laptop",
+    "price": 114900,
+    "rating": 4.8,
+    "availability": true,
+    "image": "/images/macbook-air-m3.webp",
+    "description": "Lightweight laptop with exceptional battery life and powerful performance for creative professionals.",
+    "specifications": {
+      "processor": "Apple M3",
+      "ram": "16GB",
+      "storage": "512GB SSD"
+    }
+  },
+  {
+    "id": "P004",
+    "name": "ThinkPad E14",
+    "brand": "Lenovo",
+    "category": "Laptop",
+    "price": 58990,
+    "rating": 4.4,
+    "availability": true,
+    "image": "/images/thinkpad-e14.webp",
+    "description": "Durable business laptop with a comfortable keyboard and dependable performance.",
+    "specifications": {
+      "processor": "Intel i5",
+      "ram": "8GB",
+      "storage": "512GB SSD"
+    }
+  },
+  {
+    "id": "P005",
+    "name": "Vivobook 15",
+    "brand": "ASUS",
+    "category": "Laptop",
+    "price": 42990,
+    "rating": 4.2,
+    "availability": true,
+    "image": "/images/vivobook-15.webp",
+    "description": "Affordable everyday laptop ideal for students, browsing, office work, and entertainment.",
+    "specifications": {
+      "processor": "AMD Ryzen 5",
+      "ram": "8GB",
+      "storage": "512GB SSD"
+    }
+  },
+  {
+    "id": "P006",
+    "name": "Pavilion Plus 14",
+    "brand": "HP",
+    "category": "Laptop",
+    "price": 79990,
+    "rating": 4.6,
+    "availability": true,
+    "image": "/images/pavilion-plus-14.webp",
+    "description": "Premium laptop with a vibrant display and powerful performance for multitasking.",
+    "specifications": {
+      "processor": "Intel i7",
+      "ram": "16GB",
+      "storage": "1TB SSD"
+    }
+  },
+  {
+    "id": "P007",
+    "name": "Inspiron 15",
+    "brand": "Dell",
+    "category": "Laptop",
+    "price": 54990,
+    "rating": 4.1,
+    "availability": false,
+    "image": "/images/inspiron-15.webp",
+    "description": "Versatile laptop for everyday computing, productivity, and home use.",
+    "specifications": {
+      "processor": "Intel i5",
+      "ram": "8GB",
+      "storage": "256GB SSD"
+    }
+  },
+  {
+    "id": "P008",
+    "name": "Legion Slim 5",
+    "brand": "Lenovo",
+    "category": "Laptop",
+    "price": 99990,
+    "rating": 4.7,
+    "availability": true,
+    "image": "/images/legion-slim-5.webp",
+    "description": "High-performance gaming laptop built for demanding workloads, gaming, and content creation.",
+    "specifications": {
+      "processor": "AMD Ryzen 7",
+      "ram": "16GB",
+      "storage": "1TB SSD"
     }
   }
 ]

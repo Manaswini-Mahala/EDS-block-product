@@ -18,6 +18,26 @@
   --text-color: #131313;
   --link-color: #3b63fb;
   --link-hover-color: #1d3ecf;
+  --product-ink: #21093d;
+  --product-muted: #4a3264;
+  --product-accent: #8500df;
+  --product-accent-hover: #6400bc;
+  --product-border: #9950d6;
+  --product-divider: #d9baff;
+  --product-surface: #fff;
+  --product-surface-soft: #ecd3ff;
+  --product-surface-selected: #dfd0ff;
+  --product-error: #93362c;
+  --product-radius: 8px;
+  --product-control-radius: 6px;
+  --product-control-height: 44px;
+  --product-font-size: 14px;
+  --product-title-size: 20px;
+  --product-space-xs: 8px;
+  --product-space-s: 12px;
+  --product-space-m: 16px;
+  --product-space-l: 24px;
+  --product-focus-ring: 3px solid var(--product-accent);
 
   /* fonts */
   --body-font-family: roboto, roboto-fallback, sans-serif;
