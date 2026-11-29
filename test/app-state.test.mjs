@@ -1,3 +1,4 @@
+/* eslint-env node, es2021 */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -5,9 +6,21 @@ import { SourceTextModule } from 'node:vm';
 
 const stateUrl = new URL('../scripts/state/app-state.js', import.meta.url);
 const serviceUrl = new URL('../scripts/services/product-service.js', import.meta.url);
-const [stateSource, serviceSource] = await Promise.all([
-  readFile(stateUrl, 'utf8'), readFile(serviceUrl, 'utf8'),
-]);
+const readerUrl = new URL('../scripts/config/product-source.js', import.meta.url);
+const resolverUrl = new URL('../scripts/services/product-service-resolver.js', import.meta.url);
+const implementationUrl = new URL(`${resolverUrl.href}?implementation`);
+const preferenceUrl = new URL('../scripts/services/currency-preference-service.js', import.meta.url);
+const preferenceImplementationUrl = new URL(`${preferenceUrl.href}?implementation`);
+const dependencyUrls = [stateUrl, serviceUrl, resolverUrl,
+  new URL('../scripts/services/local-product-adapter.js', import.meta.url),
+  new URL('../scripts/services/dummyjson-product-service.js', import.meta.url),
+  new URL('../scripts/services/product-normalizer.js', import.meta.url),
+  new URL('../scripts/config/product-discovery.js', import.meta.url),
+  new URL('../scripts/config/currency.js', import.meta.url),
+  new URL('../scripts/utils/custom-metadata.js', import.meta.url), preferenceUrl];
+const moduleSources = new Map(await Promise.all(dependencyUrls.map(async (url) => [
+  url.href, await readFile(url, 'utf8'),
+])));
 const catalogue = [
   {
     id: 'P001', name: 'First', brand: 'Brand A', category: 'Laptop', price: 300, specifications: { ram: '16GB' },
@@ -19,21 +32,115 @@ const catalogue = [
   { id: 'P004', name: 'Fourth', price: 400 },
 ];
 
-async function createStore(context, fetchImplementation = async () => ({
-  ok: true, json: async () => structuredClone(catalogue),
-})) {
+const apiCatalogue = catalogue.map((product, index) => ({
+  id: index + 1,
+  title: product.name,
+  brand: product.brand,
+  category: product.category,
+  price: product.price,
+  stock: index,
+  sku: `SKU-${index + 1}`,
+}));
+
+function apiResponse(products = apiCatalogue, overrides = {}) {
+  return {
+    ok: true,
+    json: async () => ({
+      products, total: products.length, skip: 0, limit: products.length, ...overrides,
+    }),
+  };
+}
+
+async function createStore(context, fetchImplementation = async (url) => (
+  url.hostname === 'dummyjson.com' ? apiResponse()
+    : { ok: true, json: async () => structuredClone(catalogue) }
+), metadata = { count: 0, value: '' }, preference = {}) {
   const fetchMock = context.mock.method(globalThis, 'fetch', fetchImplementation);
-  const serviceModule = new SourceTextModule(serviceSource, {
-    identifier: serviceUrl.href,
-    initializeImportMeta(meta) { meta.url = serviceUrl.href; },
-  });
-  const stateModule = new SourceTextModule(stateSource, { identifier: stateUrl.href });
-  await stateModule.link((specifier) => {
-    assert.equal(new URL(specifier, stateUrl).href, serviceUrl.href);
-    return serviceModule;
-  });
+  const sources = new Map(moduleSources);
+  sources.set(preferenceImplementationUrl.href, sources.get(preferenceUrl.href));
+  sources.set(preferenceUrl.href, `
+    import createPreference from './currency-preference-service.js?implementation';
+    export const values = new Map(${JSON.stringify(preference.saved
+    ? [['product-discovery.currency', preference.saved]] : [])});
+    export const calls = { access: 0, getItem: 0, setItem: 0, removeItem: 0, metadata: 0 };
+    export let failure = ${JSON.stringify(preference.failure || '')};
+    export let metadata = ${JSON.stringify(preference.metadata || { count: 0, value: '' })};
+    export function setFailure(value) { failure = value; }
+    export function setDefault(value) { metadata = value; }
+    function check(operation) {
+      calls[operation] += 1;
+      if (failure === operation) throw new Error('Storage unavailable');
+    }
+    export default function createService() {
+      return createPreference({
+        readDefault() { calls.metadata += 1; return metadata; },
+        getStorage() {
+          check('access');
+          return {
+            getItem(key) { check('getItem'); return values.get(key) ?? null; },
+            setItem(key, value) { check('setItem'); values.set(key, value); },
+            removeItem(key) { check('removeItem'); values.delete(key); },
+          };
+        },
+      });
+    }
+  `);
+  sources.set(implementationUrl.href, sources.get(resolverUrl.href));
+  sources.set(resolverUrl.href, `
+    import createResolver from './product-service-resolver.js?implementation';
+    export let constructions = 0;
+    export let instance;
+    export default function createServiceResolver(readSource) {
+      constructions += 1;
+      instance = createResolver(readSource);
+      return instance;
+    }
+  `);
+  sources.set(readerUrl.href, `
+    export let reads = 0;
+    export let metadata = ${JSON.stringify(metadata)};
+    let failed = false;
+    let failure;
+    export function setMetadata(value) { metadata = value; }
+    export function failWith(value) { failed = true; failure = value; }
+    export default function readSource() {
+      reads += 1;
+      if (failed) throw failure;
+      return metadata;
+    }
+  `);
+  const modules = new Map([...sources].map(([identifier, source]) => [identifier,
+    new SourceTextModule(source, {
+      identifier,
+      initializeImportMeta(meta) { meta.url = identifier; },
+    }),
+  ]));
+  const link = (specifier, referencingModule) => {
+    const dependency = modules.get(new URL(specifier, referencingModule.identifier).href);
+    assert.ok(dependency, `Unexpected module dependency: ${specifier}`);
+    return dependency;
+  };
+  const stateModule = modules.get(stateUrl.href);
+  await stateModule.link(link);
   await stateModule.evaluate();
-  return { store: stateModule.namespace, service: serviceModule.namespace, fetchMock };
+  return {
+    store: stateModule.namespace,
+    service: modules.get(serviceUrl.href).namespace,
+    resolver: modules.get(resolverUrl.href).namespace,
+    reader: modules.get(readerUrl.href).namespace,
+    preference: modules.get(preferenceUrl.href).namespace,
+    fetchMock,
+    async importTwice() {
+      const importer = new SourceTextModule(`
+        import * as first from '${stateUrl.href}';
+        import * as second from '${stateUrl.href}';
+        export { first, second };
+      `);
+      await importer.link(link);
+      await importer.evaluate();
+      return importer.namespace;
+    },
+  };
 }
 
 test('starts with an immutable idle snapshot and the agreed defaults without fetching', async (context) => {
@@ -50,6 +157,8 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
     sort: 'price-asc',
     comparisonIds: [],
     comparisonLimit: 3,
+    selectedCurrency: 'USD',
+    currencySource: 'fallback',
   });
   assert.ok(Object.isFrozen(store.getState()));
   assert.ok(Object.isFrozen(store.getState().products));
@@ -59,14 +168,160 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
   assert.equal(fetchMock.mock.callCount(), 0);
 });
 
-test('initializes through the real Product Service and reuses its immutable catalogue', async (context) => {
-  const { store, service, fetchMock } = await createStore(context);
+test('explicit USD is distinct from fallback and clearing restores default provenance', async (context) => {
+  const { store } = await createStore(context);
+  assert.equal(store.getState().currencySource, 'fallback');
+  const visitor = store.setCurrency('USD');
+  assert.equal(visitor.currencySource, 'visitor');
+  assert.equal(store.setCurrency('USD'), visitor);
+  assert.equal(store.clearCurrencyPreference().currencySource, 'fallback');
+});
+
+test('currency preference is resolved in loading, without import-time browser reads', async (context) => {
+  const { store, preference, fetchMock } = await createStore(context, undefined, undefined, {
+    saved: 'INR', metadata: { count: 1, value: 'EUR' },
+  });
+  assert.deepEqual(preference.calls, {
+    access: 0, getItem: 0, setItem: 0, removeItem: 0, metadata: 0,
+  });
+  const snapshots = [];
+  let reentrant;
+  store.subscribe((snapshot) => {
+    snapshots.push([snapshot.status, snapshot.selectedCurrency]);
+    if (snapshot.status === 'loading') reentrant = store.initialize();
+  });
+  const request = store.initialize();
+  assert.equal(request, reentrant);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(store.getState().selectedCurrency, 'INR');
+  await request;
+  await store.initialize();
+  assert.deepEqual(snapshots, [['idle', 'USD'], ['loading', 'INR'], ['ready', 'INR']]);
+  assert.equal(preference.calls.getItem, 1);
+  assert.equal(preference.calls.metadata, 0);
+});
+
+test(
+  'currency commands before initialization preserve selection and suppress no-op notifications',
+  async (context) => {
+    const { store, preference, fetchMock } = await createStore(context, undefined, undefined, {
+      saved: 'INR', metadata: { count: 1, value: 'EUR' },
+    });
+    const listener = context.mock.fn();
+    store.subscribe(listener);
+    const initial = store.getState();
+    assert.throws(() => store.setCurrency('JPY'), { code: 'INVALID_DATA' });
+    assert.equal(store.getState(), initial);
+    assert.equal(preference.calls.access, 0);
+    assert.equal(listener.mock.callCount(), 1);
+    const changed = store.setCurrency('GBP');
+    assert.equal(changed, store.getState());
+    assert.equal(changed.status, 'idle');
+    assert.equal(changed.products, initial.products);
+    assert.equal(store.setCurrency('GBP'), changed);
+    assert.equal(listener.mock.callCount(), 2);
+    assert.equal(fetchMock.mock.callCount(), 0);
+    assert.equal((await store.initialize()).selectedCurrency, 'GBP');
+    assert.equal(preference.calls.getItem, 0);
+    assert.equal(preference.calls.metadata, 0);
+    const cleared = store.clearCurrencyPreference();
+    assert.equal(cleared.selectedCurrency, 'EUR');
+    assert.equal(store.clearCurrencyPreference(), cleared);
+    assert.equal(preference.values.has('product-discovery.currency'), false);
+    assert.equal(fetchMock.mock.callCount(), 1);
+  },
+);
+
+test(
+  'failed writes and clearing remain session-local before and during initialization',
+  async (context) => {
+    let complete;
+    const {
+      store, preference, fetchMock,
+    } = await createStore(context, () => new Promise((resolve) => {
+      complete = resolve;
+    }), undefined, { saved: 'INR', metadata: { count: 1, value: 'EUR' }, failure: 'setItem' });
+    assert.equal(store.setCurrency('GBP').selectedCurrency, 'GBP');
+    const request = store.initialize();
+    assert.equal(store.getState().selectedCurrency, 'GBP');
+    assert.equal(store.setCurrency('USD').selectedCurrency, 'USD');
+    preference.setFailure('removeItem');
+    assert.equal(store.clearCurrencyPreference().selectedCurrency, 'EUR');
+    assert.equal(preference.values.get('product-discovery.currency'), 'INR');
+    complete({ ok: true, json: async () => structuredClone(catalogue) });
+    assert.equal((await request).selectedCurrency, 'EUR');
+    assert.equal((await store.initialize()).selectedCurrency, 'EUR');
+    assert.equal(preference.calls.getItem, 0);
+    assert.equal(fetchMock.mock.callCount(), 1);
+    assert.equal(store.getState().error, null);
+  },
+);
+
+test('currency survives product failures, retries, and unrelated mutations', async (context) => {
+  let fail = true;
+  const { store, preference } = await createStore(context, async () => {
+    if (fail) throw Error('Offline');
+    return { ok: true, json: async () => structuredClone(catalogue) };
+  }, undefined, { metadata: { count: 1, value: 'EUR' }, failure: 'getItem' });
+  await assert.rejects(store.initialize());
+  const failure = store.getState().error;
+  preference.setFailure('access');
+  store.setCurrency('INR');
+  assert.equal(store.getState().status, 'error');
+  assert.equal(store.getState().error, failure);
+  fail = false;
+  await store.initialize();
+  store.applyFilters({ searchQuery: 'First' });
+  store.setSort('name-desc');
+  store.setComparisonSelected('P001', true);
+  const before = store.getState();
+  const selected = store.setCurrency('GBP');
+  Object.keys(before).filter((name) => name !== 'selectedCurrency').forEach((name) => {
+    assert.equal(selected[name], before[name]);
+  });
+  store.clearFilters();
+  store.clearComparison();
+  assert.equal(store.getState().selectedCurrency, 'GBP');
+  assert.equal(store.getState().error, null);
+  assert.equal(preference.calls.getItem, 1);
+});
+
+test(
+  'clearing before initialization and reentrant currency changes retain the latest selection',
+  async (context) => {
+    const { store, preference } = await createStore(context, undefined, undefined, {
+      saved: 'INR', metadata: { count: 1, value: 'EUR' }, failure: 'removeItem',
+    });
+    assert.equal(store.clearCurrencyPreference().selectedCurrency, 'EUR');
+    const seen = [];
+    store.subscribe((snapshot) => {
+      seen.push(snapshot.selectedCurrency);
+      if (snapshot.status === 'loading' && snapshot.selectedCurrency === 'EUR') {
+        store.setCurrency('GBP');
+      }
+    });
+    assert.equal((await store.initialize()).selectedCurrency, 'GBP');
+    assert.deepEqual(seen, ['EUR', 'EUR', 'GBP', 'GBP']);
+    assert.equal(preference.calls.getItem, 0);
+    assert.equal(preference.calls.metadata, 1);
+  },
+);
+
+test('initializes through the selected service and reuses normalized products', async (context) => {
+  const {
+    store, service, resolver, reader, fetchMock,
+  } = await createStore(context);
   const statuses = [];
   store.subscribe((snapshot) => statuses.push(snapshot.status));
   const ready = await store.initialize();
   assert.equal(ready, store.getState());
-  assert.equal(ready.products, await service.getAllProducts());
-  assert.deepEqual(ready.products, catalogue);
+  assert.equal(ready.products, await resolver.instance.getService().loadProducts());
+  assert.notEqual(ready.products, await service.getAllProducts());
+  assert.deepEqual(ready.products, catalogue.map((product) => ({
+    ...product, sourceCurrency: 'USD',
+  })));
+  assert.equal(resolver.constructions, 1);
+  assert.equal(reader.reads, 1);
   assert.deepEqual(statuses, ['idle', 'loading', 'ready']);
   assert.equal(ready.error, null);
   assert.equal(fetchMock.mock.callCount(), 1);
@@ -452,10 +707,216 @@ test('state snapshots and nested arrays cannot be mutated', async (context) => {
   assert.deepEqual(initial.comparisonIds, []);
 });
 
-test('independent imports of the same URL share one state instance', async () => {
-  const first = await import(stateUrl.href);
-  const second = await import(new URL('../scripts/state/app-state.js', import.meta.url).href);
+test('independent imports of the same URL share one state instance', async (context) => {
+  const { importTwice } = await createStore(context);
+  const { first, second } = await importTwice();
   assert.equal(first, second);
   const snapshot = first.setSort('name-asc');
   assert.equal(second.getState(), snapshot);
+});
+
+function runCases(context, values, callback) {
+  return values.reduce((previous, value, index) => previous.then(() => context.test(
+    `case ${index + 1}`,
+    (nestedContext) => callback(nestedContext, value),
+  )), Promise.resolve());
+}
+
+test('each source shares one lazy resolver, service, and concurrent initial request', async (context) => {
+  await runCases(context, [
+    { count: 0, value: '' }, { count: 1, value: 'local' }, { count: 1, value: 'dummyjson' },
+  ], async (nestedContext, metadata) => {
+    let finish;
+    const {
+      store, reader, resolver, fetchMock,
+    } = await createStore(nestedContext, () => new Promise((resolve) => {
+      finish = resolve;
+    }), metadata);
+    assert.equal(resolver.constructions, 1);
+    assert.equal(reader.reads, 0);
+    assert.equal(fetchMock.mock.callCount(), 0);
+    let reentrant;
+    store.subscribe((snapshot) => {
+      if (snapshot.status === 'loading') reentrant = store.initialize();
+    });
+    store.applyFilters({ searchQuery: 'First' });
+    store.setSort('name-desc');
+    const first = store.initialize();
+    assert.equal(store.getState().status, 'loading');
+    assert.equal(store.initialize(), first);
+    assert.equal(reentrant, first);
+    assert.equal(fetchMock.mock.callCount(), 1);
+    const selected = resolver.instance.getService();
+    const [url] = fetchMock.mock.calls[0].arguments;
+    if (metadata.value === 'dummyjson') {
+      assert.equal(url.href, 'https://dummyjson.com/products?limit=0&skip=0');
+      finish(apiResponse());
+    } else {
+      assert.equal(url.href, new URL('../data/products.json', import.meta.url).href);
+      finish({ ok: true, json: async () => structuredClone(catalogue) });
+    }
+    const ready = await first;
+    assert.equal(ready.products, await selected.loadProducts());
+    assert.ok(ready.products.every((product) => product.sourceCurrency === 'USD'));
+    assert.ok(Object.isFrozen(ready.products));
+    assert.ok(Object.isFrozen(ready.products[0]));
+    assert.equal(ready.searchQuery, 'First');
+    assert.equal(ready.sort, 'name-desc');
+    store.setComparisonSelected(ready.products[0].id, true);
+    const { comparisonIds } = store.getState();
+    store.clearFilters();
+    const latest = await store.initialize();
+    assert.equal(latest, store.getState());
+    assert.equal(latest.products, ready.products);
+    assert.equal(latest.comparisonIds, comparisonIds);
+    assert.equal(resolver.instance.getService(), selected);
+    assert.equal(resolver.constructions, 1);
+    assert.equal(reader.reads, 1);
+    assert.equal(fetchMock.mock.callCount(), 1);
+  });
+});
+
+test('invalid metadata enters loading/error and retains selection failures without fetching', async (context) => {
+  await runCases(context, [
+    { count: 1, value: '' }, { count: 1, value: ' ' },
+    { count: 1, value: ' local' }, { count: 1, value: 'local ' },
+    { count: 1, value: 'DummyJSON' }, { count: 1, value: 'unknown' },
+    { count: 2, value: 'local, local' }, { count: 2, value: 'local, dummyjson' },
+  ], async (nestedContext, metadata) => {
+    const {
+      store, reader, resolver, fetchMock, service,
+    } = await createStore(nestedContext, undefined, metadata);
+    const statuses = [];
+    let reentrant;
+    store.subscribe((snapshot) => {
+      statuses.push(snapshot.status);
+      if (snapshot.status === 'loading') reentrant = store.initialize();
+    });
+    const first = store.initialize();
+    assert.equal(store.getState().status, 'loading');
+    assert.equal(first, reentrant);
+    assert.equal(store.initialize(), first);
+    let failure;
+    await assert.rejects(first, (error) => {
+      failure = error;
+      return error instanceof service.ProductServiceError && error.code === 'INVALID_DATA';
+    });
+    assert.deepEqual(store.getState().error, {
+      code: 'INVALID_DATA', message: failure.message, status: null,
+    });
+    assert.ok(Object.isFrozen(store.getState().error));
+    reader.setMetadata({ count: 1, value: 'dummyjson' });
+    await assert.rejects(store.initialize(), (error) => error === failure);
+    assert.deepEqual(statuses, ['idle', 'loading', 'error', 'loading', 'error']);
+    assert.equal(reader.reads, 1);
+    assert.equal(resolver.constructions, 1);
+    assert.equal(fetchMock.mock.callCount(), 0);
+  });
+});
+
+test('unexpected reader exceptions have safe snapshots and retain original rejections', async (context) => {
+  await runCases(
+    context,
+    [new Error('Private reader detail'), null, undefined, 'private'],
+    async (nestedContext, failure) => {
+      const { store, reader, fetchMock } = await createStore(nestedContext);
+      reader.failWith(failure);
+      await assert.rejects(store.initialize(), (error) => error === failure);
+      const snapshot = store.getState();
+      assert.deepEqual(snapshot.error, {
+        code: 'INVALID_DATA',
+        message: 'Unable to resolve or load the product catalogue.',
+        status: null,
+      });
+      assert.ok(Object.isFrozen(snapshot.error));
+      await assert.rejects(store.initialize(), (error) => error === failure);
+      assert.equal(reader.reads, 1);
+      assert.equal(fetchMock.mock.callCount(), 0);
+    },
+  );
+});
+
+test('synchronous service errors enter the same lifecycle and permit explicit retry', async (context) => {
+  const {
+    store, resolver, service, fetchMock,
+  } = await createStore(context);
+  const selected = resolver.instance.getService();
+  const failure = new service.ProductServiceError('NETWORK_ERROR', 'Synchronous failure');
+  const loading = context.mock.method(selected, 'loadProducts', () => { throw failure; });
+  const pending = store.initialize();
+  assert.equal(store.getState().status, 'loading');
+  await assert.rejects(pending, (error) => error === failure);
+  assert.equal(store.getState().error.code, 'NETWORK_ERROR');
+  assert.equal(fetchMock.mock.callCount(), 0);
+  loading.mock.restore();
+  await store.initialize();
+  assert.equal(resolver.instance.getService(), selected);
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test('DummyJSON failures retry the same service without local fallback or state resets', async (context) => {
+  await runCases(context, [
+    ['NETWORK_ERROR', async () => { throw new Error('Offline'); }],
+    ['HTTP_ERROR', async () => ({ ok: false, status: 503 })],
+    ['INVALID_JSON', async () => ({ ok: true, json: async () => { throw new Error('JSON'); } })],
+    ['INVALID_DATA', async () => apiResponse(apiCatalogue, { total: 5 })],
+  ], async (nestedContext, [code, implementation]) => {
+    const {
+      store, reader, resolver, fetchMock,
+    } = await createStore(nestedContext, implementation, { count: 1, value: 'dummyjson' });
+    store.applyFilters({ searchQuery: 'First', selectedBrands: ['Brand A'], minPrice: 0 });
+    store.setSort('rating-desc');
+    await assert.rejects(store.initialize(), { code });
+    const selected = resolver.instance.getService();
+    assert.equal(store.getState().status, 'error');
+    assert.equal(store.getState().error.code, code);
+    assert.equal(fetchMock.mock.callCount(), 1);
+    reader.setMetadata({ count: 1, value: 'local' });
+    fetchMock.mock.mockImplementation(async () => apiResponse());
+    await store.initialize();
+    assert.equal(resolver.instance.getService(), selected);
+    assert.equal(reader.reads, 1);
+    assert.equal(store.getState().searchQuery, 'First');
+    assert.deepEqual(store.getState().selectedBrands, ['Brand A']);
+    assert.equal(store.getState().minPrice, 0);
+    assert.equal(store.getState().sort, 'rating-desc');
+    assert.equal(store.getState().products[0].id, '1');
+    assert.equal(store.getState().products[0].availability, false);
+    assert.equal(store.getState().products[0].specifications.SKU, 'SKU-1');
+    assert.equal(fetchMock.mock.callCount(), 2);
+    assert.ok(fetchMock.mock.calls.every(({ arguments: args }) => (
+      args[0].hostname === 'dummyjson.com'
+    )));
+  });
+});
+
+test('normalized local state omits nulls/extensions and preserves media, zero, and false', async (context) => {
+  const records = [{
+    id: 'local',
+    name: 'Local',
+    brand: null,
+    price: 0,
+    rating: 0,
+    availability: false,
+    image: './photo.png',
+    specifications: { RAM: '16GB' },
+    metadata: { ignored: true },
+  }];
+  const { store } = await createStore(context, async () => ({
+    ok: true, json: async () => records,
+  }));
+  const { products } = await store.initialize();
+  assert.deepEqual(products, [{
+    id: 'local',
+    name: 'Local',
+    sourceCurrency: 'USD',
+    price: 0,
+    rating: 0,
+    availability: false,
+    image: new URL('../data/photo.png', import.meta.url).href,
+    specifications: { RAM: '16GB' },
+  }]);
+  assert.notEqual(products[0], records[0]);
+  assert.notEqual(products[0].specifications, records[0].specifications);
+  assert.ok(Object.isFrozen(products[0].specifications));
 });

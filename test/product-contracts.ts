@@ -1,9 +1,10 @@
 import productDiscoveryConfig from '../scripts/config/product-discovery.js';
+import currencyConfig, { supportedCurrencies } from '../scripts/config/currency.js';
 import * as productService from '../scripts/services/product-service.js';
 import type { CatalogueProduct, Product, DummyJSONProduct, DummyJSONResponse } from '../scripts/models/product';
-import type { Currency, ExchangeRate, Money, PricingSnapshot } from '../scripts/models/currency';
+import type { Currency, CurrencyCode, CurrencyDefinition, ExchangeRate, Money, PricingSnapshot } from '../scripts/models/currency';
 import type { ProductDiscoveryConfig, ProductDiscoveryState } from '../scripts/models/product-discovery';
-import type { ProductServiceContract, NormalizedProductServiceContract, CurrencyServiceContract } from '../scripts/models/services';
+import type { ProductServiceContract, NormalizedProductServiceContract, CurrencyServiceContract, ProductPricingServiceContract } from '../scripts/models/services';
 
 const configuration: ProductDiscoveryConfig = productDiscoveryConfig;
 const currentService: ProductServiceContract = productService;
@@ -17,23 +18,55 @@ const normalizedProduct: Product = { id: '1', name: 'API product', sourceCurrenc
 const apiProduct: DummyJSONProduct = { id: 1, title: 'API product' };
 const response: DummyJSONResponse = { products: [apiProduct], total: 1, skip: 0, limit: 30 };
 const currency: Currency = { code: 'USD', fractionDigits: 2 };
+const currencyCodes: readonly CurrencyCode[] = ['USD', 'INR', 'EUR', 'GBP'];
+const currencyDefinitions: readonly CurrencyDefinition[] = supportedCurrencies;
+const currencyDefinition: CurrencyDefinition = {
+  code: 'USD', fractionDigits: 2, displayName: 'US Dollar', symbol: '$',
+};
+const compatibleCurrency: Currency = currencyDefinition;
+const canonicalCurrency: CurrencyCode = currencyConfig.canonicalCurrency;
+const fallbackCurrency: CurrencyCode = currencyConfig.fallbackCurrency;
 const money: Money = { currency: 'USD', minorUnits: 999, fractionDigits: 2 };
 
 declare const quote: ExchangeRate;
 declare const currencyService: CurrencyServiceContract;
 declare const normalizedService: NormalizedProductServiceContract;
+declare const productPricing: ProductPricingServiceContract;
+
+const listingPrice: string | null = productPricing.formatPrice(normalizedProduct.id, 'en');
+const comparisonPrice: string | null = productPricing.formatPrice(normalizedProduct.id, 'en');
+const filterThreshold: string | null = productPricing.formatUsd(300, 'en');
+const unsubscribePricing: () => void = productPricing.subscribe(snapshot => {
+  const amount: Money | undefined = snapshot.amounts[normalizedProduct.id];
+  if (snapshot.status === 'ready') {
+    const actualCurrency: CurrencyCode = snapshot.quote.target;
+  }
+});
+// @ts-expect-error Derived prices cannot replace canonical source prices.
+productPricing.getSnapshot().amounts[normalizedProduct.id] = money;
+// @ts-expect-error The block pricing lookup accepts a product ID, not a source price.
+productPricing.formatPrice(300);
 
 const pricing: PricingSnapshot = {
   status: 'ready', targetCurrency: 'INR', quote, error: null, revision: 1,
 };
 const converted: Money = currencyService.convertAmount(9.99, quote);
+const formatted: string = currencyService.formatMoney(converted, 'en-IN');
 const requestedRate: Promise<ExchangeRate> = currencyService.getRate('USD', 'INR');
 const requestedProducts: Promise<readonly Product[]> = normalizedService.loadProducts();
 const state: ProductDiscoveryState = {
   products: [normalizedProduct], status: 'ready', error: null, searchQuery: '',
   selectedCategories: [], selectedBrands: [], minPrice: null, maxPrice: null,
-  sort: 'price-asc', comparisonIds: [], comparisonLimit: 3,
+  sort: 'price-asc', comparisonIds: [], comparisonLimit: 3, selectedCurrency: 'USD',
+  currencySource: 'visitor',
 };
+const selectedCurrency: CurrencyCode = state.selectedCurrency;
+// @ts-expect-error Currency provenance is readonly.
+state.currencySource = 'fallback';
+// @ts-expect-error Display currency selection is readonly.
+state.selectedCurrency = 'EUR';
+// @ts-expect-error Display currency must be supported.
+const unsupportedSelection: ProductDiscoveryState = { ...state, selectedCurrency: 'JPY' };
 
 function pricingQuote(snapshot: PricingSnapshot): ExchangeRate | null {
   if (snapshot.status === 'ready') {
@@ -82,3 +115,23 @@ const unsupportedSort: ProductDiscoveryState = { ...state, sort: 'availability' 
 state.pricing;
 // @ts-expect-error The current service returns catalogue records, not normalized USD products.
 const prematurelyNormalized: NormalizedProductServiceContract = currentService;
+// @ts-expect-error Only the four supported currency codes are accepted.
+const unsupportedCurrency: CurrencyCode = 'JPY';
+// @ts-expect-error Currency definitions retain the inherited readonly code.
+currencyDefinition.code = 'EUR';
+// @ts-expect-error Currency definitions retain the inherited readonly fraction digits.
+currencyDefinition.fractionDigits = 0;
+// @ts-expect-error Currency display names are readonly.
+currencyDefinition.displayName = 'Changed';
+// @ts-expect-error Currency symbols are readonly.
+currencyDefinition.symbol = '?';
+// @ts-expect-error The supported currency collection is readonly.
+currencyDefinitions.push(currencyDefinition);
+// @ts-expect-error Currency configuration is readonly.
+currencyConfig.canonicalCurrency = 'GBP';
+// @ts-expect-error Existing currency service signatures reject unsupported codes.
+currencyService.getRate('USD', 'JPY');
+// @ts-expect-error Formatting consumes Money, not a raw major-unit price.
+currencyService.formatMoney(9.99);
+// @ts-expect-error Formatting locale is an optional string.
+currencyService.formatMoney(money, 123);

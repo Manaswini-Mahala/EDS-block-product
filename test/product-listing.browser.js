@@ -1,4 +1,13 @@
 const parameters = new URLSearchParams(window.location.search);
+const source = parameters.get('source') || 'local';
+const alpha = source === 'dummyjson' ? '1' : 'alpha';
+const beta = source === 'dummyjson' ? '2' : 'beta';
+const gamma = source === 'dummyjson' ? '3' : 'gamma';
+const delta = source === 'dummyjson' ? '4' : 'delta';
+
+function itemId(index) {
+  return source === 'dummyjson' ? String(index + 1) : `item-${index}`;
+}
 
 function node(tag, text) {
   const result = document.createElement(tag);
@@ -23,23 +32,128 @@ async function waitFor(condition) {
     function check() {
       if (condition()) resolve();
       else if (performance.now() > deadline) reject(new Error('Timed out waiting for fixture'));
-      else requestAnimationFrame(check);
+      else setTimeout(check, 0);
     }
     check();
   });
 }
 
+function stockFor(availability) {
+  if (typeof availability !== 'boolean') return undefined;
+  return availability ? 5 : 0;
+}
+
 async function setup(products, options = {}) {
-  const control = { calls: 0, mode: options.mode || 'success' };
-  window.fetch = async () => {
+  const metadataValues = options.metadataValues === undefined ? [source] : options.metadataValues;
+  document.head.querySelectorAll('meta[name="custom-meta-key"], meta[name="custom-meta-value"]')
+    .forEach((meta) => meta.remove());
+  metadataValues.forEach((value) => {
+    const key = document.createElement('meta');
+    key.name = 'custom-meta-key';
+    key.content = 'product-source';
+    const meta = document.createElement('meta');
+    meta.name = 'custom-meta-value';
+    meta.content = value;
+    document.head.append(key, meta);
+  });
+  (options.currencyMetadataValues || []).forEach((value) => {
+    const key = document.createElement('meta');
+    key.name = 'custom-meta-key';
+    key.content = 'default-currency';
+    const meta = document.createElement('meta');
+    meta.name = 'custom-meta-value';
+    meta.content = value;
+    document.head.append(key, meta);
+  });
+  const currencyControl = {
+    values: new Map(options.savedCurrency === undefined
+      ? [] : [['product-discovery.currency', options.savedCurrency]]),
+    failure: options.storageFailure || '',
+    calls: [],
+  };
+  function checkStorage(operation) {
+    currencyControl.calls.push(operation);
+    if (currencyControl.failure === operation) throw new Error('Storage unavailable');
+  }
+  const currencyStorage = {
+    getItem(key) { checkStorage('getItem'); return currencyControl.values.get(key) ?? null; },
+    setItem(key, value) { checkStorage('setItem'); currencyControl.values.set(key, value); },
+    removeItem(key) { checkStorage('removeItem'); currencyControl.values.delete(key); },
+  };
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() { checkStorage('access'); return currencyStorage; },
+  });
+  const selectedSource = metadataValues.length === 0 ? 'local' : metadataValues[0];
+  const localUrl = new URL('../data/products.json', import.meta.url);
+  const apiUrl = 'https://dummyjson.com/products?limit=0&skip=0';
+  const expectedUrl = selectedSource === 'dummyjson' ? apiUrl : localUrl.href;
+  const control = {
+    calls: 0,
+    mode: options.mode || 'success',
+    requests: [],
+    unexpected: [],
+    expectedUrl,
+    rateCalls: 0,
+    rateMode: options.rateMode || 'success',
+  };
+  const apiProducts = products.map((product) => ({
+    id: Number(product.id),
+    title: product.name,
+    brand: product.brand,
+    category: product.category,
+    description: product.description,
+    price: product.price,
+    rating: product.rating,
+    stock: stockFor(product.availability),
+    thumbnail: product.image?.trim() ? new URL(product.image, localUrl).href : undefined,
+    sku: product.specifications?.SKU,
+    warrantyInformation: product.specifications?.Warranty,
+    shippingInformation: product.specifications?.Shipping,
+    returnPolicy: product.specifications?.['Return policy'],
+    minimumOrderQuantity: product.specifications?.['Minimum order quantity'] === undefined
+      ? undefined : Number(product.specifications['Minimum order quantity']),
+  }));
+  window.fetch = async (input) => {
+    const url = new URL(input, window.location.href).href;
+    if (new URL(url).hostname === 'api.frankfurter.dev') {
+      control.rateCalls += 1;
+      if (control.rateMode === 'error') throw new Error('Rates unavailable');
+      if (control.rateMode === 'pending') {
+        await new Promise((resolve) => { control.finishRates = resolve; });
+      }
+      const date = new Date().toISOString().slice(0, 10);
+      return {
+        ok: true,
+        json: async () => ['INR', 'EUR', 'GBP'].map((quote, index) => ({
+          date, base: 'USD', quote, rate: [90, 0.9, 0.75][index],
+        })),
+      };
+    }
     control.calls += 1;
+    control.requests.push(url);
+    if (url !== expectedUrl) {
+      control.unexpected.push(url);
+      throw new Error(`Unexpected product endpoint: ${url}`);
+    }
     if (control.mode === 'error') throw new Error('Offline');
     if (control.mode === 'http') return { ok: false, status: 503 };
     if (control.mode === 'invalid') return { ok: true, json: async () => ({}) };
+    if (control.mode === 'json') {
+      return { ok: true, json: async () => { throw new Error('Malformed JSON'); } };
+    }
     if (control.mode === 'pending') {
       await new Promise((resolve) => { control.finish = resolve; });
     }
-    return { ok: true, json: async () => structuredClone(products) };
+    return {
+      ok: true,
+      json: async () => structuredClone(selectedSource === 'dummyjson' ? {
+        products: apiProducts,
+        total: apiProducts.length + (control.mode === 'incomplete' ? 1 : 0),
+        skip: 0,
+        limit: apiProducts.length,
+      } : products),
+    };
   };
   const store = await import('../scripts/state/app-state.js');
   const { default: decorate } = await import('../blocks/product-listing/product-listing.js');
@@ -127,10 +241,18 @@ async function setup(products, options = {}) {
     decorateComparison(block);
   }
   const block = options.noListing ? null : mount(options.currency);
+  async function waitForPrices() {
+    await waitFor(() => {
+      const prices = fixtureRoot.querySelectorAll('.product-listing-price, [data-attribute="price"]');
+      return [...prices].every((price) => !price.textContent.includes('Loading price...'));
+    });
+  }
   return {
     block,
     store,
     control,
+    currencyControl,
+    waitForPrices,
     mount,
     decorate,
     context,
@@ -143,7 +265,7 @@ async function setup(products, options = {}) {
 
 const products = [
   {
-    id: 'alpha',
+    id: alpha,
     name: 'Alpha Laptop',
     brand: 'Acme',
     category: 'Computers',
@@ -154,7 +276,7 @@ const products = [
     image: '/favicon.ico',
   },
   {
-    id: 'beta',
+    id: beta,
     name: 'Beta Display',
     brand: 'Acme',
     category: 'Displays',
@@ -164,17 +286,17 @@ const products = [
     availability: false,
   },
   {
-    id: 'gamma', name: 'Gamma Accessory', price: 0, rating: 0,
+    id: gamma, name: 'Gamma Accessory', price: 0, rating: 0,
   },
-  { id: 'delta', name: 'Delta Device', image: '/missing-product-image.png' },
+  { id: delta, name: 'Delta Device', image: '/missing-product-image.png' },
 ];
 
 async function fixture(records = products, options = {}) {
   const frame = node('iframe');
   frame.title = 'Isolated Product Listing test';
-  frame.style.cssText = 'position:fixed;left:-10000px;width:1100px;height:800px';
+  frame.style.cssText = 'position:fixed;left:0;top:0;width:1100px;height:800px';
   const loaded = new Promise((resolve) => { frame.onload = resolve; });
-  frame.src = `${window.location.pathname}?fixture`;
+  frame.src = `${window.location.pathname}?fixture&source=${source}`;
   document.body.append(frame);
   await loaded;
   try {
@@ -197,6 +319,7 @@ function change(select, value) {
 
 async function ready(result) {
   await result.store.initialize();
+  await result.waitForPrices();
   return result;
 }
 
@@ -211,12 +334,141 @@ function authorFields(result, fields) {
 }
 
 const tests = [
+  ['saved currency wins over DA.live default and changes only shared currency state', async (use) => {
+    const result = await use(products, {
+      noListing: true, savedCurrency: 'INR', currencyMetadataValues: ['EUR'],
+    });
+    equal(result.store.getState().selectedCurrency, 'USD');
+    equal(result.currencyControl.calls, []);
+    await ready(result);
+    equal(result.store.getState().selectedCurrency, 'INR');
+    const before = result.store.getState();
+    const changed = result.store.setCurrency('GBP');
+    Object.keys(before).filter((key) => key !== 'selectedCurrency').forEach((key) => {
+      assert(changed[key] === before[key]);
+    });
+    equal(result.currencyControl.values.get('product-discovery.currency'), 'GBP');
+    const calls = [...result.currencyControl.calls];
+    let invalid;
+    try { result.store.setCurrency('JPY'); } catch (error) { invalid = error; }
+    equal(invalid.code, 'INVALID_DATA');
+    assert(result.store.getState() === changed);
+    equal(result.currencyControl.calls, calls);
+    equal(result.store.clearCurrencyPreference().selectedCurrency, 'EUR');
+    assert(!result.currencyControl.values.has('product-discovery.currency'));
+    equal(result.control.calls, 1);
+  }],
+  ['default currency uses exact positional metadata and rejects invalid or duplicate values',
+    async (use) => {
+      await [
+        [['GBP'], 'eur', 'GBP'], [[], undefined, 'USD'], [[''], undefined, 'USD'],
+        [[' EUR '], undefined, 'USD'], [['eur'], undefined, 'USD'],
+        [['JPY'], undefined, 'USD'], [['EUR', 'EUR'], undefined, 'USD'],
+      ].reduce(async (previous, [currencyMetadataValues, savedCurrency, expected]) => {
+        await previous;
+        const result = await ready(await use(products, {
+          noListing: true, currencyMetadataValues, savedCurrency,
+        }));
+        equal(result.store.getState().selectedCurrency, expected);
+        equal(result.control.calls, 1);
+      }, Promise.resolve());
+    }],
+  ['currency changes before and during initialization survive failed persistence', async (use) => {
+    const result = await use(products, {
+      noListing: true,
+      mode: 'pending',
+      savedCurrency: 'INR',
+      currencyMetadataValues: ['EUR'],
+      storageFailure: 'setItem',
+    });
+    equal(result.store.setCurrency('GBP').selectedCurrency, 'GBP');
+    equal(result.control.calls, 0);
+    const request = result.store.initialize();
+    equal(result.store.getState().selectedCurrency, 'GBP');
+    equal(result.store.setCurrency('USD').selectedCurrency, 'USD');
+    result.currencyControl.failure = 'removeItem';
+    equal(result.store.clearCurrencyPreference().selectedCurrency, 'EUR');
+    equal(result.currencyControl.values.get('product-discovery.currency'), 'INR');
+    result.control.finish();
+    equal((await request).selectedCurrency, 'EUR');
+    equal((await result.store.initialize()).selectedCurrency, 'EUR');
+    equal(result.store.getState().error, null);
+    assert(!result.currencyControl.calls.includes('getItem'));
+    equal(result.control.calls, 1);
+  }],
+  ['storage getter and read failures do not become product-loading errors', async (use) => {
+    await ['access', 'getItem'].reduce(async (previous, storageFailure) => {
+      await previous;
+      const result = await ready(await use(products, {
+        noListing: true, savedCurrency: 'INR', currencyMetadataValues: ['EUR'], storageFailure,
+      }));
+      equal(result.store.getState().selectedCurrency, 'EUR');
+      equal(result.store.setCurrency('GBP').selectedCurrency, 'GBP');
+      equal(result.store.getState().status, 'ready');
+      equal(result.store.getState().error, null);
+      equal(result.control.calls, 1);
+    }, Promise.resolve());
+  }],
+  ['missing metadata selects normalized local products even in an API test runner', async (use) => {
+    const result = await ready(await use(products, { metadataValues: [] }));
+    equal(result.control.requests, [new URL('../data/products.json', import.meta.url).href]);
+    const { products: catalogue } = result.store.getState();
+    assert(catalogue.every((product) => product.sourceCurrency === 'USD'));
+    assert(Object.isFrozen(catalogue) && Object.isFrozen(catalogue[0]));
+    result.store.applyFilters({ searchQuery: 'Acme' });
+    result.mount();
+    equal(result.store.getState().products, catalogue);
+    equal(result.control.calls, 1);
+  }],
+  ['invalid metadata stays locked after correction and creates no product requests', async (use) => {
+    await [[''], [' '], ['Local'], ['dummyjson '], ['unknown'], ['local', 'dummyjson']]
+      .reduce(async (previous, metadataValues) => {
+        await previous;
+        const result = await use(products, { metadataValues });
+        await waitFor(() => result.store.getState().status === 'error');
+        equal(result.store.getState().error.code, 'INVALID_DATA');
+        equal(result.control.calls, 0);
+        assert(!result.block.querySelector('.product-listing-retry').hidden);
+        const key = result.frame.contentDocument.createElement('meta');
+        key.name = 'custom-meta-key';
+        key.content = 'product-source';
+        const meta = result.frame.contentDocument.createElement('meta');
+        meta.name = 'custom-meta-value';
+        meta.content = 'dummyjson';
+        result.frame.contentDocument.head
+          .querySelectorAll('meta[name="custom-meta-key"], meta[name="custom-meta-value"]')
+          .forEach((element) => element.remove());
+        result.frame.contentDocument.head.append(key, meta);
+        result.block.querySelector('.product-listing-retry').click();
+        const error = await result.store.initialize().catch((failure) => failure);
+        equal(error.code, 'INVALID_DATA');
+        equal(result.store.getState().status, 'error');
+        equal(result.control.calls, 0);
+      }, Promise.resolve());
+  }],
+  ['JSON and incomplete API failures retry only the selected source', async (use) => {
+    const modes = source === 'dummyjson' ? ['json', 'incomplete'] : ['json'];
+    await modes.reduce(async (previous, mode) => {
+      await previous;
+      const result = await use(products, { mode });
+      await waitFor(() => result.store.getState().status === 'error');
+      equal(result.store.getState().error.code, mode === 'json' ? 'INVALID_JSON' : 'INVALID_DATA');
+      equal(result.control.calls, 1);
+      result.control.mode = 'success';
+      result.block.querySelector('.product-listing-retry').click();
+      await ready(result);
+      equal(ids(result.block).length, 4);
+      equal(result.control.calls, 2);
+      equal(result.control.requests, [result.control.expectedUrl, result.control.expectedUrl]);
+    }, Promise.resolve());
+  }],
   ['keyed heading and description render above cards without affecting listing behavior', async (use) => {
     const result = await ready(await use());
     const block = authorFields(result, [
       ['Currency', 'INR'], ['Heading', 'Featured Products'],
       ['Description', 'Explore our collection of products'], ['Products per page', '1'],
     ]);
+    await result.waitForPrices();
     const authored = block.querySelector('.product-listing-authored');
     equal([...authored.children].map((child) => child.tagName), ['H2', 'P']);
     const heading = authored.querySelector('h2');
@@ -226,17 +478,17 @@ const tests = [
     assert(block.firstElementChild === authored);
     equal(block.querySelector('.product-listing-name').tagName, 'H3');
     block.querySelector('[data-action="next"]').click();
-    equal(ids(block), ['beta']);
+    equal(ids(block), [beta]);
     equal(
       block.querySelector('.product-listing-price').textContent,
-      new Intl.NumberFormat('en', { style: 'currency', currency: 'INR' }).format(300),
+      new Intl.NumberFormat('en', { style: 'currency', currency: 'INR' }).format(27000),
     );
     block.querySelector('input').click();
-    result.store.applyFilters({ searchQuery: 'acme' });
-    equal(ids(block), ['beta']);
+    result.store.applyFilters({ searchQuery: 'a', selectedBrands: ['Acme'] });
+    equal(ids(block), [beta]);
     change(block.querySelector('select'), 'price-desc');
-    equal(ids(block), ['alpha']);
-    equal(result.store.getState().comparisonIds, ['beta']);
+    equal(ids(block), [alpha]);
+    equal(result.store.getState().comparisonIds, [beta]);
     result.decorate(block);
     assert(authored.querySelector('h2') === heading && authored.querySelector('p') === description);
     equal(block.querySelectorAll('.product-listing-heading').length, 1);
@@ -287,7 +539,7 @@ const tests = [
       await previous;
       result.frame.style.width = `${width}px`;
       await new Promise((resolve) => {
-        view.requestAnimationFrame(() => view.requestAnimationFrame(resolve));
+        view.setTimeout(resolve, 30);
       });
       assert(heading.getBoundingClientRect().bottom <= description.getBoundingClientRect().top);
       const toolbar = block.querySelector('.product-listing-toolbar');
@@ -298,7 +550,7 @@ const tests = [
   }],
   ['default pages show three products with range, numbered and boundary controls', async (use) => {
     const { block, control } = await ready(await use(products, { pageSize: null }));
-    equal(ids(block), ['gamma', 'beta', 'alpha']);
+    equal(ids(block), [gamma, beta, alpha]);
     equal(block.querySelector('.product-listing-count').textContent, '1-3 of 4 products');
     const navigation = () => block.querySelector('.product-listing-pagination');
     equal(navigation().getAttribute('aria-label'), 'Product pages');
@@ -307,23 +559,23 @@ const tests = [
     const next = navigation().querySelector('[data-action="next"]');
     next.focus();
     next.click();
-    equal(ids(block), ['delta']);
+    equal(ids(block), [delta]);
     equal(block.querySelector('.product-listing-count').textContent, '4-4 of 4 products');
     assert(navigation().querySelector('[data-action="next"]').disabled);
     equal(block.ownerDocument.activeElement.getAttribute('aria-current'), 'page');
     navigation().querySelector('[data-action="previous"]').click();
-    equal(ids(block), ['gamma', 'beta', 'alpha']);
+    equal(ids(block), [gamma, beta, alpha]);
     navigation().querySelector('[data-action="page"][data-page="2"]').click();
-    equal(ids(block), ['delta']);
+    equal(ids(block), [delta]);
     equal(control.calls, 1);
   }],
   ['page size configuration validates positive integers and last matching row wins', async (use) => {
     const result = await ready(await use(products, { pageSize: 2 }));
-    equal(ids(result.block), ['gamma', 'beta']);
+    equal(ids(result.block), [gamma, beta]);
     [0, -2, 1.5, '2x', '', 'Infinity', '9007199254740992'].forEach((value) => {
-      equal(ids(result.mount(undefined, undefined, value)), ['gamma', 'beta', 'alpha']);
+      equal(ids(result.mount(undefined, undefined, value)), [gamma, beta, alpha]);
     });
-    equal(ids(result.mount(undefined, undefined, 1)), ['gamma']);
+    equal(ids(result.mount(undefined, undefined, 1)), [gamma]);
     equal(ids(result.mount(undefined, undefined, 10)).length, 4);
     const block = result.block.ownerDocument.createElement('div');
     block.className = 'product-listing';
@@ -334,7 +586,7 @@ const tests = [
     });
     result.block.after(block);
     result.decorate(block);
-    equal(ids(block), ['gamma']);
+    equal(ids(block), [gamma]);
     assert(!block.querySelector('.product-listing-authored').textContent.trim());
   }],
   ['all filter criteria and sorting reset pages while comparison changes do not', async (use) => {
@@ -356,17 +608,17 @@ const tests = [
     store.clearFilters();
     goToSecond();
     store.setSort('name-asc');
-    equal(ids(block), ['alpha']);
+    equal(ids(block), [alpha]);
     goToSecond();
-    store.setComparisonSelected('alpha', true);
+    store.setComparisonSelected(alpha, true);
     equal(block.querySelector('[aria-current="page"]').dataset.page, '2');
     store.applyFilters({ searchQuery: 'no matches' });
     equal(ids(block), []);
     assert(block.querySelector('.product-listing-pagination').hidden);
     equal(block.querySelector('.product-listing-count').textContent, '0 of 0 products');
     store.clearFilters();
-    equal(ids(block), ['alpha']);
-    assert(block.querySelector('[data-product-id="alpha"] input').checked);
+    equal(ids(block), [alpha]);
+    assert(block.querySelector(`[data-product-id="${alpha}"] input`).checked);
     equal(control.calls, 1);
   }],
   ['page state is instance local and selections survive paging and repeat decoration', async (use) => {
@@ -375,14 +627,14 @@ const tests = [
     const firstCheckbox = result.block.querySelector('input');
     firstCheckbox.click();
     result.block.querySelector('[data-action="next"]').click();
-    equal(ids(result.block), ['beta']);
-    equal(ids(second), ['gamma']);
+    equal(ids(result.block), [beta]);
+    equal(ids(second), [gamma]);
     result.decorate(result.block);
-    equal(ids(result.block), ['beta']);
+    equal(ids(result.block), [beta]);
     result.block.querySelector('[data-action="previous"]').click();
     assert(result.block.querySelector('input') === firstCheckbox);
     assert(firstCheckbox.checked && second.querySelector('input').checked);
-    equal(result.store.getState().comparisonIds, ['gamma']);
+    equal(result.store.getState().comparisonIds, [gamma]);
     result.block.querySelector('[data-action="next"]').click();
     result.block.querySelector('input').click();
     result.block.querySelector('[data-action="next"]').click();
@@ -391,26 +643,24 @@ const tests = [
     assert(result.block.querySelector('input').disabled);
     second.querySelector('input').click();
     assert(!result.block.querySelector('input').disabled);
-    equal(result.store.getState().comparisonIds, ['beta', 'alpha']);
+    equal(result.store.getState().comparisonIds, [beta, alpha]);
     equal(result.control.calls, 1);
   }],
   ['large catalogues use bounded page controls and one scrollable row on mobile', async (use) => {
     const catalogue = Array.from({ length: 60 }, (unused, index) => ({
-      id: `item-${index}`, name: `Product ${index}`, price: index,
+      id: itemId(index), name: `Product ${index}`, price: index,
     }));
     const { block, frame } = await ready(await use(catalogue, { pageSize: null }));
     const navigation = block.querySelector('.product-listing-pagination');
     navigation.querySelector('[data-page="20"]').click();
-    equal(ids(block), ['item-57', 'item-58', 'item-59']);
+    equal(ids(block), [itemId(57), itemId(58), itemId(59)]);
     assert(navigation.querySelectorAll('button').length <= 9);
     equal(navigation.querySelector('[aria-current="page"]').getAttribute('aria-label'), 'Page 20');
     await [1280, 768, 320].reduce(async (previous, width) => {
       await previous;
       frame.style.width = `${width}px`;
       await new Promise((resolve) => {
-        frame.contentWindow.requestAnimationFrame(() => {
-          frame.contentWindow.requestAnimationFrame(resolve);
-        });
+        frame.contentWindow.setTimeout(resolve, 30);
       });
       block.querySelectorAll('.product-listing-views button').forEach((button) => {
         button.click();
@@ -431,8 +681,8 @@ const tests = [
     const result = await ready(await use());
     const filter = await result.mountFilter({ Layout: 'sidebar' });
     const comparison = await result.mountComparison();
-    result.store.setComparisonSelected('alpha', true);
-    result.store.setComparisonSelected('beta', true);
+    result.store.setComparisonSelected(alpha, true);
+    result.store.setComparisonSelected(beta, true);
     const doc = result.block.ownerDocument;
     const view = result.frame.contentWindow;
     const style = (element) => view.getComputedStyle(element);
@@ -471,7 +721,7 @@ const tests = [
       await previous;
       result.frame.style.width = `${width}px`;
       await new Promise((resolve) => {
-        view.requestAnimationFrame(() => view.requestAnimationFrame(resolve));
+        view.setTimeout(resolve, 30);
       });
       assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth);
       [result.block, filter, comparison].forEach((block) => {
@@ -572,24 +822,24 @@ const tests = [
   }],
   ['renders product information and preserves authored nodes', async (use) => {
     const { block } = await ready(await use());
-    equal(ids(block), ['gamma', 'beta', 'alpha', 'delta']);
+    equal(ids(block), [gamma, beta, alpha, delta]);
     assert(block.querySelector('.product-listing-authored h2').textContent === 'Featured products');
     assert(block.querySelector('.product-listing-authored p').textContent.includes('authored'));
-    const alpha = block.querySelector('[data-product-id="alpha"]');
+    const alphaRow = block.querySelector(`[data-product-id="${alpha}"]`);
     ['Alpha Laptop', 'Acme', 'Computers', '1,200', '4.5', 'Portable workstation', 'In stock']
-      .forEach((text) => assert(alpha.textContent.includes(text), text));
-    assert(block.querySelector('[data-product-id="beta"]').textContent.includes('Out of stock'));
-    assert(block.querySelector('[data-product-id="gamma"]').textContent.includes('0 out of 5'));
-    assert(block.querySelector('[data-product-id="delta"]').textContent.includes('Price unavailable'));
+      .forEach((text) => assert(alphaRow.textContent.includes(text), text));
+    assert(block.querySelector(`[data-product-id="${beta}"]`).textContent.includes('Out of stock'));
+    assert(block.querySelector(`[data-product-id="${gamma}"]`).textContent.includes('0 out of 5'));
+    assert(block.querySelector(`[data-product-id="${delta}"]`).textContent.includes('Price unavailable'));
   }],
   ['all five sort controls update shared state and listing', async (use) => {
     const { block, store, control } = await ready(await use());
     const cases = [
-      ['price-asc', ['gamma', 'beta', 'alpha', 'delta']],
-      ['price-desc', ['alpha', 'beta', 'gamma', 'delta']],
-      ['name-asc', ['alpha', 'beta', 'delta', 'gamma']],
-      ['name-desc', ['gamma', 'delta', 'beta', 'alpha']],
-      ['rating-desc', ['beta', 'alpha', 'gamma', 'delta']],
+      ['price-asc', [gamma, beta, alpha, delta]],
+      ['price-desc', [alpha, beta, gamma, delta]],
+      ['name-asc', [alpha, beta, delta, gamma]],
+      ['name-desc', [gamma, delta, beta, alpha]],
+      ['rating-desc', [beta, alpha, gamma, delta]],
     ];
     cases.forEach(([sort, expected]) => {
       change(block.querySelector('select'), sort);
@@ -600,11 +850,11 @@ const tests = [
   }],
   ['external filters and sorting update the listing without fetching', async (use) => {
     const { block, store, control } = await ready(await use());
-    store.applyFilters({ searchQuery: 'acme', selectedCategories: ['Computers'], maxPrice: 1200 });
-    equal(ids(block), ['alpha']);
+    store.applyFilters({ searchQuery: 'alpha', selectedCategories: ['Computers'], maxPrice: 1200 });
+    equal(ids(block), [alpha]);
     store.clearFilters();
     store.setSort('name-desc');
-    equal(ids(block), ['gamma', 'delta', 'beta', 'alpha']);
+    equal(ids(block), [gamma, delta, beta, alpha]);
     equal(block.querySelector('select').value, 'name-desc');
     equal(control.calls, 1);
   }],
@@ -612,31 +862,82 @@ const tests = [
     const result = await ready(await use());
     const second = result.mount('EUR');
     const check = (block, id) => block.querySelector(`[data-product-id="${id}"] input`);
-    ['alpha', 'beta', 'gamma'].forEach((id) => check(result.block, id).click());
-    equal(result.store.getState().comparisonIds, ['alpha', 'beta', 'gamma']);
-    assert(check(result.block, 'delta').disabled);
-    assert(check(second, 'delta').disabled);
-    assert(check(second, 'alpha').checked && !check(second, 'alpha').disabled);
-    check(result.block, 'delta').click();
+    [alpha, beta, gamma].forEach((id) => check(result.block, id).click());
+    equal(result.store.getState().comparisonIds, [alpha, beta, gamma]);
+    assert(check(result.block, delta).disabled);
+    assert(check(second, delta).disabled);
+    assert(check(second, alpha).checked && !check(second, alpha).disabled);
+    check(result.block, delta).click();
     equal(result.store.getState().comparisonIds.length, 3);
-    check(second, 'alpha').click();
-    assert(!check(result.block, 'alpha').checked && !check(result.block, 'delta').disabled);
+    check(second, alpha).click();
+    assert(!check(result.block, alpha).checked && !check(result.block, delta).disabled);
     result.store.applyFilters({ searchQuery: 'no matches' });
-    equal(result.store.getState().comparisonIds, ['beta', 'gamma']);
+    equal(result.store.getState().comparisonIds, [beta, gamma]);
     equal(result.control.calls, 1);
   }],
-  ['currency is authored per block without conversion', async (use) => {
+  ['authored currency defaults convert values in their discovery groups', async (use) => {
     const result = await ready(await use());
-    [undefined, 'INR', 'usd', 'EUR', 'not-a-currency'].forEach((currency) => {
-      const block = currency === undefined ? result.block : result.mount(currency);
-      const options = ['INR', 'usd', 'EUR'].includes(currency)
-        ? { style: 'currency', currency: currency.toUpperCase() } : {};
-      const text = block.querySelector('[data-product-id="alpha"] .product-listing-price');
-      equal(text.textContent, new Intl.NumberFormat('en', options).format(1200));
+    await [undefined, 'INR', 'usd', 'EUR', 'not-a-currency'].reduce(async (previous, currency) => {
+      await previous;
+      const block = currency === undefined ? result.block : result.mount(currency, currency);
+      await result.waitForPrices();
+      const target = ['INR', 'usd', 'EUR'].includes(currency) ? currency.toUpperCase() : 'USD';
+      const amount = { INR: 108000, EUR: 1080, USD: 1200 }[target];
+      const text = block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`);
+      equal(text.textContent, new Intl.NumberFormat('en', { style: 'currency', currency: target }).format(amount));
       equal(block.querySelectorAll('.product-listing-authored > div').length, 1);
-    });
+    }, Promise.resolve());
     equal(result.store.getState().products[0].price, 1200);
   }],
+  ['visitor currencies share converted prices across listing and comparison with USD filters',
+    async (use) => {
+      const result = await ready(await use(products, { currency: 'EUR' }));
+      const sourceProducts = result.store.getState().products;
+      const comparison = await result.mountComparison();
+      const filter = await result.mountFilter();
+      result.store.setComparisonSelected(alpha, true);
+      await ['USD', 'INR', 'EUR', 'GBP'].reduce(async (previous, currency) => {
+        await previous;
+        result.store.setCurrency(currency);
+        await result.waitForPrices();
+        const price = result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`);
+        equal(comparison.querySelector('[data-attribute="price"] td').textContent, price.textContent);
+        result.store.setSort('price-desc');
+        equal(ids(result.block), [alpha, beta, gamma, delta]);
+        result.store.applyFilters({ minPrice: 300, maxPrice: 1200 });
+        equal(ids(result.block), [alpha, beta]);
+        assert(filter.textContent.includes('Price range (USD)'));
+        assert(filter.querySelector('[data-filter-key="minPrice"]').textContent.includes('$300.00'));
+        assert(result.store.getState().products === sourceProducts);
+        equal(sourceProducts.find((product) => product.id === alpha).price, 1200);
+        result.store.clearFilters();
+      }, Promise.resolve());
+      equal(result.control.calls, 1);
+      equal(result.control.rateCalls, 1);
+    }],
+  ['saved explicit USD overrides authored currency and clearing restores the authored default',
+    async (use) => {
+      const result = await ready(await use(products, { currency: 'INR', savedCurrency: 'USD' }));
+      const price = () => result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`).textContent;
+      equal(price(), '$1,200.00');
+      result.store.clearCurrencyPreference();
+      await result.waitForPrices();
+      equal(price(), new Intl.NumberFormat('en', { style: 'currency', currency: 'INR' }).format(108000));
+    }],
+  ['missing rates use actual USD consistently in listing, comparison, and threshold labels',
+    async (use) => {
+      const result = await ready(await use(products, { savedCurrency: 'INR', rateMode: 'error' }));
+      const comparison = await result.mountComparison();
+      const filter = await result.mountFilter();
+      result.store.setComparisonSelected(alpha, true);
+      result.store.applyFilters({ minPrice: 300 });
+      await result.waitForPrices();
+      equal(comparison.querySelector('[data-attribute="price"] td').textContent, '$1,200.00');
+      equal(result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`).textContent, '$1,200.00');
+      assert(filter.textContent.includes('Price range (USD)'));
+      equal(result.store.getState().selectedCurrency, 'INR');
+      equal(result.control.rateCalls, 1);
+    }],
   ['grid/list controls preserve local state, focus, and shared selections', async (use) => {
     const result = await ready(await use());
     const second = result.mount();
@@ -697,19 +998,19 @@ const tests = [
   }],
   ['missing and broken images have fallbacks and valid images have alt text', async (use) => {
     const { block } = await ready(await use());
-    const valid = block.querySelector('[data-product-id="alpha"] img');
+    const valid = block.querySelector(`[data-product-id="${alpha}"] img`);
     equal(valid.alt, 'Alpha Laptop');
     valid.loading = 'eager';
-    const missing = block.querySelector('[data-product-id="delta"]');
+    const missing = block.querySelector(`[data-product-id="${delta}"]`);
     missing.querySelector('img').loading = 'eager';
     await waitFor(() => valid.complete && valid.naturalWidth > 0);
     await waitFor(() => !missing.querySelector('img'));
     assert(!missing.querySelector('.product-listing-image-fallback').hidden);
-    assert(block.querySelector('[data-product-id="gamma"] .product-listing-image-fallback'));
+    assert(block.querySelector(`[data-product-id="${gamma}"] .product-listing-image-fallback`));
   }],
   ['relative image URLs resolve against the catalogue and text stays inert', async (use) => {
     const { block } = await ready(await use([{
-      id: 'safe',
+      id: source === 'dummyjson' ? '1' : 'safe',
       name: '<img src=x onerror=alert(1)>',
       image: './photo.png',
       description: '<script>danger()</script>',
@@ -744,9 +1045,10 @@ const tests = [
     equal(result.block.querySelectorAll('.product-listing-toolbar').length, 1);
     assert(result.block.querySelector('h2') === heading, 'Authored heading was replaced');
     equal(result.block.querySelector('select').value, 'name-desc');
+    await result.waitForPrices();
     equal(
-      result.block.querySelector('[data-product-id="alpha"] .product-listing-price').textContent,
-      new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1200),
+      result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`).textContent,
+      new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080),
     );
     equal(result.control.calls, 1);
   }],
@@ -769,14 +1071,20 @@ async function runTests() {
   await tests.reduce(async (previous, [name, run]) => {
     await previous;
     const frames = [];
+    const controls = [];
     const use = async (...args) => {
       const result = await fixture(...args);
       frames.push(result.frame);
+      controls.push(result.control);
       return result;
     };
     const result = node('li');
     try {
       await run(use);
+      controls.forEach((control) => {
+        equal(control.unexpected, []);
+        assert(control.requests.every((url) => url === control.expectedUrl));
+      });
       summary.passed += 1;
       result.textContent = `PASS: ${name}`;
     } catch (error) {

@@ -63,7 +63,7 @@ function priceFormatter(block) {
   };
 }
 
-function productRow(product, formatter, headingTag, onComparison) {
+function productRow(product, headingTag, onComparison) {
   const row = element('li', 'product-listing-item');
   row.dataset.productId = product.id;
   const media = element('div', 'product-listing-media');
@@ -87,8 +87,9 @@ function productRow(product, formatter, headingTag, onComparison) {
   const details = [product.brand, product.category].filter((value) => value?.trim());
   if (details.length) content.append(element('p', 'product-listing-meta', details.join(' / ')));
   content.append(element(headingTag, 'product-listing-name', product.name));
-  content.append(element('p', 'product-listing-price', Number.isFinite(product.price)
-    ? formatter.format(product.price) : 'Price unavailable'));
+  const price = element('p', 'product-listing-price', Number.isFinite(product.price)
+    ? 'Loading price...' : 'Price unavailable');
+  content.append(price);
   if (Number.isFinite(product.rating)) {
     content.append(element('p', 'product-listing-rating', `Rating: ${product.rating} out of 5`));
   }
@@ -109,7 +110,9 @@ function productRow(product, formatter, headingTag, onComparison) {
   label.append(checkbox, element('span', '', 'Compare'));
   content.append(label);
   row.append(media, content);
-  return { row, checkbox };
+  return {
+    row, checkbox, price, product,
+  };
 }
 
 export default function decorate(block) {
@@ -124,6 +127,17 @@ export default function decorate(block) {
   const {
     formatter, group, pageSize, headingText, descriptionText,
   } = priceFormatter(block);
+  let pricing;
+  let unsubscribePricing;
+  const rows = new Map();
+  const locale = block.ownerDocument.documentElement.lang || undefined;
+  function updatePrices() {
+    rows.forEach(({ price, product }, id) => {
+      price.textContent = !Number.isFinite(product.price) ? 'Price unavailable'
+        : pricing?.formatPrice(id, locale)
+          ?? (pricing?.getSnapshot().status === 'error' ? 'Price unavailable' : 'Loading price...');
+    });
+  }
   block.style.setProperty('--listing-page-size', pageSize);
   const authored = element('div', 'product-listing-authored');
   if (headingText) authored.append(element('h2', 'product-listing-heading', headingText));
@@ -176,7 +190,6 @@ export default function decorate(block) {
   pagination.hidden = true;
   block.dataset.view = 'grid';
   block.replaceChildren(authored, toolbar, status, feedback, retry, list, pagination);
-  const rows = new Map();
   let previousIds = [];
   let currentPage = 1;
   let previousCriteria = '';
@@ -267,7 +280,7 @@ export default function decorate(block) {
         ? active.closest('.product-listing-item')?.dataset.productId : null;
       pageProducts.forEach((product) => {
         if (!rows.has(product.id)) {
-          rows.set(product.id, productRow(product, formatter, headingTag, onComparison));
+          rows.set(product.id, productRow(product, headingTag, onComparison));
         }
       });
       list.replaceChildren(...ids.map((id) => rows.get(id).row));
@@ -298,6 +311,7 @@ export default function decorate(block) {
     } else {
       status.textContent = `${range}. ${snapshot.comparisonIds.length} of ${snapshot.comparisonLimit} selected for comparison.`;
     }
+    updatePrices();
   }
 
   function start() {
@@ -315,10 +329,19 @@ export default function decorate(block) {
       role: 'listing',
       group,
       formatter,
-      onContext: ({ warning }) => { feedback.textContent = warning; },
+      onContext: (context) => {
+        feedback.textContent = context.warning;
+        if (pricing === context.pricing) return;
+        unsubscribePricing?.();
+        pricing = context.pricing;
+        unsubscribePricing = pricing.subscribe(updatePrices);
+      },
       onDisconnect: () => {
         unsubscribe?.();
         unsubscribe = null;
+        unsubscribePricing?.();
+        unsubscribePricing = null;
+        pricing = null;
       },
     });
     start();

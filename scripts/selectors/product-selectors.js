@@ -31,10 +31,8 @@ export function selectProducts(snapshot = getState()) {
   const hasPriceBounds = snapshot.minPrice !== null || snapshot.maxPrice !== null;
 
   const matchingProducts = snapshot.products.filter((product) => {
-    const searchFields = ['name', 'brand', 'category', 'description'].map(
-      (field) => normalizeText(product[field]),
-    );
-    return searchTerms.every((term) => searchFields.some((field) => field.includes(term)))
+    const title = normalizeText(product.name);
+    return searchTerms.every((term) => title.includes(term))
       && (categories.size === 0 || categories.has(normalizeText(product.category)))
       && (brands.size === 0 || brands.has(normalizeText(product.brand)))
       && (!hasPriceBounds || (Number.isFinite(product.price)

@@ -1,10 +1,16 @@
 import type { ServiceFailure } from './services';
 
-export type CurrencyCode = string;
+export type CurrencyCode = 'USD' | 'INR' | 'EUR' | 'GBP';
+export type CurrencyPreferenceSource = 'visitor' | 'default' | 'fallback';
 
 export interface Currency {
   readonly code: CurrencyCode;
   readonly fractionDigits: number;
+}
+
+export interface CurrencyDefinition extends Currency {
+  readonly displayName: string;
+  readonly symbol: string;
 }
 
 export interface ExchangeRate {
@@ -33,3 +39,7 @@ export type PricingSnapshot = PricingIdentity & (
   | { readonly status: 'ready'; readonly quote: ExchangeRate; readonly error: null }
   | { readonly status: 'error'; readonly quote: null; readonly error: ServiceFailure }
 );
+
+export type ProductPricingSnapshot = PricingSnapshot & {
+  readonly amounts: Readonly<Record<string, Money>>;
+};

@@ -1,3 +1,6 @@
+import * as store from '../state/app-state.js';
+import createProductPricingService from '../services/product-pricing-service.js';
+
 const sections = new WeakMap();
 const registrations = new Set();
 const blocks = new WeakMap();
@@ -15,7 +18,11 @@ export function createPriceFormatter(currency = '') {
 function contextFor(section, group) {
   if (!sections.has(section)) sections.set(section, new Map());
   const groups = sections.get(section);
-  if (!groups.has(group)) groups.set(group, { entries: new Set(), section });
+  if (!groups.has(group)) {
+    groups.set(group, {
+      entries: new Set(), section, pricing: createProductPricingService({ store }),
+    });
+  }
   return groups.get(group);
 }
 
@@ -71,7 +78,10 @@ function notify(context) {
   const filters = entries.filter((entry) => entry.options.role === 'filter');
   const ambiguous = listings.length > 1 || filters.length > 1;
   const paired = listings.length === 1 && filters.length === 1;
+  context.pricing.setAuthoredCurrency(listings.length === 1
+    ? listings[0].options.formatter?.resolvedOptions().currency ?? null : null);
   const snapshot = {
+    pricing: context.pricing,
     listingFormatter: listings.length === 1 ? listings[0].options.formatter : null,
     listingWarning: listings.length > 1
       ? 'Use one Product Listing per Discovery group in this section.' : '',

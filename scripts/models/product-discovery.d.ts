@@ -1,4 +1,4 @@
-import type { CurrencyCode } from './currency';
+import type { CurrencyCode, CurrencyPreferenceSource } from './currency';
 import type { Product } from './product';
 import type { ServiceFailure } from './services';
 
@@ -26,4 +26,6 @@ export interface ProductDiscoveryState extends ProductFilters {
   readonly sort: SortOrder;
   readonly comparisonIds: readonly string[];
   readonly comparisonLimit: number;
+  readonly selectedCurrency: CurrencyCode;
+  readonly currencySource: CurrencyPreferenceSource;
 }

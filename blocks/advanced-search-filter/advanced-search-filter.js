@@ -1,7 +1,7 @@
 import {
   applyFilters, clearFilters, getState, initialize, subscribe,
 } from '../../scripts/state/app-state.js';
-import { createPriceFormatter, registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
+import { registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -80,7 +80,7 @@ export default function decorate(block) {
   sequence += 1;
   const errorId = `advanced-search-filter-price-error-${sequence}`;
   ['minPrice', 'maxPrice'].forEach((key) => {
-    const label = node('label', '', key === 'minPrice' ? 'Minimum price' : 'Maximum price');
+    const label = node('label', '', key === 'minPrice' ? 'Minimum price (USD)' : 'Maximum price (USD)');
     const input = node('input');
     input.type = 'number';
     input.min = '0';
@@ -101,7 +101,9 @@ export default function decorate(block) {
   const status = node('p', 'advanced-search-filter-status');
   status.setAttribute('role', 'status');
   block.replaceChildren(authored, searchLabel, active, activeStatus, clear, panel, status);
-  let formatter = createPriceFormatter();
+  let pricing;
+  let unsubscribePricing;
+  const locale = block.ownerDocument.documentElement.lang || undefined;
   let warning = '';
   let catalogue;
   let writingSearch = false;
@@ -179,7 +181,8 @@ export default function decorate(block) {
     if (visible.has('price')) {
       ['minPrice', 'maxPrice'].forEach((key) => {
         if (snapshot[key] === null) return;
-        const label = `${key === 'minPrice' ? 'Minimum' : 'Maximum'}: ${formatter.format(snapshot[key])}`;
+        const value = pricing?.formatUsd(snapshot[key], locale) ?? String(snapshot[key]);
+        const label = `${key === 'minPrice' ? 'Minimum' : 'Maximum'} (USD): ${value}`;
         items.push([key, label, () => removeFilter({ [key]: null })]);
       });
     }
@@ -254,8 +257,7 @@ export default function decorate(block) {
     if (!writingPrice && !priceError.textContent) {
       Object.entries(priceInputs).forEach(([key, input]) => { input.value = snapshot[key] ?? ''; });
     }
-    const { currency } = formatter.resolvedOptions();
-    priceLegend.textContent = `${config['price label'] || 'Price range'}${currency ? ` (${currency})` : ''}`;
+    priceLegend.textContent = `${config['price label'] || 'Price range'} (USD)`;
     if (warning) status.textContent = warning;
     else if (snapshot.status === 'error') status.textContent = 'Filters are unavailable until products can be loaded. Use the listing to retry.';
     else if (!ready) status.textContent = 'Loading filters...';
@@ -310,7 +312,11 @@ export default function decorate(block) {
       group: config['discovery group'],
       sidebar: config.layout?.toLowerCase() === 'sidebar',
       onContext: (context) => {
-        formatter = context.formatter || createPriceFormatter();
+        if (pricing !== context.pricing) {
+          unsubscribePricing?.();
+          pricing = context.pricing;
+          unsubscribePricing = pricing.subscribe(() => render(getState()));
+        }
         warning = context.warning;
         render(getState());
       },
@@ -318,6 +324,9 @@ export default function decorate(block) {
         cancelSearch();
         unsubscribe?.();
         unsubscribe = null;
+        unsubscribePricing?.();
+        unsubscribePricing = null;
+        pricing = null;
         desktop.removeEventListener('change', responsivePanel);
       },
     });

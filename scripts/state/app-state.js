@@ -1,4 +1,11 @@
-import { loadProducts } from '../services/product-service.js';
+import readProductSource from '../config/product-source.js';
+import currencyConfig from '../config/currency.js';
+import createCurrencyPreferenceService from '../services/currency-preference-service.js';
+import createProductServiceResolver from '../services/product-service-resolver.js';
+import { ProductServiceError } from '../services/product-service.js';
+
+const productServiceResolver = createProductServiceResolver(readProductSource);
+const currencyPreference = createCurrencyPreferenceService();
 
 const emptyValues = Object.freeze([]);
 const filterKeys = ['searchQuery', 'selectedCategories', 'selectedBrands', 'minPrice', 'maxPrice'];
@@ -18,6 +25,8 @@ let state = Object.freeze({
   sort: 'price-asc',
   comparisonIds: emptyValues,
   comparisonLimit: 3,
+  selectedCurrency: currencyConfig.fallbackCurrency,
+  currencySource: 'fallback',
 });
 
 function notifySubscribers(snapshot) {
@@ -82,19 +91,52 @@ export function initialize() {
   if (state.status === 'ready') return Promise.resolve(state);
   if (initialization) return initialization;
 
-  initialization = loadProducts().then((products) => {
+  /** @type {Promise<readonly import('../models/product').Product[]>} */
+  let request;
+  try {
+    request = productServiceResolver.getService().loadProducts();
+  } catch (error) {
+    request = Promise.reject(error);
+  }
+  initialization = request.then((products) => {
     publish({ products, status: 'ready', error: null });
     return state;
   }, (error) => {
     initialization = null;
+    const failure = error instanceof ProductServiceError ? error : new ProductServiceError(
+      'INVALID_DATA',
+      'Unable to resolve or load the product catalogue.',
+    );
     publish({
       status: 'error',
-      error: Object.freeze({ code: error.code, message: error.message, status: error.status }),
+      error: Object.freeze({
+        code: failure.code, message: failure.message, status: failure.status,
+      }),
     });
     throw error;
   });
-  publish({ status: 'loading', error: null });
+  publish({
+    status: 'loading',
+    error: null,
+    selectedCurrency: currencyPreference.getCurrency(),
+    currencySource: currencyPreference.getSource(),
+  });
   return initialization;
+}
+
+/** @param {import('../models/currency').CurrencyCode} code */
+export function setCurrency(code) {
+  return publish({
+    selectedCurrency: currencyPreference.setCurrency(code),
+    currencySource: currencyPreference.getSource(),
+  });
+}
+
+export function clearCurrencyPreference() {
+  return publish({
+    selectedCurrency: currencyPreference.clearPreference(),
+    currencySource: currencyPreference.getSource(),
+  });
 }
 
 export function applyFilters(criteria) {

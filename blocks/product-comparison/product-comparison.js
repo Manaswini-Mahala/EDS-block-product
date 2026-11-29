@@ -1,7 +1,7 @@
 import {
   getState, initialize, setComparisonSelected, subscribe,
 } from '../../scripts/state/app-state.js';
-import { createPriceFormatter, registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
+import { registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
 
 const instances = new WeakMap();
 const catalogueUrl = new URL('../../data/products.json', import.meta.url);
@@ -20,7 +20,7 @@ function specificationValue(product, key) {
 
 function attributes(products, formatter) {
   const rows = [
-    { key: 'price', label: 'Price', value: (product) => (Number.isFinite(product.price) ? formatter.format(product.price) : null) },
+    { key: 'price', label: 'Price', value: (product) => (Number.isFinite(product.price) ? formatter(product.id) : null) },
     { key: 'rating', label: 'Rating', value: (product) => (Number.isFinite(product.rating) ? `${product.rating} out of 5` : null) },
     { key: 'availability', label: 'Availability', value: (product) => (typeof product.availability === 'boolean' ? `${product.availability ? 'In stock' : 'Out of stock'}` : null) },
     { key: 'description', label: 'Description', value: (product) => product.description },
@@ -72,7 +72,11 @@ export default function decorate(block) {
   content.setAttribute('aria-label', 'Selected product comparison');
   block.replaceChildren(authored, status, feedback, content);
   const desktop = window.matchMedia('(min-width: 900px)');
-  let formatter = createPriceFormatter();
+  let pricing;
+  let unsubscribePricing;
+  const locale = block.ownerDocument.documentElement.lang || undefined;
+  const formatter = (id) => pricing?.formatPrice(id, locale)
+    ?? (pricing?.getSnapshot().status === 'error' ? 'Price unavailable' : 'Loading price...');
   let warning = '';
   let lastProducts;
   let lastIds;
@@ -187,7 +191,7 @@ export default function decorate(block) {
     if (status.textContent !== message) status.textContent = message;
     feedback.textContent = warning;
     if (lastProducts === snapshot.products && lastIds === snapshot.comparisonIds
-      && lastFormatter === formatter && lastDesktop === desktop.matches) return;
+      && lastFormatter === pricing?.getSnapshot() && lastDesktop === desktop.matches) return;
     const focused = document.activeElement;
     const focusedId = content.contains(focused) ? focused.dataset.removeId : null;
     const previous = [...content.querySelectorAll('[data-remove-id]')].map((button) => button.dataset.removeId);
@@ -202,7 +206,7 @@ export default function decorate(block) {
     }
     lastProducts = snapshot.products;
     lastIds = snapshot.comparisonIds;
-    lastFormatter = formatter;
+    lastFormatter = pricing?.getSnapshot();
     lastDesktop = desktop.matches;
   }
 
@@ -215,14 +219,21 @@ export default function decorate(block) {
     disposeContext = registerDiscovery(block, {
       role: 'comparison',
       group,
-      onContext: ({ listingFormatter, listingWarning }) => {
-        formatter = listingFormatter || createPriceFormatter();
-        warning = listingWarning;
+      onContext: (context) => {
+        warning = context.listingWarning;
+        if (pricing !== context.pricing) {
+          unsubscribePricing?.();
+          pricing = context.pricing;
+          unsubscribePricing = pricing.subscribe(() => render(getState()));
+        }
         render(getState());
       },
       onDisconnect: () => {
         unsubscribe?.();
         unsubscribe = null;
+        unsubscribePricing?.();
+        unsubscribePricing = null;
+        pricing = null;
         desktop.removeEventListener('change', responsiveRender);
       },
     });

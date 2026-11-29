@@ -1,3 +1,4 @@
+/* eslint-env node, es2021 */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -6,8 +7,18 @@ import { SourceTextModule } from 'node:vm';
 const selectorUrl = new URL('../scripts/selectors/product-selectors.js', import.meta.url);
 const stateUrl = new URL('../scripts/state/app-state.js', import.meta.url);
 const serviceUrl = new URL('../scripts/services/product-service.js', import.meta.url);
+const readerUrl = new URL('../scripts/config/product-source.js', import.meta.url);
 const moduleSources = new Map(await Promise.all(
-  [selectorUrl, stateUrl, serviceUrl].map(async (url) => [url.href, await readFile(url, 'utf8')]),
+  [selectorUrl, stateUrl, serviceUrl,
+    new URL('../scripts/services/product-service-resolver.js', import.meta.url),
+    new URL('../scripts/services/local-product-adapter.js', import.meta.url),
+    new URL('../scripts/services/dummyjson-product-service.js', import.meta.url),
+    new URL('../scripts/services/product-normalizer.js', import.meta.url),
+    new URL('../scripts/config/product-discovery.js', import.meta.url),
+    new URL('../scripts/config/currency.js', import.meta.url),
+    new URL('../scripts/utils/custom-metadata.js', import.meta.url),
+    new URL('../scripts/services/currency-preference-service.js', import.meta.url)]
+    .map(async (url) => [url.href, await readFile(url, 'utf8')]),
 ));
 const catalogue = [
   {
@@ -59,13 +70,22 @@ const catalogue = [
 ];
 const priceOrder = ['P005', 'P002', 'P003', 'P001', 'P004', 'P006'];
 
-async function createSelectors(context, products = catalogue) {
+async function createSelectors(context, products = catalogue, source = '') {
   const fetchMock = context.mock.method(globalThis, 'fetch', async () => ({
-    ok: true, json: async () => structuredClone(products),
+    ok: true,
+    json: async () => (source === 'dummyjson' ? {
+      products: structuredClone(products), total: products.length, skip: 0, limit: products.length,
+    } : structuredClone(products)),
   }));
-  const modules = new Map([...moduleSources].map(([identifier, source]) => [
+  const sources = new Map(moduleSources);
+  sources.set(readerUrl.href, `
+    export default function readSource() {
+      return { count: ${source ? 1 : 0}, value: ${JSON.stringify(source)} };
+    }
+  `);
+  const modules = new Map([...sources].map(([identifier, moduleSource]) => [
     identifier,
-    new SourceTextModule(source, {
+    new SourceTextModule(moduleSource, {
       identifier,
       initializeImportMeta(meta) { meta.url = identifier; },
     }),
@@ -113,21 +133,42 @@ test('uses the shared catalogue and default price-ascending preference', async (
   assert.equal(fetchMock.mock.callCount(), 1);
 });
 
-test('searches name, brand, category, and description case-insensitively', async (context) => {
+test('currency changes preserve canonical USD bounds, price ordering and comparison IDs', async (context) => {
+  const { selectProducts, store, fetchMock } = await createSelectors(context);
+  await store.initialize();
+  const original = store.getState().products;
+  const prices = original.map((product) => product.price);
+  store.applyFilters({ minPrice: 200, maxPrice: 750 });
+  store.setSort('price-desc');
+  store.setComparisonSelected('P001', true);
+  ['USD', 'INR', 'EUR', 'GBP'].forEach((currency) => {
+    store.setCurrency(currency);
+    assert.deepEqual(productIds(selectProducts()), ['P001', 'P003', 'P002']);
+    assert.equal(store.getState().products, original);
+    assert.deepEqual(original.map((product) => product.price), prices);
+    assert(original.every((product) => product.sourceCurrency === 'USD'));
+    assert.deepEqual([...store.getState().comparisonIds], ['P001']);
+    assert.equal(store.getState().minPrice, 200);
+    assert.equal(store.getState().maxPrice, 750);
+  });
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test('searches product titles case-insensitively without matching brand or description', async (context) => {
   const { selectProducts, store } = await createSelectors(context);
   await store.initialize();
   [
     ['pRo LaP', ['P001']],
-    ['skyTECH', ['P004']],
+    ['skyTECH', []],
     ['TABLET', ['P002']],
-    ['touchscreen', ['P002']],
+    ['touchscreen', []],
   ].forEach(([searchQuery, expected]) => {
     store.applyFilters({ searchQuery });
     assert.deepEqual(productIds(selectProducts()), expected);
   });
 });
 
-test('matches a category value absent from all other searchable fields', async (context) => {
+test('does not match a query found only in the category', async (context) => {
   const products = [
     {
       id: 'category-only',
@@ -141,14 +182,27 @@ test('matches a category value absent from all other searchable fields', async (
   const { selectProducts, store } = await createSelectors(context, products);
   await store.initialize();
   store.applyFilters({ searchQuery: '  PERIPHERALS  ' });
-  assert.deepEqual(productIds(selectProducts()), ['category-only']);
+  assert.deepEqual(selectProducts(), []);
 });
 
-test('requires every search term while allowing matches across different fields', async (context) => {
+test('does not search product type even when present in an explicit snapshot', async (context) => {
   const { selectProducts, store } = await createSelectors(context);
   await store.initialize();
-  store.applyFilters({ searchQuery: '  LAPTOP  techpro\tdeveloper  ' });
+  const snapshot = store.getState();
+  assert.deepEqual(selectProducts({
+    ...snapshot,
+    searchQuery: '  ELECTRONICS  ',
+    products: snapshot.products.map((product) => ({ ...product, type: 'Electronics' })),
+  }), []);
+});
+
+test('requires every whitespace-separated search term to match the title', async (context) => {
+  const { selectProducts, store } = await createSelectors(context);
+  await store.initialize();
+  store.applyFilters({ searchQuery: '  LAPTOP  pRo\t  ' });
   assert.deepEqual(productIds(selectProducts()), ['P001']);
+  store.applyFilters({ searchQuery: 'laptop techpro' });
+  assert.deepEqual(selectProducts(), []);
   store.applyFilters({ searchQuery: 'laptop touchscreen' });
   assert.deepEqual(selectProducts(), []);
 });
@@ -156,7 +210,7 @@ test('requires every search term while allowing matches across different fields'
 test('uses literal substring search rather than interpreting regular expressions', async (context) => {
   const { selectProducts, store } = await createSelectors(context);
   await store.initialize();
-  store.applyFilters({ searchQuery: 'dev comp' });
+  store.applyFilters({ searchQuery: 'pro lap' });
   assert.deepEqual(productIds(selectProducts()), ['P001']);
   store.applyFilters({ searchQuery: '.*' });
   assert.deepEqual(selectProducts(), []);
@@ -216,7 +270,7 @@ test('combines search, categories, brands, and both price bounds with AND', asyn
   const { selectProducts, store } = await createSelectors(context);
   await store.initialize();
   store.applyFilters({
-    searchQuery: 'portable',
+    searchQuery: 'laptop',
     selectedCategories: ['Laptop', 'Tablet'],
     selectedBrands: ['TechPro'],
     minPrice: 200,
@@ -403,4 +457,42 @@ test('rejects unsupported sorts in an explicit snapshot without changing the sto
     assert.throws(() => selectProducts({ ...snapshot, sort }), RangeError);
   });
   assert.equal(store.getState(), snapshot);
+});
+
+test('API selectors use normalized identity and the full catalogue without extra requests', async (context) => {
+  const records = [
+    {
+      id: 1, title: 'First', category: 'Computers', price: 20, stock: 0, sku: 'API-1',
+    },
+    {
+      id: 2, title: 'Second', category: 'Accessories', price: 0, rating: 0,
+    },
+    {
+      id: 3, title: 'Minimal', brand: null, price: null,
+    },
+  ];
+  const { store, selectProducts, fetchMock } = await createSelectors(context, records, 'dummyjson');
+  await store.initialize();
+  const { products } = store.getState();
+  assert.deepEqual(productIds(selectProducts()), ['2', '1', '3']);
+  selectProducts().forEach((product) => {
+    assert.equal(product, products.find((record) => record.id === product.id));
+    assert.equal(product.sourceCurrency, 'USD');
+  });
+  assert.equal('price' in products[2], false);
+  store.applyFilters({ searchQuery: '  fIrSt  ' });
+  assert.deepEqual(productIds(selectProducts()), ['1']);
+  store.applyFilters({ searchQuery: 'Computers' });
+  assert.deepEqual(selectProducts(), []);
+  store.clearFilters();
+  store.setComparisonSelected('1', true);
+  store.applyFilters({ selectedCategories: ['Accessories'], minPrice: 0, maxPrice: 0 });
+  assert.deepEqual(productIds(selectProducts()), ['2']);
+  assert.deepEqual(store.getState().comparisonIds, ['1']);
+  store.clearFilters();
+  store.setSort('name-desc');
+  assert.deepEqual(productIds(selectProducts()), ['2', '3', '1']);
+  assert.equal(store.getState().products, products);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(fetchMock.mock.calls[0].arguments[0].hostname, 'dummyjson.com');
 });
