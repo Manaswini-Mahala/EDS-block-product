@@ -1,0 +1,145 @@
+.product-tabs {
+  color: var(--product-ink);
+  font-size: var(--product-font-size);
+  line-height: 1.6;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.product-tabs [hidden] {
+  display: none;
+}
+
+.product-tabs .product-tabs-status:empty {
+  display: none;
+}
+
+.product-tabs .product-tabs-heading {
+  margin: 0 0 var(--product-space-m);
+  font-size: var(--product-title-size);
+  line-height: 1.4;
+}
+
+.product-tabs .product-tabs-details {
+  margin: 0;
+}
+
+.product-tabs .product-tabs-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--product-divider);
+}
+
+.product-tabs .product-tabs-tab {
+  flex: 1 1 auto;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--product-ink);
+  font-size: 14px;
+}
+
+.product-tabs .product-tabs-tab[aria-selected="true"] {
+  border-bottom-color: var(--product-accent);
+  font-weight: 700;
+}
+
+.product-tabs .product-tabs-viewport {
+  box-sizing: border-box;
+  max-height: min(36rem, 60dvh);
+  overflow: auto;
+  padding: 8px;
+  scrollbar-gutter: stable;
+  scroll-padding: 12px;
+}
+
+.product-tabs .product-tabs-panel {
+  min-width: 0;
+  padding: 4px;
+}
+
+.product-tabs .product-tabs-disclosure {
+  font-weight: 700;
+  color: var(--product-muted);
+}
+
+.product-tabs .product-tabs-review,
+.product-tabs .product-tabs-example {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--product-divider);
+}
+
+.product-tabs .product-tabs-review-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.product-tabs .product-tabs-review-form > :first-child {
+  margin: 0 0 8px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+
+.product-tabs .product-tabs-review-form :is(input, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px;
+  font: inherit;
+}
+
+.product-tabs .product-tabs-review-form textarea {
+  min-height: 120px;
+  resize: vertical;
+}
+
+.product-tabs :is(button, input, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--product-accent);
+  outline-offset: 2px;
+}
+
+.product-tabs .product-tabs-review-feedback {
+  scroll-margin-block: 12px;
+}
+
+.product-tabs .product-tabs-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--product-space-m);
+  padding: var(--product-space-s) var(--product-space-m);
+}
+
+.product-tabs .product-tabs-pair:nth-child(odd) {
+  background: var(--light-color);
+}
+
+.product-tabs dt {
+  font-weight: 600;
+}
+
+.product-tabs dd {
+  min-width: 0;
+  margin: 0;
+  white-space: pre-line;
+}
+
+.product-tabs .product-tabs-empty {
+  margin: 0;
+  color: var(--product-muted);
+}
+
+.product-tabs button {
+  min-width: var(--product-control-height);
+}
+
+@media (width < 480px) {
+  .product-tabs .product-tabs-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--product-space-xs);
+  }
+}

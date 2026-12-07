@@ -5,6 +5,8 @@ import { registerDiscovery } from '../../scripts/utils/product-discovery-context
 
 const instances = new WeakMap();
 const catalogueUrl = new URL('../../data/products.json', import.meta.url);
+const sectionNames = ['Summary', 'Performance', 'Display', 'Other Specifications'];
+let instanceSequence = 0;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -18,18 +20,43 @@ function specificationValue(product, key) {
     ? product.specifications[key] : null;
 }
 
-function attributes(products, formatter) {
+function specificationSection(key) {
+  const normalized = key.trim().toLowerCase();
+  if (['spec score', 'release date'].includes(normalized)) return 'Summary';
+  if (['processor', 'cpu', 'ram', 'memory', 'storage'].includes(normalized)) return 'Performance';
+  if (['display', 'screen', 'resolution'].includes(normalized)) return 'Display';
+  return 'Other Specifications';
+}
+
+function attributes(products) {
   const rows = [
-    { key: 'price', label: 'Price', value: (product) => (Number.isFinite(product.price) ? formatter(product.id) : null) },
-    { key: 'rating', label: 'Rating', value: (product) => (Number.isFinite(product.rating) ? `${product.rating} out of 5` : null) },
-    { key: 'availability', label: 'Availability', value: (product) => (typeof product.availability === 'boolean' ? `${product.availability ? 'In stock' : 'Out of stock'}` : null) },
-    { key: 'description', label: 'Description', value: (product) => product.description },
+    {
+      key: 'rating',
+      label: 'Rating',
+      section: 'Summary',
+      value: (product) => (Number.isFinite(product.rating) ? `${product.rating} out of 5` : null),
+    },
+    {
+      key: 'availability',
+      label: 'Availability',
+      section: 'Summary',
+      value: (product) => (typeof product.availability === 'boolean' ? `${product.availability ? 'In stock' : 'Out of stock'}` : null),
+    },
+    {
+      key: 'description',
+      label: 'Description',
+      section: 'Summary',
+      value: (product) => product.description,
+    },
   ];
   const keys = new Set(products.flatMap((product) => Object.keys(product.specifications || {})));
   keys.forEach((key) => {
     if (key.trim()) {
       rows.push({
-        key: `spec:${key}`, label: key, value: (product) => specificationValue(product, key),
+        key: `spec:${key}`,
+        label: key,
+        section: specificationSection(key),
+        value: (product) => specificationValue(product, key),
       });
     }
   });
@@ -58,8 +85,8 @@ export default function decorate(block) {
   });
   const authored = element('div', 'product-comparison-authored');
   authored.append(...block.childNodes);
-  const heading = authored.querySelector('h1, h2, h3, h4, h5, h6');
-  const headingTag = heading ? `h${Math.min(Number(heading.tagName.substring(1)) + 1, 6)}` : 'h3';
+  const heading = element('h2', 'product-comparison-heading', 'Product Comparison');
+  const headingTag = 'h3';
   const status = element('p', 'product-comparison-status');
   status.tabIndex = -1;
   status.setAttribute('role', 'status');
@@ -67,11 +94,12 @@ export default function decorate(block) {
   const feedback = element('p', 'product-comparison-feedback');
   feedback.setAttribute('role', 'status');
   const content = element('div', 'product-comparison-content');
-  content.tabIndex = -1;
+  content.tabIndex = 0;
   content.setAttribute('role', 'region');
   content.setAttribute('aria-label', 'Selected product comparison');
-  block.replaceChildren(authored, status, feedback, content);
-  const desktop = window.matchMedia('(min-width: 900px)');
+  block.replaceChildren(heading, status, authored, feedback, content);
+  instanceSequence += 1;
+  const idPrefix = `product-comparison-${instanceSequence}`;
   let pricing;
   let unsubscribePricing;
   const locale = block.ownerDocument.documentElement.lang || undefined;
@@ -81,7 +109,6 @@ export default function decorate(block) {
   let lastProducts;
   let lastIds;
   let lastFormatter;
-  let lastDesktop;
   let unsubscribe;
   let disposeContext;
 
@@ -116,60 +143,76 @@ export default function decorate(block) {
     remove.setAttribute('aria-label', `Remove ${product.name} from comparison`);
     remove.title = `Remove ${product.name} from comparison`;
     remove.addEventListener('click', () => removeProduct(product.id));
+    const price = element('p', 'product-comparison-price', Number.isFinite(product.price)
+      ? formatter(product.id) : 'Not available');
+    price.dataset.attribute = 'price';
     node.append(
       media,
       element(headingTag, 'product-comparison-name', product.name),
       element('p', 'product-comparison-brand', displayValue(product.brand)),
+      price,
       remove,
     );
     return node;
   }
 
   function renderProducts(products) {
-    const rows = attributes(products, formatter);
-    if (desktop.matches) {
-      const table = element('table', 'product-comparison-table');
-      table.append(element('caption', 'product-comparison-sr-only', 'Selected products and their attributes'));
-      const header = element('thead');
-      const headerRow = element('tr');
-      const label = element('th', '', 'Product');
-      label.scope = 'col';
-      headerRow.append(label);
-      products.forEach((product) => {
-        const cell = element('th');
-        cell.scope = 'col';
-        cell.append(identity(product));
-        headerRow.append(cell);
-      });
-      header.append(headerRow);
+    const rows = attributes(products);
+    const table = element('table', 'product-comparison-table');
+    table.style.setProperty('--comparison-products', String(products.length));
+    table.append(element('caption', 'product-comparison-sr-only', 'Selected products and their attributes'));
+    const header = element('thead');
+    const headerRow = element('tr');
+    const productHeaders = products.map((product, index) => {
+      const cell = element('th');
+      cell.scope = 'col';
+      cell.id = `${idPrefix}-product-${index}`;
+      cell.dataset.productId = product.id;
+      const productIdentity = identity(product);
+      const name = productIdentity.querySelector('.product-comparison-name');
+      name.id = `${idPrefix}-name-${index}`;
+      cell.setAttribute('aria-labelledby', name.id);
+      cell.append(productIdentity);
+      headerRow.append(cell);
+      return cell.id;
+    });
+    header.append(headerRow);
+    table.append(header);
+    sectionNames.forEach((section, sectionIndex) => {
+      const sectionRows = rows.filter((row) => row.section === section);
+      if (!sectionRows.length) return;
       const body = element('tbody');
-      rows.forEach((row) => {
-        const line = element('tr');
-        line.dataset.attribute = row.key;
-        const labelCell = element('th', '', row.label);
+      body.dataset.section = section;
+      const sectionLine = element('tr', 'product-comparison-section');
+      const sectionCell = element('th');
+      sectionCell.scope = 'rowgroup';
+      sectionCell.colSpan = products.length;
+      sectionCell.id = `${idPrefix}-section-${sectionIndex}`;
+      sectionCell.append(element('span', 'product-comparison-sticky-label', section));
+      sectionLine.append(sectionCell);
+      body.append(sectionLine);
+      sectionRows.forEach((row, rowIndex) => {
+        const labelLine = element('tr', 'product-comparison-label');
+        labelLine.dataset.label = row.key;
+        const labelCell = element('th');
         labelCell.scope = 'row';
-        line.append(labelCell);
-        products.forEach((product) => line.append(element('td', '', displayValue(row.value(product)))));
-        body.append(line);
-      });
-      table.append(header, body);
-      content.append(table);
-    } else {
-      products.forEach((product) => {
-        const article = element('article', 'product-comparison-product');
-        article.setAttribute('aria-label', product.name);
-        article.append(identity(product));
-        const list = element('dl', 'product-comparison-attributes');
-        rows.forEach((row) => {
-          const pair = element('div');
-          pair.dataset.attribute = row.key;
-          pair.append(element('dt', '', row.label), element('dd', '', displayValue(row.value(product))));
-          list.append(pair);
+        labelCell.colSpan = products.length;
+        labelCell.id = `${idPrefix}-label-${sectionIndex}-${rowIndex}`;
+        labelCell.append(element('span', 'product-comparison-sticky-label', row.label));
+        labelLine.append(labelCell);
+        const values = element('tr', 'product-comparison-values');
+        values.dataset.attribute = row.key;
+        products.forEach((product, index) => {
+          const cell = element('td', '', displayValue(row.value(product)));
+          cell.dataset.productId = product.id;
+          cell.setAttribute('headers', `${productHeaders[index]} ${sectionCell.id} ${labelCell.id}`);
+          values.append(cell);
         });
-        article.append(list);
-        content.append(article);
+        body.append(labelLine, values);
       });
-    }
+      table.append(body);
+    });
+    content.append(table);
   }
 
   function render(snapshot) {
@@ -178,20 +221,19 @@ export default function decorate(block) {
     const products = ready ? snapshot.comparisonIds.map(
       (id) => snapshot.products.find((product) => product.id === id),
     ).filter(Boolean) : [];
-    let message = `${products.length} of ${snapshot.comparisonLimit} products selected for comparison.`;
+    const message = snapshot.comparisonIds.length
+      ? `Select up to ${snapshot.comparisonLimit} products using Compare in the Product Listing.`
+      : 'Select products to compare their features and specifications.';
+    let loadingMessage = '';
     if (snapshot.status === 'error') {
-      message = 'Comparison is unavailable until products can be loaded. Use the Product Listing to retry.';
+      loadingMessage = 'Comparison is unavailable until products can be loaded. Use the Product Listing to retry.';
     } else if (!ready) {
-      message = 'Loading products for comparison...';
-    } else if (!products.length) {
-      message = `Select up to ${snapshot.comparisonLimit} products using Compare in the Product Listing.`;
-    } else if (products.length === 1) {
-      message = '1 product selected. Select another product to compare their attributes.';
+      loadingMessage = 'Loading products for comparison...';
     }
     if (status.textContent !== message) status.textContent = message;
-    feedback.textContent = warning;
+    feedback.textContent = [loadingMessage, warning].filter(Boolean).join(' ');
     if (lastProducts === snapshot.products && lastIds === snapshot.comparisonIds
-      && lastFormatter === pricing?.getSnapshot() && lastDesktop === desktop.matches) return;
+      && lastFormatter === pricing?.getSnapshot()) return;
     const focused = document.activeElement;
     const focusedId = content.contains(focused) ? focused.dataset.removeId : null;
     const previous = [...content.querySelectorAll('[data-remove-id]')].map((button) => button.dataset.removeId);
@@ -207,11 +249,6 @@ export default function decorate(block) {
     lastProducts = snapshot.products;
     lastIds = snapshot.comparisonIds;
     lastFormatter = pricing?.getSnapshot();
-    lastDesktop = desktop.matches;
-  }
-
-  function responsiveRender() {
-    render(getState());
   }
 
   function connect() {
@@ -234,11 +271,9 @@ export default function decorate(block) {
         unsubscribePricing?.();
         unsubscribePricing = null;
         pricing = null;
-        desktop.removeEventListener('change', responsiveRender);
       },
     });
     unsubscribe = subscribe(render);
-    desktop.addEventListener('change', responsiveRender);
     if (getState().status === 'idle') initialize().catch(() => {});
   }
   instances.set(block, {

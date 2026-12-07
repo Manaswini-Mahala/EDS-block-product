@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { SourceTextModule } from 'node:vm';
+import createProductDetailContext from '../scripts/utils/product-detail-context.js';
 
 const stateUrl = new URL('../scripts/state/app-state.js', import.meta.url);
 const serviceUrl = new URL('../scripts/services/product-service.js', import.meta.url);
@@ -11,16 +12,20 @@ const resolverUrl = new URL('../scripts/services/product-service-resolver.js', i
 const implementationUrl = new URL(`${resolverUrl.href}?implementation`);
 const preferenceUrl = new URL('../scripts/services/currency-preference-service.js', import.meta.url);
 const preferenceImplementationUrl = new URL(`${preferenceUrl.href}?implementation`);
+const commerceUrl = new URL('../scripts/services/commerce-persistence-service.js', import.meta.url);
+const commerceImplementationUrl = new URL(`${commerceUrl.href}?implementation`);
 const dependencyUrls = [stateUrl, serviceUrl, resolverUrl,
   new URL('../scripts/services/local-product-adapter.js', import.meta.url),
   new URL('../scripts/services/dummyjson-product-service.js', import.meta.url),
   new URL('../scripts/services/product-normalizer.js', import.meta.url),
   new URL('../scripts/config/product-discovery.js', import.meta.url),
+  new URL('../scripts/config/product-enrichment.js', import.meta.url),
   new URL('../scripts/config/currency.js', import.meta.url),
-  new URL('../scripts/utils/custom-metadata.js', import.meta.url), preferenceUrl];
+  new URL('../scripts/utils/custom-metadata.js', import.meta.url), preferenceUrl, commerceUrl];
 const moduleSources = new Map(await Promise.all(dependencyUrls.map(async (url) => [
   url.href, await readFile(url, 'utf8'),
 ])));
+const enrichmentRecords = JSON.parse(await readFile(new URL('../data/product-enrichment.json', import.meta.url), 'utf8'));
 const catalogue = [
   {
     id: 'P001', name: 'First', brand: 'Brand A', category: 'Laptop', price: 300, specifications: { ram: '16GB' },
@@ -54,9 +59,47 @@ function apiResponse(products = apiCatalogue, overrides = {}) {
 async function createStore(context, fetchImplementation = async (url) => (
   url.hostname === 'dummyjson.com' ? apiResponse()
     : { ok: true, json: async () => structuredClone(catalogue) }
-), metadata = { count: 0, value: '' }, preference = {}) {
-  const fetchMock = context.mock.method(globalThis, 'fetch', fetchImplementation);
+), metadata = { count: 0, value: '' }, preference = {}, commerce = {}) {
+  const fetchMock = context.mock.fn(fetchImplementation);
+  const enrichmentUrl = new URL('../data/product-enrichment.json', import.meta.url);
+  context.mock.method(globalThis, 'fetch', (...args) => (
+    args[0].href === enrichmentUrl.href
+      ? Promise.resolve({ ok: true, json: async () => structuredClone(enrichmentRecords) })
+      : fetchMock(...args)
+  ));
   const sources = new Map(moduleSources);
+  sources.set(commerceImplementationUrl.href, sources.get(commerceUrl.href));
+  sources.set(commerceUrl.href, `
+    import createPersistence from './commerce-persistence-service.js?implementation';
+    export const values = new Map(${JSON.stringify(commerce.saved || [])});
+    export const calls = { access: 0, reads: [], writes: [] };
+    export let failure = ${JSON.stringify(commerce.failure || '')};
+    let onRead;
+    export function setFailure(value) { failure = value; }
+    export function setOnRead(value) { onRead = value; }
+    export default function createService() {
+      return createPersistence({
+        getStorage() {
+          calls.access += 1;
+          if (failure === 'access') throw new Error('Storage unavailable');
+          if (failure === 'absent') return null;
+          return {
+            getItem(key) {
+              calls.reads.push(key);
+              if (onRead) onRead();
+              if (failure === 'getItem') throw new Error('Read denied');
+              return values.get(key) ?? null;
+            },
+            setItem(key, value) {
+              calls.writes.push([key, value]);
+              if (failure === 'setItem') throw new Error('Quota exceeded');
+              values.set(key, value);
+            },
+          };
+        },
+      });
+    }
+  `);
   sources.set(preferenceImplementationUrl.href, sources.get(preferenceUrl.href));
   sources.set(preferenceUrl.href, `
     import createPreference from './currency-preference-service.js?implementation';
@@ -129,6 +172,7 @@ async function createStore(context, fetchImplementation = async (url) => (
     resolver: modules.get(resolverUrl.href).namespace,
     reader: modules.get(readerUrl.href).namespace,
     preference: modules.get(preferenceUrl.href).namespace,
+    get commerce() { return modules.get(commerceUrl.href).namespace; },
     fetchMock,
     async importTwice() {
       const importer = new SourceTextModule(`
@@ -142,6 +186,144 @@ async function createStore(context, fetchImplementation = async (url) => (
     },
   };
 }
+
+function createDetailFixture(context, store, readSource, url) {
+  const prices = Object.freeze({
+    status: 'idle',
+    targetCurrency: 'USD',
+    quote: null,
+    error: null,
+    revision: 0,
+    amounts: Object.freeze({}),
+  });
+  const trackedStore = {
+    ...store,
+    initialize: context.mock.fn(store.initialize),
+    subscribe: context.mock.fn(store.subscribe),
+  };
+  const releasePricing = context.mock.fn();
+  const pricing = {
+    getSnapshot: () => prices,
+    subscribe: context.mock.fn((listener) => {
+      listener(prices);
+      return releasePricing;
+    }),
+  };
+  return {
+    detail: createProductDetailContext({
+      store: trackedStore, pricing, readSource, url,
+    }),
+    store: trackedStore,
+    pricing,
+    releasePricing,
+  };
+}
+
+test('source inspection and PDP initialization share the same locked State resolver and service', async (context) => {
+  await ['local', 'dummyjson'].reduce((previous, source) => previous.then(() => context.test(
+    source,
+    async (nestedContext) => {
+      const {
+        store, reader, resolver, fetchMock,
+      } = await createStore(nestedContext, undefined, { count: 1, value: source });
+      assert.equal(store.getProductSourceSelection(), null);
+      assert.equal(reader.reads, 0);
+      const selection = store.resolveProductSourceSelection();
+      assert.deepEqual(selection, { source, explicit: true });
+      assert(Object.isFrozen(selection));
+      assert.equal(selection, resolver.instance.getSourceSelection());
+      assert.equal(resolver.constructions, 1);
+      assert.equal(store.getState().status, 'idle');
+      assert.equal(fetchMock.mock.callCount(), 0);
+      reader.setMetadata({ count: 1, value: source === 'local' ? 'dummyjson' : 'local' });
+      const id = source === 'local' ? 'P001' : '1';
+      const fixture = createDetailFixture(
+        nestedContext,
+        store,
+        () => ({ count: 1, value: source }),
+        `/product?productId=${id}&source=${source}`,
+      );
+      assert.equal(fetchMock.mock.callCount(), 0);
+      const first = fixture.detail.subscribe(() => {});
+      const second = fixture.detail.subscribe(() => {});
+      await store.initialize();
+      const snapshot = fixture.detail.getSnapshot();
+      assert.equal(snapshot.status, 'ready');
+      assert.equal(snapshot.product, store.getState().products[0]);
+      assert.equal(snapshot.product.id, id);
+      assert.equal(snapshot.product.sourceCurrency, 'USD');
+      assert.equal(snapshot.product, await resolver.instance.getService().getProductById(id));
+      if (source === 'dummyjson') {
+        assert.equal(snapshot.product.subtitle, 'Demonstration merchandising content');
+        assert.equal(snapshot.product.pdpContentProvenance.kind, 'demonstration');
+        assert.equal(Object.isFrozen(snapshot.product.highlights), true);
+        assert.equal(Object.isFrozen(snapshot.product.pdpContentProvenance), true);
+      } else {
+        assert.equal('subtitle' in snapshot.product, false);
+        assert.equal('pdpContentProvenance' in snapshot.product, false);
+      }
+      assert.equal(fixture.store.initialize.mock.callCount(), 1);
+      assert.equal(fetchMock.mock.callCount(), 1);
+      assert.equal(
+        fetchMock.mock.calls[0].arguments[0].hostname === 'dummyjson.com',
+        source === 'dummyjson',
+      );
+      assert.equal(store.getProductSourceSelection(), selection);
+      assert.equal(reader.reads, 1);
+      first();
+      second();
+      assert.equal(fixture.releasePricing.mock.callCount(), 1);
+      const reconnect = fixture.detail.subscribe(() => {});
+      assert.equal(fixture.store.initialize.mock.callCount(), 1);
+      assert.equal(fetchMock.mock.callCount(), 1);
+      reconnect();
+    },
+  )), Promise.resolve());
+});
+
+test('PDP resolves changed metadata before subscriptions, initialization or any product request', async (context) => {
+  const cases = [
+    { count: 1, value: 'dummyjson' }, { count: 0, value: '' },
+    { count: 1, value: '' }, { count: 1, value: 'other' },
+    { count: 2, value: 'local, local' },
+  ];
+  await cases.reduce((previous, metadata, index) => previous.then(() => context.test(
+    `changed metadata ${index + 1}`,
+    async (nestedContext) => {
+      const { store, reader, fetchMock } = await createStore(nestedContext, undefined, { count: 1, value: 'local' });
+      const fixture = createDetailFixture(nestedContext, store, reader.default, '/product?productId=1&source=local');
+      assert.equal(reader.reads, 1);
+      assert.equal(store.getProductSourceSelection(), null);
+      reader.setMetadata(metadata);
+      const seen = [];
+      const off = fixture.detail.subscribe((snapshot) => seen.push(snapshot));
+      assert.equal(fixture.detail.getSnapshot().status, 'loading-error');
+      assert.equal(fixture.detail.getSnapshot().error.code, 'INVALID_DATA');
+      assert(seen.every((snapshot) => snapshot.product === null));
+      assert.equal((await fixture.detail.retry()).status, 'loading-error');
+      assert.equal(fixture.store.initialize.mock.callCount(), 0);
+      assert.equal(fixture.store.subscribe.mock.callCount(), 0);
+      assert.equal(fixture.pricing.subscribe.mock.callCount(), 0);
+      assert.equal(fetchMock.mock.callCount(), 0);
+      assert.equal(store.getState().status, 'idle');
+      assert.equal(reader.reads, 2);
+      off();
+    },
+  )), Promise.resolve());
+});
+
+test('an overlapping loaded API ID cannot bypass a mismatched PDP source lock', async (context) => {
+  const { store, fetchMock } = await createStore(context, undefined, { count: 1, value: 'dummyjson' });
+  await store.initialize();
+  assert.equal(store.getState().products[0].id, '1');
+  const fixture = createDetailFixture(context, store, () => ({ count: 1, value: 'local' }), '/product?productId=1&source=local');
+  const off = fixture.detail.subscribe(() => {});
+  assert.equal((await fixture.detail.retry()).status, 'loading-error');
+  assert.equal(fixture.detail.getSnapshot().product, null);
+  assert.equal(fixture.store.initialize.mock.callCount(), 0);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  off();
+});
 
 test('starts with an immutable idle snapshot and the agreed defaults without fetching', async (context) => {
   const { store, fetchMock } = await createStore(context);
@@ -157,6 +339,9 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
     sort: 'price-asc',
     comparisonIds: [],
     comparisonLimit: 3,
+    cart: [],
+    wishlistIds: [],
+    commercePersistence: { readStatus: 'idle', writeStatus: 'idle' },
     selectedCurrency: 'USD',
     currencySource: 'fallback',
   });
@@ -166,6 +351,693 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
   assert.ok(Object.isFrozen(store.getState().selectedBrands));
   assert.ok(Object.isFrozen(store.getState().comparisonIds));
   assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+async function createCommerceStore(context, products = apiCatalogue) {
+  const result = await createStore(context, async () => apiResponse(products), {
+    count: 1, value: 'dummyjson',
+  });
+  await result.store.initialize();
+  return result;
+}
+
+function savedCommerce(source, cart = [], wishlistIds = []) {
+  return [[`product-discovery.commerce.v1.${source}`,
+    JSON.stringify({
+      version: 1, source, cart, wishlistIds,
+    })]];
+}
+
+async function createPersistedStore(
+  context,
+  source = 'local',
+  options = {},
+  products = source === 'local' ? catalogue : apiCatalogue,
+) {
+  return createStore(
+    context,
+    async () => (source === 'dummyjson' ? apiResponse(products) : {
+      ok: true, json: async () => structuredClone(products),
+    }),
+    { count: 1, value: source },
+    {},
+    options,
+  );
+}
+
+function assertSavedCommerce(fixture, source = 'local') {
+  const snapshot = fixture.store.getState();
+  assert.deepEqual(JSON.parse(fixture.commerce.values.get(`product-discovery.commerce.v1.${source}`)), {
+    version: 1, source, cart: snapshot.cart, wishlistIds: snapshot.wishlistIds,
+  });
+}
+
+test('commerce hydration reads empty storage once without import-time access or writes', async (context) => {
+  const fixture = await createPersistedStore(context);
+  assert.equal(fixture.commerce.calls.access, 0);
+  const seen = [];
+  fixture.store.subscribe((snapshot) => seen.push(snapshot));
+  const first = fixture.store.initialize();
+  assert.equal(fixture.store.initialize(), first);
+  const ready = await first;
+  assert.deepEqual(ready.cart, []);
+  assert.deepEqual(ready.wishlistIds, []);
+  assert.deepEqual(ready.commercePersistence, { readStatus: 'empty', writeStatus: 'idle' });
+  assert.deepEqual(seen.map((snapshot) => snapshot.status), ['idle', 'loading', 'ready']);
+  assert.deepEqual(fixture.commerce.calls.reads, ['product-discovery.commerce.v1.local']);
+  assert.equal(await fixture.store.initialize(), ready);
+  assert.equal(fixture.commerce.calls.reads.length, 1);
+  assert.equal(fixture.commerce.calls.writes.length, 0);
+});
+
+test('commerce hydration restores valid local cart and wishlist together', async (context) => {
+  const cart = [{ productId: 'P001', quantity: 2 }];
+  const { store } = await createStore(context, undefined, undefined, {}, {
+    saved: savedCommerce('local', cart, ['P002']),
+  });
+  const ready = await store.initialize();
+  assert.deepEqual(ready.cart, cart);
+  assert.deepEqual(ready.wishlistIds, ['P002']);
+  assert.deepEqual(ready.commercePersistence, { readStatus: 'success', writeStatus: 'idle' });
+});
+
+test('commerce hydration honors an early cart clear without clearing saved wishlist', async (context) => {
+  const fixture = await createStore(context, undefined, undefined, {}, {
+    saved: savedCommerce('local', [{ productId: 'P001', quantity: 2 }], ['P002']),
+  });
+  const { store } = fixture;
+  const idle = store.getState();
+  assert.equal(store.clearCart(), idle);
+  const ready = await store.initialize();
+  assert.deepEqual(ready.cart, []);
+  assert.deepEqual(ready.wishlistIds, ['P002']);
+  assert.equal(fixture.commerce.calls.writes.length, 1);
+  assertSavedCommerce(fixture);
+});
+
+['local', 'dummyjson'].forEach((source) => {
+  test(`commerce persisted ${source} changes survive a fresh State lifecycle`, async (context) => {
+    const first = await createPersistedStore(context, source);
+    await first.store.initialize();
+    const id = source === 'local' ? 'P001' : '3';
+    first.store.addToCart(id, 1);
+    first.store.setWishlistSelected(id, true);
+    const previous = first.store.getState();
+    const reloaded = await createPersistedStore(context, source, {
+      saved: [...first.commerce.values],
+    });
+    const ready = await reloaded.store.initialize();
+    assert.notEqual(ready, previous);
+    assert.notEqual(ready.cart, previous.cart);
+    assert.deepEqual(ready.cart, previous.cart);
+    assert.deepEqual(ready.wishlistIds, previous.wishlistIds);
+    assert.equal(reloaded.commerce.calls.reads.length, 1);
+    assert.equal(reloaded.commerce.calls.writes.length, 0);
+  });
+
+  test(`commerce hydration and writes isolate ${source} with overlapping opaque IDs`, async (context) => {
+    const other = source === 'local' ? 'dummyjson' : 'local';
+    const local = savedCommerce('local', [{ productId: '1', quantity: 2 }], ['1']);
+    const api = savedCommerce('dummyjson', [{ productId: '1', quantity: 3 }], ['1']);
+    const products = source === 'local' ? [{ id: '1', name: 'Local' }]
+      : [{ id: 1, title: 'API', stock: 5 }];
+    const saved = [...local, ...api];
+    const fixture = await createPersistedStore(context, source, { saved }, products);
+    const untouched = fixture.commerce.values.get(`product-discovery.commerce.v1.${other}`);
+    const ready = await fixture.store.initialize();
+    assert.deepEqual(ready.cart, [{ productId: '1', quantity: source === 'local' ? 2 : 3 }]);
+    assert.deepEqual(ready.wishlistIds, ['1']);
+    assert.equal(fixture.commerce.calls.writes.length, 0);
+    fixture.reader.setMetadata({ count: 1, value: other });
+    fixture.store.addToCart('1', 1);
+    assertSavedCommerce(fixture, source);
+    assert.equal(fixture.commerce.values.get(`product-discovery.commerce.v1.${other}`), untouched);
+    assert.deepEqual(fixture.commerce.calls.reads, [`product-discovery.commerce.v1.${source}`]);
+    assert.equal(fixture.commerce.calls.writes[0][0], `product-discovery.commerce.v1.${source}`);
+    assert.equal(await fixture.store.initialize(), fixture.store.getState());
+    assert.equal(fixture.reader.reads, 1);
+    assert.equal(fixture.fetchMock.mock.callCount(), 1);
+  });
+
+  test(`commerce hydration never falls back from missing ${source} storage`, async (context) => {
+    const other = source === 'local' ? 'dummyjson' : 'local';
+    const fixture = await createPersistedStore(context, source, {
+      saved: savedCommerce(other, [{ productId: '1', quantity: 1 }], ['1']),
+    });
+    const ready = await fixture.store.initialize();
+    assert.deepEqual(ready.cart, []);
+    assert.deepEqual(ready.wishlistIds, []);
+    assert.equal(ready.commercePersistence.readStatus, 'empty');
+    assert.deepEqual(fixture.commerce.calls.reads, [`product-discovery.commerce.v1.${source}`]);
+    assert.equal(fixture.commerce.calls.writes.length, 0);
+  });
+});
+
+test('commerce hydration removes stale IDs and preserves exact casing and special IDs', async (context) => {
+  const products = ['1', '001', 'Case', '__proto__', 'a&b'].map((id) => ({ id, name: id }));
+  const cart = products.map(({ id }) => ({ productId: id, quantity: 2 }));
+  const ids = products.map(({ id }) => id);
+  const fixture = await createPersistedStore(context, 'local', {
+    saved: savedCommerce('local', [...cart, { productId: 'case', quantity: 1 }], [...ids, 'unknown']),
+  }, products);
+  const ready = await fixture.store.initialize();
+  assert.deepEqual(ready.cart, cart);
+  assert.deepEqual(ready.wishlistIds, ids);
+  assert.equal(fixture.commerce.calls.writes.length, 0);
+});
+
+const invalidCommercePayloads = [
+  '{',
+  ...[0, -1, 1.5, '2', null, Number.MAX_SAFE_INTEGER + 1].map((quantity) => JSON.stringify({
+    version: 1,
+    source: 'local',
+    cart: [{ productId: 'P001', quantity: 1 }, { productId: 'P002', quantity }],
+    wishlistIds: ['P003'],
+  })),
+  ...[{ version: 2 }, { source: 'dummyjson' }, { price: 99 },
+    { wishlistIds: ['P003', 'P003'] }, { wishlistIds: [' P003'] },
+    { cart: [{ productId: 'P001', quantity: 1 }, { productId: 'P001', quantity: 2 }] }]
+    .map((change) => JSON.stringify({
+      version: 1, source: 'local', cart: [{ productId: 'P001', quantity: 1 }], wishlistIds: ['P003'], ...change,
+    })),
+];
+
+invalidCommercePayloads.forEach((raw, index) => {
+  test(`commerce hydration rejects structural corruption ${index + 1} without partial restore or repair`, async (context) => {
+    const key = 'product-discovery.commerce.v1.local';
+    const fixture = await createPersistedStore(context, 'local', { saved: [[key, raw]] });
+    const ready = await fixture.store.initialize();
+    assert.equal(ready.status, 'ready');
+    assert.equal(ready.error, null);
+    assert.deepEqual(ready.cart, []);
+    assert.deepEqual(ready.wishlistIds, []);
+    assert.deepEqual(ready.commercePersistence, { readStatus: 'invalid-data', writeStatus: 'idle' });
+    assert.equal(fixture.commerce.values.get(key), raw);
+    assert.equal(fixture.commerce.calls.writes.length, 0);
+  });
+});
+
+test('commerce hydration drops zero-stock and excessive lines without clamping and keeps unavailable wishlist', async (context) => {
+  const fixture = await createPersistedStore(context, 'dummyjson', {
+    saved: savedCommerce('dummyjson', [
+      { productId: '1', quantity: 1 }, { productId: '2', quantity: 1 },
+      { productId: '3', quantity: 3 }, { productId: '4', quantity: 3 },
+    ], ['1', '2', 'unknown']),
+  });
+  const ready = await fixture.store.initialize();
+  assert.deepEqual(ready.cart, [{ productId: '2', quantity: 1 }, { productId: '4', quantity: 3 }]);
+  assert.deepEqual(ready.wishlistIds, ['1', '2']);
+  assert.equal(ready.commercePersistence.readStatus, 'success');
+  assert.equal(fixture.commerce.calls.writes.length, 0);
+});
+
+test('commerce hydration excludes unavailable local products but permits unknown stock and safe quantities', async (context) => {
+  const fixture = await createPersistedStore(context, 'local', {
+    saved: savedCommerce('local', [
+      { productId: 'P001', quantity: 1 },
+      { productId: 'P002', quantity: Number.MAX_SAFE_INTEGER },
+    ], ['P001']),
+  }, [{ ...catalogue[0], availability: false }, catalogue[1]]);
+  const ready = await fixture.store.initialize();
+  assert.deepEqual(ready.cart, [{ productId: 'P002', quantity: Number.MAX_SAFE_INTEGER }]);
+  assert.deepEqual(ready.wishlistIds, ['P001']);
+  assert.throws(() => fixture.store.addToCart('P002', 1), /Aggregate cart quantity is unsafe/);
+  assert.equal(fixture.commerce.calls.writes.length, 0);
+});
+
+['access', 'absent', 'getItem'].forEach((failure) => {
+  test(`commerce hydration and commands remain usable with ${failure} storage failure`, async (context) => {
+    const fixture = await createPersistedStore(context, 'local', { failure });
+    const ready = await fixture.store.initialize();
+    const readStatus = failure === 'getItem' ? 'storage-error' : 'storage-unavailable';
+    assert.equal(ready.status, 'ready');
+    assert.equal(ready.error, null);
+    assert.deepEqual(ready.commercePersistence, { readStatus, writeStatus: 'idle' });
+    const added = fixture.store.addToCart('P001', 1);
+    assert.equal(added, fixture.store.getState());
+    assert.deepEqual(added.cart, [{ productId: 'P001', quantity: 1 }]);
+    assert.equal(added.commercePersistence.writeStatus, failure === 'getItem' ? 'success' : 'storage-unavailable');
+    assert.deepEqual(fixture.store.setWishlistSelected('P002', true).wishlistIds, ['P002']);
+    fixture.commerce.setFailure('');
+    fixture.store.setCartQuantity('P001', 2);
+    assertSavedCommerce(fixture);
+    assert.deepEqual(fixture.store.getState().commercePersistence, { readStatus, writeStatus: 'success' });
+    assert.equal(fixture.store.getState().error, null);
+  });
+});
+
+test('commerce failed writes retain memory and stored data and recover on the next changed command', async (context) => {
+  const saved = savedCommerce('local', [{ productId: 'P001', quantity: 1 }]);
+  const fixture = await createPersistedStore(context, 'local', { saved, failure: 'setItem' });
+  const before = await fixture.store.initialize();
+  const added = fixture.store.addToCart('P001', 1);
+  assert.equal(added, fixture.store.getState());
+  assert.deepEqual(added.cart, [{ productId: 'P001', quantity: 2 }]);
+  assert.deepEqual(before.cart, [{ productId: 'P001', quantity: 1 }]);
+  assert.deepEqual(added.commercePersistence, { readStatus: 'success', writeStatus: 'storage-error' });
+  fixture.store.setWishlistSelected('P002', true);
+  assert.equal(fixture.commerce.values.get(saved[0][0]), saved[0][1]);
+  assert.equal(fixture.store.getState().error, null);
+  fixture.commerce.setFailure('');
+  fixture.store.setCartQuantity('P001', 3);
+  assertSavedCommerce(fixture);
+  assert.deepEqual(fixture.store.getState().wishlistIds, ['P002']);
+  assert.equal(fixture.store.getState().commercePersistence.writeStatus, 'success');
+});
+
+['cart', 'wishlist'].forEach((collection) => {
+  ['loading', 'read'].forEach((timing) => {
+    test(`commerce early ${collection} clear during ${timing} overrides only that restored collection`, async (context) => {
+      const fixture = await createPersistedStore(context, 'local', {
+        saved: savedCommerce('local', [{ productId: 'P001', quantity: 2 }], ['P002']),
+      });
+      const clear = () => {
+        const before = fixture.store.getState();
+        assert.equal(collection === 'cart' ? fixture.store.clearCart() : fixture.store.clearWishlist(), before);
+      };
+      if (timing === 'read') fixture.commerce.setOnRead(clear);
+      const request = fixture.store.initialize();
+      assert.equal(fixture.store.getState().status, 'loading');
+      assert.equal(fixture.commerce.calls.writes.length, 0);
+      if (timing === 'loading') clear();
+      const ready = await request;
+      assert.deepEqual(ready.cart, collection === 'cart' ? [] : [{ productId: 'P001', quantity: 2 }]);
+      assert.deepEqual(ready.wishlistIds, collection === 'wishlist' ? [] : ['P002']);
+      assert.equal(fixture.commerce.calls.writes.length, 1);
+      assertSavedCommerce(fixture);
+    });
+  });
+});
+
+test('commerce idle wishlist clear and empty clears do not restore or write unnecessarily', async (context) => {
+  const fixture = await createPersistedStore(context, 'local', { saved: savedCommerce('local', [], ['P002']) });
+  const idle = fixture.store.getState();
+  assert.equal(fixture.store.clearWishlist(), idle);
+  assert.deepEqual((await fixture.store.initialize()).wishlistIds, []);
+  assertSavedCommerce(fixture);
+  const empty = await createPersistedStore(context);
+  const initial = empty.store.getState();
+  assert.equal(empty.store.clearCart(), initial);
+  assert.equal(empty.store.clearWishlist(), initial);
+  await empty.store.initialize();
+  assert.equal(empty.commerce.calls.writes.length, 0);
+});
+
+test('commerce stored empty payload remains success and both early clears publish only once despite write failure', async (context) => {
+  const empty = await createPersistedStore(context, 'local', { saved: savedCommerce('local') });
+  assert.equal((await empty.store.initialize()).commercePersistence.readStatus, 'success');
+  assert.equal(empty.commerce.calls.writes.length, 0);
+  const saved = savedCommerce('local', [{ productId: 'P001', quantity: 1 }], ['P002']);
+  const fixture = await createPersistedStore(context, 'local', { saved, failure: 'setItem' });
+  const seen = [];
+  fixture.store.subscribe((snapshot) => seen.push(snapshot));
+  fixture.store.initialize();
+  fixture.store.clearCart();
+  fixture.store.clearWishlist();
+  const ready = await fixture.store.initialize();
+  assert.deepEqual(seen.map((snapshot) => snapshot.status), ['idle', 'loading', 'ready']);
+  assert.deepEqual(ready.cart, []);
+  assert.deepEqual(ready.wishlistIds, []);
+  assert.deepEqual(ready.commercePersistence, { readStatus: 'success', writeStatus: 'storage-error' });
+  assert.equal(ready.error, null);
+  assert.equal(fixture.commerce.values.get(saved[0][0]), saved[0][1]);
+  assert.equal(fixture.commerce.calls.writes.length, 1);
+  assert.equal(await fixture.store.initialize(), ready);
+  assert.equal(fixture.commerce.calls.writes.length, 1);
+});
+
+test('commerce product commands before hydration reject without writes and preserve initialization sharing', async (context) => {
+  const fixture = await createPersistedStore(context, 'local', {
+    saved: savedCommerce('local', [{ productId: 'P001', quantity: 2 }], ['P002']),
+  });
+  const commands = [
+    () => fixture.store.addToCart('P001', 1), () => fixture.store.setCartQuantity('P001', 1),
+    () => fixture.store.removeFromCart('P001'), () => fixture.store.setWishlistSelected('P002', false),
+  ];
+  commands.forEach((command) => assert.throws(command, /Initialize the catalogue/));
+  const request = fixture.store.initialize();
+  assert.equal(fixture.store.initialize(), request);
+  commands.forEach((command) => assert.throws(command, /Initialize the catalogue/));
+  assert.equal(fixture.commerce.calls.reads.length, 0);
+  assert.equal(fixture.commerce.calls.writes.length, 0);
+  await request;
+  fixture.store.addToCart('P001', 1);
+  const latest = fixture.store.getState();
+  assert.equal(await fixture.store.initialize(), latest);
+  assert.equal(fixture.commerce.calls.reads.length, 1);
+  assert.deepEqual(latest.cart, [{ productId: 'P001', quantity: 3 }]);
+  assertSavedCommerce(fixture);
+});
+
+test('commerce early clears survive failed catalogue initialization and same-source retry', async (context) => {
+  let failed = true;
+  const fixture = await createStore(context, async () => {
+    if (failed) throw Error('Offline');
+    return apiResponse();
+  }, { count: 1, value: 'dummyjson' }, {}, {
+    saved: savedCommerce('dummyjson', [{ productId: '3', quantity: 2 }], ['1']),
+  });
+  fixture.store.clearCart();
+  await assert.rejects(fixture.store.initialize());
+  assert.equal(fixture.commerce.calls.reads.length, 0);
+  assert.equal(fixture.commerce.calls.writes.length, 0);
+  assert.equal(fixture.store.getState().commercePersistence.readStatus, 'idle');
+  failed = false;
+  const ready = await fixture.store.initialize();
+  assert.deepEqual(ready.cart, []);
+  assert.deepEqual(ready.wishlistIds, ['1']);
+  assert.equal(fixture.commerce.calls.reads.length, 1);
+  assertSavedCommerce(fixture, 'dummyjson');
+});
+
+test('commerce successful changed commands each persist only current IDs and quantities', async (context) => {
+  const fixture = await createPersistedStore(context);
+  await fixture.store.initialize();
+  const actions = [
+    () => fixture.store.addToCart('P001', 1), () => fixture.store.addToCart('P001', 1),
+    () => fixture.store.setCartQuantity('P001', 3), () => fixture.store.setWishlistSelected('P002', true),
+    () => fixture.store.removeFromCart('P001'), () => fixture.store.addToCart('P003', 1),
+    () => fixture.store.clearCart(), () => fixture.store.setWishlistSelected('P002', false),
+    () => fixture.store.setWishlistSelected('P003', true), () => fixture.store.clearWishlist(),
+  ];
+  actions.forEach((action, index) => {
+    assert.equal(action(), fixture.store.getState());
+    assert.equal(fixture.commerce.calls.writes.length, index + 1);
+    assertSavedCommerce(fixture);
+  });
+  const writes = fixture.commerce.calls.writes.length;
+  fixture.store.applyFilters({ searchQuery: 'First' });
+  fixture.store.setSort('name-desc');
+  fixture.store.setCurrency('EUR');
+  fixture.store.setComparisonSelected('P001', true);
+  assert.equal(fixture.commerce.calls.writes.length, writes);
+});
+
+test('commerce no-op and invalid commands never write or notify', async (context) => {
+  const fixture = await createPersistedStore(context);
+  await fixture.store.initialize();
+  fixture.store.addToCart('P001', 2);
+  fixture.store.setWishlistSelected('P002', true);
+  const listener = context.mock.fn();
+  fixture.store.subscribe(listener);
+  const before = fixture.store.getState();
+  const writes = fixture.commerce.calls.writes.length;
+  [() => fixture.store.setCartQuantity('P001', 2), () => fixture.store.removeFromCart('P003'),
+    () => fixture.store.setWishlistSelected('P002', true),
+    () => fixture.store.setWishlistSelected('P003', false)].forEach((action) => assert.equal(action(), before));
+  [() => fixture.store.addToCart('unknown', 1), () => fixture.store.addToCart('P001', 0),
+    () => fixture.store.setCartQuantity('P001', 1.5), () => fixture.store.setCartQuantity('P003', 1),
+    () => fixture.store.removeFromCart('unknown'),
+    () => fixture.store.setWishlistSelected('P003', 'true')].forEach((action) => assert.throws(action));
+  assert.equal(fixture.store.getState(), before);
+  assert.equal(fixture.commerce.calls.writes.length, writes);
+  assert.equal(listener.mock.callCount(), 1);
+  fixture.store.clearCart();
+  fixture.store.clearWishlist();
+  const empty = fixture.store.getState();
+  const clearedWrites = fixture.commerce.calls.writes.length;
+  assert.equal(fixture.store.clearCart(), empty);
+  assert.equal(fixture.store.clearWishlist(), empty);
+  assert.equal(fixture.commerce.calls.writes.length, clearedWrites);
+});
+
+test('commerce hydration sends multiple subscribers one coherent immutable ready snapshot', async (context) => {
+  const fixture = await createPersistedStore(context, 'local', {
+    saved: savedCommerce('local', [{ productId: 'P001', quantity: 2 }], ['P002']),
+  });
+  const seen = [[], [], []];
+  seen.forEach((snapshots) => fixture.store.subscribe((snapshot) => snapshots.push(snapshot)));
+  const ready = await fixture.store.initialize();
+  seen.forEach((snapshots) => {
+    assert.deepEqual(snapshots.map((snapshot) => snapshot.status), ['idle', 'loading', 'ready']);
+    assert.equal(snapshots[2], ready);
+    assert.deepEqual(snapshots[1].cart, []);
+    assert.deepEqual(snapshots[1].wishlistIds, []);
+  });
+  assert(Object.isFrozen(ready));
+  assert(Object.isFrozen(ready.cart));
+  assert(Object.isFrozen(ready.cart[0]));
+  assert(Object.isFrozen(ready.wishlistIds));
+  assert(Object.isFrozen(ready.commercePersistence));
+  assert.throws(() => { ready.cart[0].quantity = 3; }, TypeError);
+  assert.throws(() => { ready.commercePersistence.readStatus = 'empty'; }, TypeError);
+});
+
+test('commerce hydration preserves reentrant ready commands and never saves a stale outer snapshot', async (context) => {
+  const fixture = await createPersistedStore(context, 'local', {
+    saved: savedCommerce('local', [{ productId: 'P001', quantity: 2 }], ['P002']),
+  });
+  fixture.store.subscribe((snapshot) => {
+    if (snapshot.status === 'ready' && snapshot.cart[0]?.quantity === 2) {
+      fixture.store.setCartQuantity('P001', 3);
+      fixture.store.setWishlistSelected('P003', true);
+    }
+  });
+  const seen = [];
+  fixture.store.subscribe((snapshot) => seen.push(snapshot));
+  const ready = await fixture.store.initialize();
+  assert.equal(ready, fixture.store.getState());
+  assert.deepEqual(ready.cart, [{ productId: 'P001', quantity: 3 }]);
+  assert.deepEqual(ready.wishlistIds, ['P002', 'P003']);
+  assert.equal(seen.at(-1), ready);
+  assert.equal(seen.filter((snapshot) => snapshot.status === 'ready').length, 1);
+  assert.equal(fixture.commerce.calls.writes.length, 2);
+  assertSavedCommerce(fixture);
+});
+
+test('commerce adds, merges, updates and explicitly removes cart entries', async (context) => {
+  const { store } = await createCommerceStore(context);
+  const initial = store.getState();
+  const added = store.addToCart('3', 1);
+  assert.equal(added, store.getState());
+  assert.deepEqual(added.cart, [{ productId: '3', quantity: 1 }]);
+  assert.deepEqual(store.addToCart('3', 1).cart, [{ productId: '3', quantity: 2 }]);
+  assert.deepEqual(store.setCartQuantity('3', 1).cart, [{ productId: '3', quantity: 1 }]);
+  store.addToCart('2', 1);
+  assert.deepEqual(store.removeFromCart('3').cart, [{ productId: '2', quantity: 1 }]);
+  assert.deepEqual(store.clearCart().cart, []);
+  assert.deepEqual(initial.cart, []);
+  assert.deepEqual(added.cart, [{ productId: '3', quantity: 1 }]);
+});
+
+test('commerce wishlist selects, deduplicates, deselects and clears independently', async (context) => {
+  const { store } = await createCommerceStore(context);
+  store.addToCart('2', 1);
+  const selected = store.setWishlistSelected('1', true);
+  assert.deepEqual(selected.wishlistIds, ['1']);
+  assert.equal(store.setWishlistSelected('1', true), selected);
+  store.setWishlistSelected('3', true);
+  assert.deepEqual(store.setWishlistSelected('1', false).wishlistIds, ['3']);
+  const cleared = store.clearWishlist();
+  assert.deepEqual(cleared.wishlistIds, []);
+  assert.equal(cleared.cart, selected.cart);
+  assert.deepEqual(selected.wishlistIds, ['1']);
+});
+
+test('commerce missing cart updates reject and absent removals are no-ops', async (context) => {
+  const { store } = await createCommerceStore(context);
+  const initial = store.getState();
+  assert.throws(() => store.setCartQuantity('2', 1), /not in the cart/);
+  assert.equal(store.removeFromCart('2'), initial);
+  assert.equal(store.getState(), initial);
+});
+
+test('commerce rejects malformed and unknown IDs and nonboolean wishlist flags atomically', async (context) => {
+  const { store } = await createCommerceStore(context);
+  const listener = context.mock.fn();
+  store.subscribe(listener);
+  const initial = store.getState();
+  const actions = [
+    (id) => store.addToCart(id, 1), (id) => store.setCartQuantity(id, 1),
+    (id) => store.removeFromCart(id), (id) => store.setWishlistSelected(id, true),
+    (id) => store.setWishlistSelected(id, false),
+  ];
+  actions.forEach((action) => {
+    [undefined, null, 3, '', ' ', ' 3', '3 ', {}].forEach((id) => {
+      assert.throws(() => action(id), TypeError);
+    });
+    ['unknown', '03', 'P001'].forEach((id) => assert.throws(() => action(id), RangeError));
+  });
+  [undefined, null, 1, 'true', {}].forEach((selected) => {
+    assert.throws(() => store.setWishlistSelected('3', selected), TypeError);
+  });
+  assert.equal(store.getState(), initial);
+  assert.equal(listener.mock.callCount(), 1);
+});
+
+test('commerce rejects invalid quantities including zero without removing or notifying', async (context) => {
+  const { store } = await createCommerceStore(context);
+  store.addToCart('3', 1);
+  const listener = context.mock.fn();
+  store.subscribe(listener);
+  const initial = store.getState();
+  [undefined, null, '1', true, {}, 0, -1, 1.5, NaN, Infinity,
+    Number.MAX_SAFE_INTEGER + 1, 1n].forEach((quantity) => {
+    assert.throws(() => store.addToCart('3', quantity), TypeError);
+    assert.throws(() => store.setCartQuantity('3', quantity), TypeError);
+    assert.equal(store.getState(), initial);
+  });
+  assert.equal(listener.mock.callCount(), 1);
+});
+
+test('commerce enforces normalized numeric stock on additions, merges and updates', async (context) => {
+  const { store } = await createCommerceStore(context);
+  assert.throws(() => store.addToCart('1', 1), RangeError);
+  assert.throws(() => store.addToCart('3', 3), /exceeds product stock/);
+  store.addToCart('3', 1);
+  const initial = store.getState();
+  assert.throws(() => store.addToCart('3', 2), /exceeds product stock/);
+  assert.throws(() => store.setCartQuantity('3', 3), /exceeds product stock/);
+  assert.equal(store.getState(), initial);
+  assert.equal(store.setCartQuantity('3', 2).cart[0].quantity, 2);
+});
+
+test('commerce rejects unsafe aggregate quantity without changing a safe existing entry', async (context) => {
+  const { store } = await createCommerceStore(context, [
+    { ...apiCatalogue[0], stock: Number.MAX_SAFE_INTEGER },
+  ]);
+  store.addToCart('1', Number.MAX_SAFE_INTEGER);
+  const initial = store.getState();
+  assert.throws(() => store.addToCart('1', 1), /Aggregate cart quantity is unsafe/);
+  assert.equal(store.getState(), initial);
+});
+
+test('commerce allows valid quantities without numeric stock and ignores descriptive limits', async (context) => {
+  const { store } = await createStore(context, async () => ({
+    ok: true,
+    json: async () => [{
+      ...catalogue[0], availability: true, specifications: { 'Minimum order quantity': '99' },
+    }],
+  }));
+  await store.initialize();
+  const initial = store.getState();
+  assert.equal(initial.products[0].availability, true);
+  assert.equal(initial.products[0].stock, undefined);
+  assert.deepEqual(store.addToCart('P001', 1).cart, [{ productId: 'P001', quantity: 1 }]);
+  assert.equal(store.addToCart('P001', 1).cart[0].quantity, 2);
+  assert.equal(store.setCartQuantity('P001', 3).cart[0].quantity, 3);
+  assert.equal(
+    store.setCartQuantity('P001', Number.MAX_SAFE_INTEGER).cart[0].quantity,
+    Number.MAX_SAFE_INTEGER,
+  );
+  const full = store.getState();
+  assert.throws(() => store.addToCart('P001', 1), /Aggregate cart quantity is unsafe/);
+  assert.equal(store.getState(), full);
+  assert.deepEqual(initial.cart, []);
+  assert.deepEqual(store.setWishlistSelected('P001', true).wishlistIds, ['P001']);
+});
+
+test('commerce rejects explicitly unavailable products even without numeric stock', async (context) => {
+  const { store } = await createStore(context, async () => ({
+    ok: true, json: async () => [{ ...catalogue[0], availability: false }],
+  }));
+  await store.initialize();
+  const initial = store.getState();
+  assert.equal(initial.products[0].stock, undefined);
+  assert.throws(() => store.addToCart('P001', 1), /Product is unavailable/);
+  assert.equal(store.getState(), initial);
+  assert.deepEqual(store.setWishlistSelected('P001', true).wishlistIds, ['P001']);
+});
+
+test('commerce rejects product commands in idle, loading and error and permits same-source retry', async (context) => {
+  let finish;
+  const { store, fetchMock } = await createStore(context, () => new Promise((resolve) => {
+    finish = resolve;
+  }), { count: 1, value: 'dummyjson' });
+  const check = () => {
+    const initial = store.getState();
+    [() => store.addToCart('3', 1), () => store.setCartQuantity('3', 1),
+      () => store.removeFromCart('3'), () => store.setWishlistSelected('3', true),
+      () => store.setWishlistSelected('3', false)].forEach((action) => {
+      assert.throws(action, /Initialize the catalogue/);
+      assert.equal(store.getState(), initial);
+    });
+    assert.equal(store.clearCart(), initial);
+    assert.equal(store.clearWishlist(), initial);
+    assert(Object.isFrozen(initial.cart));
+    assert(Object.isFrozen(initial.wishlistIds));
+  };
+  check();
+  const request = store.initialize();
+  check();
+  finish({ ok: false, status: 503 });
+  await assert.rejects(request);
+  check();
+  fetchMock.mock.mockImplementation(async () => apiResponse());
+  await store.initialize();
+  assert.deepEqual(store.addToCart('3', 1).cart, [{ productId: '3', quantity: 1 }]);
+});
+
+test('commerce snapshots and nested collections remain immutable with no-op suppression', async (context) => {
+  const { store } = await createCommerceStore(context);
+  store.addToCart('3', 1);
+  const snapshot = store.setWishlistSelected('3', true);
+  const listener = context.mock.fn();
+  store.subscribe(listener);
+  assert(Object.isFrozen(snapshot));
+  assert(Object.isFrozen(snapshot.cart));
+  assert(Object.isFrozen(snapshot.cart[0]));
+  assert(Object.isFrozen(snapshot.wishlistIds));
+  assert.throws(() => { snapshot.cart = []; }, TypeError);
+  assert.throws(() => snapshot.cart.push({ productId: '2', quantity: 1 }), TypeError);
+  assert.throws(() => { snapshot.cart[0].quantity = 2; }, TypeError);
+  assert.throws(() => snapshot.wishlistIds.push('2'), TypeError);
+  assert.equal(store.setCartQuantity('3', 1), snapshot);
+  assert.equal(store.removeFromCart('2'), snapshot);
+  assert.equal(store.setWishlistSelected('3', true), snapshot);
+  assert.equal(store.setWishlistSelected('2', false), snapshot);
+  assert.equal(listener.mock.callCount(), 1);
+  const cleared = store.clearCart();
+  assert.equal(store.clearCart(), cleared);
+  const empty = store.clearWishlist();
+  assert.equal(store.clearWishlist(), empty);
+});
+
+test('commerce survives unrelated updates and locked-source initialization without extra storage', async (context) => {
+  const {
+    store, reader, fetchMock, preference,
+  } = await createCommerceStore(context);
+  store.addToCart('3', 1);
+  const snapshot = store.setWishlistSelected('3', true);
+  const storageCalls = { ...preference.calls };
+  store.addToCart('2', 1);
+  store.removeFromCart('2');
+  assert.deepEqual(preference.calls, storageCalls);
+  ['1', '2', '3'].forEach((id) => store.setComparisonSelected(id, true));
+  assert.throws(() => store.setComparisonSelected('4', true), /maximum of 3/);
+  assert.throws(() => store.setComparisonSelected('3', true), /already selected/);
+  store.applyFilters({ searchQuery: 'First' });
+  store.clearFilters();
+  store.setSort('name-desc');
+  store.setCurrency('EUR');
+  store.clearCurrencyPreference();
+  store.clearComparison();
+  reader.setMetadata({ count: 1, value: 'local' });
+  const latest = await store.initialize();
+  assert.deepEqual(latest.cart, snapshot.cart);
+  assert.equal(latest.wishlistIds, snapshot.wishlistIds);
+  assert.equal(latest.products, snapshot.products);
+  assert.equal(latest.comparisonLimit, 3);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(reader.reads, 1);
+});
+
+test('commerce publication follows existing reentrant subscriber semantics', async (context) => {
+  const { store, commerce } = await createCommerceStore(context);
+  store.subscribe((snapshot) => {
+    if (snapshot.cart.length && !snapshot.wishlistIds.length) store.setWishlistSelected('3', true);
+  });
+  const seen = [];
+  store.subscribe((snapshot) => seen.push(snapshot));
+  const result = store.addToCart('3', 1);
+  assert.equal(result, store.getState());
+  assert.equal(seen.at(-1), result);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(result.wishlistIds, ['3']);
+  assert.equal(commerce.calls.writes.length, 2);
+  assert.deepEqual(JSON.parse(commerce.calls.writes.at(-1)[1]), {
+    version: 1, source: 'dummyjson', cart: result.cart, wishlistIds: result.wishlistIds,
+  });
 });
 
 test('explicit USD is distinct from fallback and clearing restores default provenance', async (context) => {

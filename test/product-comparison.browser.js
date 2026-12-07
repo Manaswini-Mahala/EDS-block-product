@@ -82,33 +82,128 @@ async function fixture(options = {}) {
 }
 
 const tests = [
-  ['mobile stacks products with labeled attributes, maintains focus and avoids overflow', async (use) => {
+  ['heading typography and spacing match discovery components at all widths', async (use) => {
+    const result = await use();
+    const { comparison, frame } = result;
+    const doc = comparison.ownerDocument;
+    const filter = await result.mountFilter();
+    const heading = comparison.querySelector('.product-comparison-heading');
+    const siblingHeadings = [result.block, filter].map((block, index) => {
+      const title = doc.createElement('h2');
+      title.textContent = index ? 'Advanced Search & Filter' : 'Product Listing';
+      if (!index) title.className = 'product-listing-heading';
+      block.prepend(title);
+      return title;
+    });
+    const typography = (node) => {
+      const style = frame.contentWindow.getComputedStyle(node);
+      return ['fontFamily', 'fontSize', 'fontWeight', 'color', 'lineHeight', 'letterSpacing']
+        .map((property) => style[property]);
+    };
+    await [320, 375, 768, 900, 1024, 1280].reduce(async (previous, width) => {
+      await previous;
+      await resize(frame, width);
+      siblingHeadings.forEach((title) => equal(typography(heading), typography(title)));
+      const style = frame.contentWindow.getComputedStyle(comparison);
+      equal(style.paddingTop, style.getPropertyValue('--product-space-l').trim());
+      const description = comparison.querySelector('.product-comparison-status');
+      const descriptionStyle = frame.contentWindow.getComputedStyle(description);
+      equal(descriptionStyle.marginTop, style.getPropertyValue('--product-space-xs').trim());
+      equal(descriptionStyle.marginBottom, style.getPropertyValue('--product-space-m').trim());
+      assert(heading.getBoundingClientRect().height > 0);
+      assert(description.getBoundingClientRect().top >= heading.getBoundingClientRect().bottom);
+      result.store.setComparisonSelected(one, true);
+      const table = comparison.querySelector('table');
+      assert(table.getBoundingClientRect().top >= description.getBoundingClientRect().bottom);
+      equal(table.querySelector('.product-comparison-name').tagName, 'H3');
+      assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth);
+      result.store.clearComparison();
+      assert(!comparison.querySelector('table'));
+    }, Promise.resolve());
+  }],
+  ['comparison removal uses the shared outline command conventions', async (use) => {
+    const result = await use();
+    result.store.setComparisonSelected(one, true);
+    const button = result.comparison.querySelector('[data-remove-id]');
+    const style = result.frame.contentWindow.getComputedStyle(button);
+    equal(style.paddingTop, '8px');
+    equal(style.paddingRight, '12px');
+    equal(style.borderTopWidth, '1px');
+    equal(style.borderRadius, '6px');
+    equal(style.fontSize, '14px');
+    equal(style.fontWeight, '600');
+    equal(style.color, 'rgb(133, 0, 223)');
+    assert(button.getBoundingClientRect().height >= 44);
+    button.click();
+    equal(result.store.getState().comparisonIds, []);
+  }],
+  ['one product-column table retains focus and associations through responsive scrolling', async (use) => {
     const result = await use();
     [one, two, three].forEach((id) => result.store.setComparisonSelected(id, true));
-    result.comparison.querySelector(`[data-remove-id="${two}"]`).focus();
-    await resize(result.frame, 320);
-    assert(!result.comparison.querySelector('table'), 'Mobile table was not replaced');
-    equal(result.comparison.querySelectorAll('article').length, 3);
-    equal(result.comparison.ownerDocument.activeElement.dataset.removeId, two);
-    equal(
-      [...result.comparison.querySelectorAll('article')].map((article) => article.getAttribute('aria-label')),
-      ['Portable Computer', 'Desk Display', 'Travel Adapter'],
-    );
-    result.comparison.querySelectorAll('article').forEach((article) => {
-      equal(article.querySelectorAll('dt').length, 8);
-      equal(article.querySelectorAll('dd').length, 8);
-    });
-    const root = result.comparison.ownerDocument.documentElement;
-    assert(root.scrollWidth <= root.clientWidth, `Overflow: ${root.scrollWidth} > ${root.clientWidth}`);
-    await resize(result.frame, 1100);
-    assert(result.comparison.querySelector('table'), 'Desktop table was not restored');
-    equal(result.comparison.querySelectorAll('article').length, 0);
-    equal(result.comparison.ownerDocument.activeElement.dataset.removeId, two);
+    const { comparison, frame } = result;
+    const doc = comparison.ownerDocument;
+    const table = comparison.querySelector('table');
+    const headers = [...table.querySelectorAll('thead th')];
+    const region = comparison.querySelector('.product-comparison-content');
+    const remove = comparison.querySelector(`[data-remove-id="${two}"]`);
+    equal(headers.map((cell) => cell.dataset.productId), [one, two, three]);
+    equal(headers.map((cell) => cell.scope), ['col', 'col', 'col']);
+    assert(table.querySelector('caption').textContent.includes('Selected products'));
+    equal(region.tabIndex, 0);
+    equal(region.getAttribute('aria-label'), 'Selected product comparison');
+    remove.focus();
+    await [320, 375, 768, 900, 1024, 1280].reduce(async (previous, width) => {
+      await previous;
+      await resize(frame, width);
+      assert(comparison.querySelector('table') === table);
+      assert(comparison.querySelector(`[data-remove-id="${two}"]`) === remove);
+      assert(doc.activeElement === remove);
+      equal(comparison.querySelectorAll('article, dl').length, 0);
+      equal(table.querySelectorAll('thead th').length, 3);
+      equal(new Set(headers.map((cell) => cell.getBoundingClientRect().top)).size, 1);
+      assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth);
+      if (width < 660) assert(region.scrollWidth > region.clientWidth);
+      table.querySelectorAll('tbody th').forEach((cell) => {
+        equal(cell.colSpan, 3);
+        assert(Math.abs(cell.getBoundingClientRect().width
+          - table.getBoundingClientRect().width) < 1);
+      });
+      table.querySelectorAll('tr[data-attribute]').forEach((row) => {
+        const cells = [...row.children];
+        equal(cells.length, 3);
+        equal(cells.map((cell) => cell.tagName), ['TD', 'TD', 'TD']);
+        equal(cells.map((cell) => cell.dataset.productId), [one, two, three]);
+        const label = row.previousElementSibling;
+        equal(label.dataset.label, row.dataset.attribute);
+        equal(label.children.length, 1);
+        cells.forEach((cell, index) => {
+          const associations = cell.getAttribute('headers').split(' ');
+          equal(associations, [
+            headers[index].id,
+            row.parentElement.firstElementChild.firstElementChild.id,
+            label.firstElementChild.id,
+          ]);
+          associations.forEach((id) => assert(doc.getElementById(id)));
+          assert(Math.abs(cell.getBoundingClientRect().left
+            - headers[index].getBoundingClientRect().left) < 1);
+          assert(Math.abs(cell.getBoundingClientRect().width
+            - headers[index].getBoundingClientRect().width) < 1);
+        });
+      });
+      region.scrollLeft = region.scrollWidth;
+      const bounds = region.getBoundingClientRect();
+      table.querySelectorAll('.product-comparison-sticky-label').forEach((label) => {
+        const rect = label.getBoundingClientRect();
+        assert(rect.left >= bounds.left && rect.right <= bounds.right + 1);
+      });
+      region.scrollLeft = 0;
+    }, Promise.resolve());
+    equal(result.control.calls, 1);
   }],
   ['group and section association isolates currency, not shared comparison selection', async (use) => {
     const result = await use({ currency: 'EUR', config: { 'Discovery group': 'special' } });
     result.store.setComparisonSelected(one, true);
-    const price = () => result.comparison.querySelector('[data-attribute="price"] td').textContent;
+    const price = () => result.comparison.querySelector('.product-comparison-price').textContent;
     equal(price(), '$1,200.00');
     result.mount('USD', 'special');
     await result.waitForPrices();
@@ -116,7 +211,7 @@ const tests = [
     const other = await result.mountComparison();
     equal(ids(other), [one]);
     equal(
-      other.querySelector('[data-attribute="price"] td').textContent,
+      other.querySelector('.product-comparison-price').textContent,
       new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080),
     );
     const section = result.comparison.ownerDocument.createElement('div');
@@ -140,7 +235,7 @@ const tests = [
     filter.remove();
     await tick();
     equal(ids(result.comparison), [one]);
-    assert(result.comparison.querySelector('[data-attribute="price"] td').textContent.includes('1,080'));
+    assert(result.comparison.querySelector('.product-comparison-price').textContent.includes('1,080'));
   }],
   ['safe text, relative and broken media, long values, and missing brand use consistent fallbacks', async (use) => {
     const result = await use({
@@ -195,7 +290,7 @@ const tests = [
     equal(result.comparison.querySelectorAll('[data-remove-id]').length, 1);
     equal(result.comparison.querySelector('.product-comparison-authored').textContent, 'Discovery group');
     equal(
-      result.comparison.querySelector('[data-attribute="price"] td').textContent,
+      result.comparison.querySelector('.product-comparison-price').textContent,
       new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080),
     );
     result.comparison.replaceChildren();
@@ -208,17 +303,45 @@ const tests = [
   }],
   ['empty, single, and three-product states follow the shared selection and limit', async (use) => {
     const result = await use();
-    assert(result.comparison.querySelector('.product-comparison-status').textContent.includes('Select up to 3'));
+    const { comparison } = result;
+    const heading = comparison.querySelector('.product-comparison-heading');
+    const description = comparison.querySelector('.product-comparison-status');
+    const verify = (count) => {
+      equal(heading.tagName, 'H2');
+      equal(heading.textContent, 'Product Comparison');
+      assert(heading.getBoundingClientRect().height > 0);
+      equal(description.textContent, count
+        ? 'Select up to 3 products using Compare in the Product Listing.'
+        : 'Select products to compare their features and specifications.');
+      equal(Boolean(comparison.querySelector('table')), Boolean(count));
+      if (!count) {
+        equal(result.frame.contentWindow.getComputedStyle(
+          comparison.querySelector('.product-comparison-content'),
+        ).display, 'none');
+      }
+    };
+    equal(description.getAttribute('role'), 'status');
+    equal(description.getAttribute('aria-atomic'), 'true');
+    verify(0);
     equal(ids(result.comparison), []);
     result.store.setComparisonSelected(two, true);
-    assert(result.comparison.querySelector('.product-comparison-status').textContent.includes('Select another'));
+    verify(1);
     result.store.setComparisonSelected(one, true);
+    verify(2);
     result.store.setComparisonSelected(three, true);
+    verify(3);
     equal(ids(result.comparison), [two, one, three]);
     let rejected = false;
     try { result.store.setComparisonSelected(four, true); } catch { rejected = true; }
     assert(rejected);
     equal(ids(result.comparison), [two, one, three]);
+    [two, one, three].forEach((id, index) => {
+      const remove = comparison.querySelector(`[data-remove-id="${id}"]`);
+      remove.focus();
+      remove.click();
+      verify(2 - index);
+    });
+    assert(comparison.ownerDocument.activeElement === description);
     equal(result.control.calls, 1);
   }],
   ['listing selections and comparison removals synchronize all consumers and release a slot', async (use) => {
@@ -227,6 +350,9 @@ const tests = [
     const check = (id) => result.block.querySelector(`[data-product-id="${id}"] input`);
     [one, two, three].forEach((id) => check(id).click());
     equal(ids(second), [one, two, three]);
+    const headerIds = [...result.comparison.ownerDocument.querySelectorAll('.product-comparison [id]')]
+      .map((node) => node.id);
+    equal(new Set(headerIds).size, headerIds.length);
     assert(check(four).disabled);
     const remove = result.comparison.querySelector(`[data-remove-id="${two}"]`);
     remove.focus();
@@ -256,12 +382,15 @@ const tests = [
     result.store.setComparisonSelected(two, true);
     result.store.setComparisonSelected(three, true);
     const table = result.comparison.querySelector('table');
-    assert(table && table.querySelectorAll('thead th[scope="col"]').length === 4);
+    assert(table && table.querySelectorAll('thead th[scope="col"]').length === 3);
+    equal([...table.tBodies].map((body) => body.dataset.section), source === 'dummyjson'
+      ? ['Summary', 'Other Specifications']
+      : ['Summary', 'Performance', 'Display', 'Other Specifications']);
     equal(
-      [...table.querySelectorAll('tbody tr')].map((row) => row.dataset.attribute),
-      ['price', 'rating', 'availability', 'description', ...(source === 'dummyjson'
+      [...table.querySelectorAll('tr[data-attribute]')].map((row) => row.dataset.attribute),
+      ['rating', 'availability', 'description', ...(source === 'dummyjson'
         ? ['spec:Warranty', 'spec:Shipping', 'spec:SKU', 'spec:Return policy']
-        : ['spec:Memory', 'spec:Weight', 'spec:Resolution', 'spec:toString'])],
+        : ['spec:Memory', 'spec:Resolution', 'spec:Weight', 'spec:toString'])],
     );
     const values = (key) => [...table.querySelector(`[data-attribute="${key}"]`).querySelectorAll('td')]
       .map((cell) => cell.textContent);
@@ -277,16 +406,51 @@ const tests = [
     );
     equal(values('rating'), ['4.5 out of 5', '0 out of 5', 'Not available']);
     equal(values('availability'), ['In stock', 'Out of stock', 'Not available']);
-    equal(values('price'), ['$1,200.00', '$300.00', '$0.00']);
+    equal(
+      [...table.querySelectorAll('.product-comparison-price')].map((price) => price.textContent),
+      ['$1,200.00', '$300.00', '$0.00'],
+    );
+    assert(!table.querySelector('tbody [data-attribute="price"]'));
     result.store.clearComparison();
     result.store.setComparisonSelected(four, true);
     equal(result.comparison.querySelectorAll('tbody tr').length, 0);
     assert(result.comparison.textContent.includes('Minimal Device'));
+    equal(result.comparison.querySelector('.product-comparison-price').textContent, 'Not available');
+  }],
+  ['presentation grouping keeps exact supplied keys and omits empty sections', async (use) => {
+    const specifications = source === 'dummyjson'
+      ? { Warranty: '1 year', SKU: 'API-1' }
+      : {
+        ' RAM ': '8GB',
+        processor: 'CPU',
+        'Release Date': '2026-01-01',
+        screen: '',
+        Novel: 'Original',
+      };
+    const result = await use({
+      records: [
+        { id: one, name: 'First', specifications },
+        { id: two, name: 'Second' },
+      ],
+    });
+    result.store.setComparisonSelected(one, true);
+    result.store.setComparisonSelected(two, true);
+    const table = result.comparison.querySelector('table');
+    equal([...table.tBodies].map((body) => body.dataset.section), source === 'dummyjson'
+      ? ['Other Specifications'] : ['Summary', 'Performance', 'Other Specifications']);
+    equal(table.querySelectorAll('thead th').length, 2);
+    table.querySelectorAll('tbody th').forEach((cell) => equal(cell.colSpan, 2));
+    const key = source === 'dummyjson' ? 'spec:Warranty' : 'spec: RAM ';
+    const values = [...table.querySelector(`[data-attribute="${key}"]`).children];
+    equal(values.map((cell) => cell.textContent), source === 'dummyjson'
+      ? ['1 year', 'Not available'] : ['8GB', 'Not available']);
+    assert(!table.querySelector('[data-label="spec:screen"]'));
+    equal(result.control.calls, 1);
   }],
   ['authored defaults follow the unique listing and ambiguity falls back to actual USD', async (use) => {
     const result = await use({ currency: 'EUR' });
     result.store.setComparisonSelected(one, true);
-    const price = () => result.comparison.querySelector('[data-attribute="price"] td').textContent;
+    const price = () => result.comparison.querySelector('.product-comparison-price').textContent;
     equal(price(), new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080));
     const second = result.mount('USD');
     await result.waitForPrices();
@@ -312,19 +476,22 @@ const tests = [
   ['comparison-first decoration shares the catalogue and receives later listing currency', async (use) => {
     const result = await use({ noListing: true });
     result.store.setComparisonSelected(one, true);
-    equal(result.comparison.querySelector('[data-attribute="price"] td').textContent, '$1,200.00');
+    equal(result.comparison.querySelector('.product-comparison-price').textContent, '$1,200.00');
     result.mount('INR');
     await result.waitForPrices();
     equal(
-      result.comparison.querySelector('[data-attribute="price"] td').textContent,
+      result.comparison.querySelector('.product-comparison-price').textContent,
       new Intl.NumberFormat('en', { style: 'currency', currency: 'INR' }).format(108000),
     );
     equal(result.control.calls, 1);
   }],
   ['removal unsubscribes and redecoration reconnects without duplicating controls', async (use) => {
     const result = await use();
+    const heading = result.comparison.querySelector('.product-comparison-heading');
     result.store.setComparisonSelected(one, true);
     await result.redecorateComparison(result.comparison);
+    equal(result.comparison.querySelectorAll('.product-comparison-heading').length, 1);
+    assert(result.comparison.querySelector('.product-comparison-heading') === heading);
     equal(ids(result.comparison), [one]);
     const wrapper = result.comparison.parentElement;
     result.comparison.remove();
@@ -333,12 +500,20 @@ const tests = [
     equal(ids(result.comparison), [one]);
     wrapper.append(result.comparison);
     await result.redecorateComparison(result.comparison);
+    equal(result.comparison.querySelectorAll('.product-comparison-heading').length, 1);
+    assert(result.comparison.querySelector('.product-comparison-heading') === heading);
     equal(ids(result.comparison), [one, two]);
     equal(result.control.calls, 1);
   }],
   ['loading and failure do not trigger independent fetches or automatic retries', async (use) => {
     const pending = await use({ mode: 'pending' });
     equal(pending.comparison.getAttribute('aria-busy'), 'true');
+    equal(pending.comparison.querySelector('.product-comparison-heading').textContent, 'Product Comparison');
+    equal(
+      pending.comparison.querySelector('.product-comparison-status').textContent,
+      'Select products to compare their features and specifications.',
+    );
+    assert(pending.comparison.querySelector('.product-comparison-feedback').textContent.includes('Loading'));
     equal(pending.control.calls, 1);
     pending.control.finish();
     await pending.store.initialize();
@@ -346,7 +521,11 @@ const tests = [
     const failed = await use({ mode: 'error' });
     await tick();
     equal(failed.control.calls, 1);
-    assert(failed.comparison.querySelector('.product-comparison-status').textContent.includes('retry'));
+    equal(
+      failed.comparison.querySelector('.product-comparison-status').textContent,
+      'Select products to compare their features and specifications.',
+    );
+    assert(failed.comparison.querySelector('.product-comparison-feedback').textContent.includes('retry'));
     failed.control.mode = 'success';
     failed.block.querySelector('.product-listing-retry').click();
     await failed.store.initialize();

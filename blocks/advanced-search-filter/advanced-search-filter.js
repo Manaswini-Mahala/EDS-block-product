@@ -5,6 +5,7 @@ import { registerDiscovery } from '../../scripts/utils/product-discovery-context
 
 const instances = new WeakMap();
 let sequence = 0;
+let activeOptionsDialog;
 const configKeys = [
   'search placeholder', 'category label', 'brand label', 'price label',
   'visible filters', 'discovery group', 'layout',
@@ -55,6 +56,9 @@ export default function decorate(block) {
   activeStatus.setAttribute('role', 'status');
   const clear = node('button', 'advanced-search-filter-clear', 'Clear all filters');
   clear.type = 'button';
+  const applied = node('section', 'advanced-search-filter-applied');
+  applied.setAttribute('aria-label', 'Applied filters');
+  applied.append(active, activeStatus, clear);
   const panel = node('details', 'advanced-search-filter-panel');
   panel.open = true;
   panel.append(node('summary', '', 'Filter options'));
@@ -68,9 +72,16 @@ export default function decorate(block) {
     fieldset.append(node('legend', '', config[`${key} label`]
       || (key === 'category' ? 'Categories' : 'Brands')));
     const options = node('div', 'advanced-search-filter-options');
-    fieldset.append(options);
+    options.id = `advanced-search-filter-options-${sequence + 1}-${key}`;
+    const expand = node('button', 'advanced-search-filter-expand');
+    expand.type = 'button';
+    expand.hidden = true;
+    expand.setAttribute('aria-controls', options.id);
+    fieldset.append(options, expand);
     controls.append(fieldset);
-    groups[key] = { fieldset, options, inputs: [] };
+    groups[key] = {
+      fieldset, options, expand, inputs: [],
+    };
   });
   const price = node('fieldset', 'advanced-search-filter-group');
   price.hidden = !visible.has('price');
@@ -98,9 +109,109 @@ export default function decorate(block) {
   price.append(priceError);
   controls.append(price);
   panel.append(controls);
+  const doc = block.ownerDocument;
+  const dialog = node('dialog', 'advanced-search-filter-dialog');
+  dialog.id = `advanced-search-filter-dialog-${sequence}`;
+  const dialogHeading = node('h2', '', 'Filters');
+  dialogHeading.id = `${dialog.id}-title`;
+  dialog.setAttribute('aria-labelledby', dialogHeading.id);
+  const close = node('button', 'advanced-search-filter-close', 'x');
+  close.type = 'button';
+  close.title = 'Close filters';
+  close.setAttribute('aria-label', 'Close filters');
+  const header = node('div', 'advanced-search-filter-dialog-header');
+  header.append(close, dialogHeading);
+  const body = node('div', 'advanced-search-filter-dialog-body');
+  const navigation = node('nav', 'advanced-search-filter-navigation');
+  navigation.setAttribute('aria-label', 'Filter groups');
+  const optionsArea = node('div', 'advanced-search-filter-options-area');
+  body.append(navigation, optionsArea);
+  const footer = node('div', 'advanced-search-filter-dialog-footer');
+  const footerClear = node('button', 'advanced-search-filter-reset', 'Clear all');
+  footerClear.type = 'button';
+  const apply = node('button', 'advanced-search-filter-apply', 'Apply filters');
+  apply.type = 'button';
+  footer.append(footerClear, apply);
+  dialog.append(header, body, footer);
+  const opener = node('button', 'advanced-search-filter-open', 'Filters');
+  opener.type = 'button';
+  opener.setAttribute('aria-controls', dialog.id);
+  opener.setAttribute('aria-haspopup', 'dialog');
+  const mobileGroups = { ...groups, price: { fieldset: price } };
+  const navigationButtons = [];
+  let selectedGroup = [...visible].find((key) => mobileGroups[key]) || 'category';
+  function selectGroup(key) {
+    selectedGroup = key;
+    Object.entries(mobileGroups).forEach(([name, group]) => {
+      group.fieldset.dataset.mobileActive = String(name === key);
+    });
+    navigationButtons.forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.group === key));
+    });
+    optionsArea.scrollTop = 0;
+  }
+
+  Object.entries(mobileGroups).forEach(([key, group]) => {
+    group.fieldset.id = `${dialog.id}-${key}`;
+    group.fieldset.dataset.filterGroup = key;
+    if (!visible.has(key)) return;
+    const button = node('button');
+    button.type = 'button';
+    button.dataset.group = key;
+    button.setAttribute('aria-controls', group.fieldset.id);
+    const label = group.fieldset.querySelector('legend').textContent;
+    button.append(node('span', '', label), node('span', 'advanced-search-filter-group-count'));
+    button.addEventListener('click', () => selectGroup(key));
+    button.addEventListener('keydown', (event) => {
+      const index = navigationButtons.indexOf(button);
+      const targets = {
+        ArrowUp: Math.max(0, index - 1),
+        ArrowDown: Math.min(navigationButtons.length - 1, index + 1),
+        Home: 0,
+        End: navigationButtons.length - 1,
+      };
+      if (!(event.key in targets)) return;
+      event.preventDefault();
+      const target = navigationButtons[targets[event.key]];
+      selectGroup(target.dataset.group);
+      target.focus();
+    });
+    navigationButtons.push(button);
+    navigation.append(button);
+  });
   const status = node('p', 'advanced-search-filter-status');
   status.setAttribute('role', 'status');
-  block.replaceChildren(authored, searchLabel, active, activeStatus, clear, panel, status);
+  const optionsDialog = node('dialog', 'advanced-search-filter-options-dialog');
+  optionsDialog.id = `advanced-search-filter-all-${sequence}`;
+  optionsDialog.setAttribute('aria-modal', 'false');
+  const optionsHeading = node('h2');
+  optionsHeading.id = `${optionsDialog.id}-title`;
+  optionsDialog.setAttribute('aria-labelledby', optionsHeading.id);
+  const optionsClose = node('button', 'advanced-search-filter-options-close', 'x');
+  optionsClose.type = 'button';
+  optionsClose.setAttribute('aria-label', 'Close filter options');
+  optionsClose.title = 'Close filter options';
+  optionsHeading.className = 'advanced-search-filter-sr-only';
+  const optionsSearch = node('input', 'advanced-search-filter-option-search');
+  optionsSearch.type = 'search';
+  const alphabet = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+  const optionsHeader = node('div', 'advanced-search-filter-options-header');
+  optionsHeader.append(optionsHeading, optionsSearch, optionsClose);
+  const allOptions = node('div', 'advanced-search-filter-options advanced-search-filter-all-options');
+  const optionColumns = node('div', 'advanced-search-filter-option-columns');
+  const emptyOptions = node('p', 'advanced-search-filter-options-empty', 'No matching options.');
+  emptyOptions.setAttribute('role', 'status');
+  emptyOptions.hidden = true;
+  allOptions.append(optionColumns, emptyOptions);
+  optionsDialog.append(optionsHeader, allOptions);
+  Object.values(groups).forEach((group) => {
+    group.expand.setAttribute('aria-controls', optionsDialog.id);
+    group.expand.setAttribute('aria-haspopup', 'dialog');
+  });
+  block.replaceChildren(...[
+    authored, searchLabel, applied, opener, panel, status,
+    dialog, optionsDialog,
+  ]);
   let pricing;
   let unsubscribePricing;
   const locale = block.ownerDocument.documentElement.lang || undefined;
@@ -113,14 +224,281 @@ export default function decorate(block) {
   const chips = new Map();
   let chipKeys = [];
   const desktop = window.matchMedia('(min-width: 900px)');
+  let pairedListing = null;
+  let returnFocus;
+  let scrollLock;
+  let optionsGroup;
+  let dialogInputs = [];
+  let optionsEvents;
+  let optionSections = [];
+
+  function createOption(key, value) {
+    const label = node('label');
+    const input = node('input');
+    const field = key === 'category' ? 'selectedCategories' : 'selectedBrands';
+    input.type = 'checkbox';
+    input.value = value;
+    input.checked = getState()[field].some((item) => item.toLowerCase() === value.toLowerCase());
+    input.addEventListener('change', () => {
+      const selected = getState()[field].filter(
+        (item) => item.toLowerCase() !== value.toLowerCase(),
+      );
+      applyFilters({ [field]: input.checked ? [...selected, value] : selected });
+    });
+    label.append(input, node('span', '', value));
+    return input;
+  }
+
+  function closeOptions(restoreFocus = true) {
+    if (!optionsGroup) return;
+    const trigger = optionsGroup.expand;
+    optionsGroup = null;
+    if (optionsDialog.open) optionsDialog.close();
+    optionsEvents?.abort();
+    optionsEvents = null;
+    dialogInputs = [];
+    optionSections = [];
+    optionsSearch.value = '';
+    optionColumns.replaceChildren();
+    emptyOptions.hidden = true;
+    if (activeOptionsDialog?.dialog === optionsDialog) activeOptionsDialog = null;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (!restoreFocus) return;
+    if (trigger.isConnected && trigger.getClientRects().length && !trigger.matches(':disabled')) {
+      trigger.focus({ preventScroll: true });
+    } else if (search.isConnected && !search.disabled) search.focus({ preventScroll: true });
+  }
+
+  function positionOptions() {
+    if (!optionsGroup || !optionsDialog.open) return;
+    if (!block.isConnected || !desktop.matches) {
+      closeOptions(false);
+      return;
+    }
+    const win = doc.defaultView;
+    const viewport = win.visualViewport;
+    const width = viewport?.width ?? win.innerWidth;
+    const height = viewport?.height ?? win.innerHeight;
+    const offsetLeft = viewport?.offsetLeft ?? 0;
+    const offsetTop = viewport?.offsetTop ?? 0;
+    const margin = 12;
+    const desiredWidth = Math.min(960, Math.max(720, optionSections.length * 240));
+    optionsDialog.style.width = `${Math.min(desiredWidth, width - margin * 2)}px`;
+    optionsDialog.style.maxHeight = `${Math.min(560, height - margin * 2)}px`;
+    const anchor = optionsGroup.fieldset.getBoundingClientRect();
+    const bounds = optionsDialog.getBoundingClientRect();
+    let left = anchor.right + 8;
+    if (left + bounds.width > offsetLeft + width - margin) {
+      const before = anchor.left - bounds.width - 8;
+      left = before >= offsetLeft + margin ? before : anchor.left;
+    }
+    left = Math.max(
+      offsetLeft + margin,
+      Math.min(left, offsetLeft + width - margin - bounds.width),
+    );
+    const top = Math.max(
+      offsetTop + margin,
+      Math.min(anchor.top, offsetTop + height - margin - bounds.height),
+    );
+    optionsDialog.style.left = `${left}px`;
+    optionsDialog.style.top = `${top}px`;
+  }
+
+  function optionInitial(value) {
+    const initial = value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').charAt(0).toUpperCase();
+    return /^[A-Z]$/.test(initial) ? initial : '#';
+  }
+
+  function filterDialogOptions() {
+    const query = optionsSearch.value.trim().toLocaleLowerCase(locale);
+    dialogInputs.forEach((input) => {
+      input.parentElement.hidden = !input.value.trim().toLocaleLowerCase(locale).startsWith(query);
+    });
+    optionSections.forEach((section) => {
+      section.element.hidden = !section.inputs.some((input) => !input.parentElement.hidden);
+    });
+    emptyOptions.hidden = dialogInputs.some((input) => !input.parentElement.hidden);
+    allOptions.scrollTop = 0;
+    positionOptions();
+  }
+
+  function buildDialogOptions(key) {
+    const buckets = new Map(alphabet.map((letter) => [letter, []]));
+    dialogInputs = groups[key].inputs.map((original) => {
+      const input = createOption(key, original.value);
+      const count = groups[key].counts.get(original.value.toLowerCase());
+      if (Number.isSafeInteger(count) && count > 0) {
+        const badge = node('span', 'advanced-search-filter-option-count', `(${count})`);
+        badge.title = `${count} products in the complete catalogue`;
+        input.parentElement.append(badge);
+      }
+      buckets.get(optionInitial(input.value)).push(input);
+      return input;
+    });
+    optionSections = [];
+    const win = doc.defaultView;
+    const controlHeight = parseFloat(win.getComputedStyle(optionsClose).height) || 44;
+    const spacing = parseFloat(win.getComputedStyle(block).getPropertyValue('--ds-space-4')) || 16;
+    const viewportHeight = win.visualViewport?.height ?? win.innerHeight;
+    const availableHeight = Math.min(560, viewportHeight - 24) - controlHeight - spacing * 4;
+    const chunkSize = Math.max(1, Math.floor(availableHeight / controlHeight));
+    alphabet.forEach((letter) => {
+      const inputs = buckets.get(letter);
+      for (let start = 0; start < inputs.length; start += chunkSize) {
+        const element = node('section', 'advanced-search-filter-letter-group');
+        const heading = node('h3', '', start ? `${letter} (continued)` : letter);
+        heading.id = `${optionsDialog.id}-${letter === '#' ? 'other' : letter}-${start}`;
+        element.setAttribute('aria-labelledby', heading.id);
+        element.dataset.letter = letter;
+        const choices = inputs.slice(start, start + chunkSize);
+        element.append(heading, ...choices.map((input) => input.parentElement));
+        optionSections.push({
+          element, inputs: choices,
+        });
+      }
+    });
+    dialogInputs = optionSections.flatMap((section) => section.inputs);
+    optionColumns.replaceChildren(...optionSections.map((section) => section.element));
+  }
+
+  optionsSearch.addEventListener('input', filterDialogOptions);
+
+  function openOptions(key) {
+    const group = groups[key];
+    if (!desktop.matches || controls.disabled || group.fieldset.disabled
+      || group.fieldset.hidden || group.inputs.length <= 3 || !block.isConnected
+      || doc.querySelector('dialog:modal')) return;
+    if (optionsGroup === group) {
+      closeOptions();
+      return;
+    }
+    activeOptionsDialog?.close();
+    optionsGroup = group;
+    buildDialogOptions(key);
+    optionsHeading.textContent = group.fieldset.querySelector('legend').textContent;
+    optionsSearch.value = '';
+    optionsSearch.placeholder = `Search ${optionsHeading.textContent}`;
+    optionsSearch.setAttribute('aria-label', optionsSearch.placeholder);
+    optionsDialog.dataset.filterGroup = key;
+    group.expand.setAttribute('aria-expanded', 'true');
+    optionsDialog.show();
+    activeOptionsDialog = { dialog: optionsDialog, close: closeOptions };
+    filterDialogOptions();
+    const win = doc.defaultView;
+    optionsEvents = new win.AbortController();
+    const { signal } = optionsEvents;
+    doc.addEventListener('click', (event) => {
+      const inside = optionsDialog.contains(event.target) || group.expand.contains(event.target);
+      if (!inside) closeOptions();
+    }, { capture: true, signal });
+    doc.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      closeOptions();
+    }, { capture: true, signal });
+    doc.addEventListener('scroll', positionOptions, { capture: true, passive: true, signal });
+    win.addEventListener('resize', positionOptions, { signal });
+    win.visualViewport?.addEventListener('resize', positionOptions, { signal });
+    win.visualViewport?.addEventListener('scroll', positionOptions, { signal });
+    const target = dialogInputs.find((input) => input.checked) || dialogInputs[0] || optionsClose;
+    target.focus({ preventScroll: true });
+  }
+
+  optionsClose.addEventListener('click', () => closeOptions());
+  optionsDialog.addEventListener('close', () => {
+    if (!optionsDialog.open) closeOptions();
+  });
+
+  function closePanel() {
+    if (scrollLock === undefined) return;
+    dialog.close();
+    panel.insertBefore(controls, applied.parentElement === panel ? applied : null);
+    doc.documentElement.style.overflow = scrollLock;
+    scrollLock = undefined;
+    if (returnFocus?.isConnected && returnFocus.getClientRects().length && !returnFocus.disabled) {
+      returnFocus.focus({ preventScroll: true });
+    } else if (search.isConnected && !search.disabled) search.focus({ preventScroll: true });
+  }
+
+  function openPanel(trigger) {
+    if (desktop.matches || controls.disabled || dialog.open || doc.querySelector('dialog:modal')) return;
+    returnFocus = trigger;
+    optionsArea.append(controls);
+    selectGroup(selectedGroup);
+    scrollLock = doc.documentElement.style.overflow;
+    doc.documentElement.style.overflow = 'hidden';
+    dialog.showModal();
+    close.focus();
+  }
+
+  function reportPresentation(count = chipKeys.length) {
+    block.dispatchEvent(new CustomEvent('discovery-filter-status', {
+      detail: {
+        count, available: !controls.disabled, dialogId: dialog.id,
+      },
+    }));
+  }
+
+  block.addEventListener('discovery-filter-request', (event) => {
+    if (!pairedListing || event.detail?.listing !== pairedListing) return;
+    if (event.detail.action === 'open') openPanel(event.detail.trigger);
+    else reportPresentation();
+  });
+  opener.addEventListener('click', () => openPanel(opener));
+  close.addEventListener('click', closePanel);
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closePanel(); });
+  dialog.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    const focusable = [...dialog.querySelectorAll('button, input, select, [tabindex]')]
+      .filter((control) => !control.matches(':disabled') && control.tabIndex >= 0
+        && control.getClientRects().length);
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && doc.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && doc.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+  apply.addEventListener('click', () => {
+    if (priceError.textContent) {
+      selectGroup('price');
+      priceInputs.minPrice.focus();
+    } else closePanel();
+  });
+  selectGroup(selectedGroup);
 
   function cancelSearch() {
     clearTimeout(searchTimer);
     searchTimer = null;
   }
 
+  function presentOptions() {
+    Object.values(groups).forEach((group) => {
+      const expandable = desktop.matches && group.inputs.length > 3;
+      group.expand.hidden = !expandable;
+      group.expand.textContent = 'View all';
+      group.expand.setAttribute('aria-expanded', String(optionsGroup === group));
+      group.inputs.forEach((input, index) => {
+        input.parentElement.hidden = expandable && index >= 3;
+      });
+    });
+  }
+
+  Object.entries(groups).forEach(([key, group]) => {
+    group.expand.addEventListener('click', () => openOptions(key));
+  });
+
   function responsivePanel() {
+    if (desktop.matches) closePanel();
+    else closeOptions();
+    if (desktop.matches) panel.append(applied);
+    else block.insertBefore(applied, opener);
     panel.open = desktop.matches;
+    opener.hidden = desktop.matches || Boolean(pairedListing);
+    presentOptions();
   }
 
   function resetPriceDraft() {
@@ -130,33 +508,26 @@ export default function decorate(block) {
 
   function updateOptions(snapshot) {
     if (catalogue === snapshot.products) return;
+    closeOptions();
     catalogue = snapshot.products;
     ['category', 'brand'].forEach((key) => {
       const values = new Map();
+      const counts = new Map();
       catalogue.forEach((product) => {
         const value = product[key]?.trim();
-        if (value && !values.has(value.toLowerCase())) values.set(value.toLowerCase(), value);
+        if (!value) return;
+        const normalized = value.toLowerCase();
+        if (!values.has(normalized)) values.set(normalized, value);
+        counts.set(normalized, (counts.get(normalized) || 0) + 1);
       });
+      groups[key].counts = counts;
       groups[key].inputs = [...values.values()].sort((first, second) => first.localeCompare(second))
-        .map((value) => {
-          const label = node('label');
-          const input = node('input');
-          input.type = 'checkbox';
-          input.value = value;
-          input.addEventListener('change', () => {
-            const field = key === 'category' ? 'selectedCategories' : 'selectedBrands';
-            const selected = getState()[field].filter(
-              (item) => item.toLowerCase() !== value.toLowerCase(),
-            );
-            applyFilters({ [field]: input.checked ? [...selected, value] : selected });
-          });
-          label.append(input, node('span', '', value));
-          return input;
-        });
+        .map((value) => createOption(key, value));
       const labels = groups[key].inputs.map((input) => input.parentElement);
       groups[key].options.replaceChildren(...labels);
       if (!values.size) groups[key].options.append(node('p', '', 'No options available.'));
     });
+    presentOptions();
   }
 
   function removeFilter(changes) {
@@ -210,8 +581,8 @@ export default function decorate(block) {
       active.replaceChildren(...keys.map((key) => chips.get(key)));
       if (focusedIndex >= 0) {
         const next = keys.includes(focused.dataset.filterKey) ? focused
-          : active.children[Math.min(focusedIndex, keys.length - 1)] || search;
-        next.focus();
+          : active.children[Math.min(focusedIndex, keys.length - 1)] || clear;
+        next.focus({ preventScroll: true });
       }
       chipKeys = keys;
     }
@@ -219,6 +590,7 @@ export default function decorate(block) {
     active.hidden = !items.length;
     const message = `${items.length} active filters.`;
     if (activeStatus.textContent !== message) activeStatus.textContent = message;
+    reportPresentation(items.length);
   }
 
   function render(snapshot) {
@@ -243,12 +615,18 @@ export default function decorate(block) {
     search.disabled = !ready;
     controls.disabled = !ready;
     clear.disabled = !ready;
+    [opener, footerClear, apply].forEach((button) => { button.disabled = !ready; });
+    if (!ready) {
+      closePanel();
+      closeOptions();
+    }
     if (!writingSearch && searchTimer === null) search.value = snapshot.searchQuery;
     updateOptions(snapshot);
     renderActive(snapshot);
     ['category', 'brand'].forEach((key) => {
       const field = key === 'category' ? 'selectedCategories' : 'selectedBrands';
-      groups[key].inputs.forEach((input) => {
+      const inputs = [...groups[key].inputs, ...(optionsGroup === groups[key] ? dialogInputs : [])];
+      inputs.forEach((input) => {
         input.checked = snapshot[field].some(
           (value) => value.toLowerCase() === input.value.toLowerCase(),
         );
@@ -258,10 +636,18 @@ export default function decorate(block) {
       Object.entries(priceInputs).forEach(([key, input]) => { input.value = snapshot[key] ?? ''; });
     }
     priceLegend.textContent = `${config['price label'] || 'Price range'} (USD)`;
+    navigationButtons.forEach((button) => {
+      const key = button.dataset.group;
+      const count = key === 'price' ? Number(snapshot.minPrice !== null)
+        + Number(snapshot.maxPrice !== null)
+        : snapshot[key === 'category' ? 'selectedCategories' : 'selectedBrands'].length;
+      button.lastElementChild.textContent = count ? String(count) : '';
+    });
     if (warning) status.textContent = warning;
     else if (snapshot.status === 'error') status.textContent = 'Filters are unavailable until products can be loaded. Use the listing to retry.';
     else if (!ready) status.textContent = 'Loading filters...';
     else status.textContent = '';
+    positionOptions();
   }
 
   search.addEventListener('input', () => {
@@ -297,12 +683,13 @@ export default function decorate(block) {
       writingPrice = false;
     }
   }));
-  clear.addEventListener('click', () => {
+  function clearAll() {
     cancelSearch();
     resetPriceDraft();
     clearFilters();
     render(getState());
-  });
+  }
+  [clear, footerClear].forEach((button) => button.addEventListener('click', clearAll));
   let unsubscribe;
   let disposeContext;
   function connect() {
@@ -312,15 +699,23 @@ export default function decorate(block) {
       group: config['discovery group'],
       sidebar: config.layout?.toLowerCase() === 'sidebar',
       onContext: (context) => {
+        if (pairedListing && pairedListing !== context.listing) {
+          closePanel();
+          closeOptions();
+        }
+        pairedListing = context.listing;
+        warning = context.warning;
         if (pricing !== context.pricing) {
           unsubscribePricing?.();
           pricing = context.pricing;
           unsubscribePricing = pricing.subscribe(() => render(getState()));
         }
-        warning = context.warning;
+        responsivePanel();
         render(getState());
       },
       onDisconnect: () => {
+        closePanel();
+        closeOptions(false);
         cancelSearch();
         unsubscribe?.();
         unsubscribe = null;

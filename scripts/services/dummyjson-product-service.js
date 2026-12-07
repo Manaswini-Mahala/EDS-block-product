@@ -1,4 +1,7 @@
 import productDiscoveryConfig from '../config/product-discovery.js';
+import loadProductEnrichment, {
+  enrichmentBaseUrl, invalidateProductEnrichment,
+} from '../config/product-enrichment.js';
 import { ProductServiceError } from './product-service.js';
 import { normalizeDummyJSONCatalogue } from './product-normalizer.js';
 
@@ -12,7 +15,7 @@ export default function createDummyJSONProductService() {
   /** @type {Promise<readonly import('../models/product').Product[]> | null} */
   let catalogueRequest = null;
 
-  async function fetchCatalogue() {
+  async function fetchProviderPayload() {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
     try {
@@ -47,9 +50,28 @@ export default function createDummyJSONProductService() {
           'The DummyJSON product catalogue is not valid JSON.',
         );
       }
-      return normalizeDummyJSONCatalogue(payload, productsUrl);
+      return payload;
     } finally {
       clearTimeout(timeout);
+    }
+  }
+
+  async function fetchCatalogue() {
+    const providerRequest = fetchProviderPayload();
+    const enrichmentRequest = loadProductEnrichment().then(
+      (configuration) => ({ configuration }),
+      (error) => ({ error }),
+    );
+    const payload = await providerRequest;
+    const result = await enrichmentRequest;
+    if ('error' in result) throw result.error;
+    const { dummyjson } = result.configuration;
+    try {
+      return normalizeDummyJSONCatalogue(payload, productsUrl, dummyjson, enrichmentBaseUrl);
+    } catch (error) {
+      if (error instanceof ProductServiceError && error.code === 'INVALID_DATA'
+        && error.message.includes('enrichment')) invalidateProductEnrichment(result.configuration);
+      throw error;
     }
   }
 

@@ -4,12 +4,17 @@ import { ProductServiceError } from './product-service.js';
 
 /**
  * @param {() => import('../config/product-source').ProductSourceMetadata} readSource
- * @returns {{ getService: () => import('../models/services').NormalizedProductServiceContract }}
+ * @returns {{ getService: () => import('../models/services').NormalizedProductServiceContract,
+ * resolveSourceSelection:
+ * () => import('../models/product-discovery').ProductSourceSelection | null,
+ * getSourceSelection: () => import('../models/product-discovery').ProductSourceSelection | null }}
  */
 export default function createProductServiceResolver(readSource) {
   let resolved = false;
   /** @type {import('../models/services').NormalizedProductServiceContract | null} */
   let service = null;
+  /** @type {import('../models/product-discovery').ProductSourceSelection | null} */
+  let selection = null;
   /** @type {unknown} */
   let resolutionError;
 
@@ -20,8 +25,10 @@ export default function createProductServiceResolver(readSource) {
         const { count, value } = readSource();
         if (count === 0 || (count === 1 && value === 'local')) {
           service = createLocalProductService();
+          selection = Object.freeze({ source: 'local', explicit: count === 1 });
         } else if (count === 1 && value === 'dummyjson') {
           service = createDummyJSONProductService();
+          selection = Object.freeze({ source: 'dummyjson', explicit: true });
         } else {
           throw new ProductServiceError(
             'INVALID_DATA',
@@ -36,5 +43,10 @@ export default function createProductServiceResolver(readSource) {
     throw resolutionError;
   }
 
-  return { getService };
+  function resolveSourceSelection() {
+    getService();
+    return selection;
+  }
+
+  return { getService, resolveSourceSelection, getSourceSelection: () => selection };
 }

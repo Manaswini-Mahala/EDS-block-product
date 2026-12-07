@@ -55,8 +55,8 @@
 }
 
 .hero-banner .hero-banner-content a:focus-visible {
-  outline: 2px solid white;
-  outline-offset: 3px;
+  outline: var(--ds-focus-width) solid var(--ds-color-on-action);
+  outline-offset: var(--ds-focus-offset);
 }
 
 @media (width >= 600px) {

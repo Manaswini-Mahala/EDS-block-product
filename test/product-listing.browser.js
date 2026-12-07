@@ -1,3 +1,5 @@
+import { buildProductUrl } from '../scripts/utils/product-navigation.js';
+
 const parameters = new URLSearchParams(window.location.search);
 const source = parameters.get('source') || 'local';
 const alpha = source === 'dummyjson' ? '1' : 'alpha';
@@ -70,13 +72,18 @@ async function setup(products, options = {}) {
       ? [] : [['product-discovery.currency', options.savedCurrency]]),
     failure: options.storageFailure || '',
     calls: [],
+    readKeys: [],
   };
   function checkStorage(operation) {
     currencyControl.calls.push(operation);
     if (currencyControl.failure === operation) throw new Error('Storage unavailable');
   }
   const currencyStorage = {
-    getItem(key) { checkStorage('getItem'); return currencyControl.values.get(key) ?? null; },
+    getItem(key) {
+      currencyControl.readKeys.push(key);
+      checkStorage('getItem');
+      return currencyControl.values.get(key) ?? null;
+    },
     setItem(key, value) { checkStorage('setItem'); currencyControl.values.set(key, value); },
     removeItem(key) { checkStorage('removeItem'); currencyControl.values.delete(key); },
   };
@@ -86,10 +93,12 @@ async function setup(products, options = {}) {
   });
   const selectedSource = metadataValues.length === 0 ? 'local' : metadataValues[0];
   const localUrl = new URL('../data/products.json', import.meta.url);
+  const enrichmentUrl = new URL('../data/product-enrichment.json', import.meta.url).href;
   const apiUrl = 'https://dummyjson.com/products?limit=0&skip=0';
   const expectedUrl = selectedSource === 'dummyjson' ? apiUrl : localUrl.href;
   const control = {
     calls: 0,
+    enrichmentCalls: 0,
     mode: options.mode || 'success',
     requests: [],
     unexpected: [],
@@ -116,6 +125,11 @@ async function setup(products, options = {}) {
   }));
   window.fetch = async (input) => {
     const url = new URL(input, window.location.href).href;
+    if (url === enrichmentUrl && selectedSource === 'dummyjson') {
+      control.enrichmentCalls += 1;
+      assert(control.enrichmentCalls === 1, 'Only one enrichment read per fixture');
+      return { ok: true, json: async () => ({ local: {}, dummyjson: {} }) };
+    }
     if (new URL(url).hostname === 'api.frankfurter.dev') {
       control.rateCalls += 1;
       if (control.rateMode === 'error') throw new Error('Rates unavailable');
@@ -243,7 +257,7 @@ async function setup(products, options = {}) {
   const block = options.noListing ? null : mount(options.currency);
   async function waitForPrices() {
     await waitFor(() => {
-      const prices = fixtureRoot.querySelectorAll('.product-listing-price, [data-attribute="price"]');
+      const prices = fixtureRoot.querySelectorAll('.product-listing-price, .product-comparison-price');
       return [...prices].every((price) => !price.textContent.includes('Loading price...'));
     });
   }
@@ -334,6 +348,118 @@ function authorFields(result, fields) {
 }
 
 const tests = [
+  ['shared button variants preserve metrics, selected, disabled and busy states', async (use) => {
+    const result = await ready(await use());
+    const doc = result.frame.contentDocument;
+    const win = result.frame.contentWindow;
+    const classes = ['ds-button', 'ds-button ds-button-primary', 'ds-button ds-button-secondary',
+      'ds-button ds-button-outline', 'ds-button ds-button-quiet',
+      'ds-button ds-button-icon', 'ds-button ds-button-command'];
+    const buttons = classes.map((className) => {
+      const button = doc.createElement('button');
+      button.className = className;
+      button.textContent = 'Action';
+      doc.body.append(button);
+      return button;
+    });
+    buttons.forEach((button, index) => {
+      const style = win.getComputedStyle(button);
+      equal(style.fontSize, '14px');
+      equal(style.fontWeight, '600');
+      equal(style.borderRadius, '6px');
+      equal(style.borderTopWidth, '1px');
+      equal(style.gap, '8px');
+      assert(button.getBoundingClientRect().height >= (index === 6 ? 48 : 44));
+      equal(style.paddingTop, index === 5 ? '0px' : '8px');
+    });
+    equal(win.getComputedStyle(buttons[1]).backgroundColor, 'rgb(133, 0, 223)');
+    equal(win.getComputedStyle(buttons[2]).backgroundColor, 'rgb(19, 19, 19)');
+    equal(win.getComputedStyle(buttons[3]).borderTopColor, 'rgb(133, 0, 223)');
+    equal(win.getComputedStyle(buttons[4]).backgroundColor, 'rgba(0, 0, 0, 0)');
+    equal(buttons[5].getBoundingClientRect().width, 44);
+    buttons[1].setAttribute('aria-pressed', 'true');
+    equal(win.getComputedStyle(buttons[1]).backgroundColor, 'rgb(100, 0, 188)');
+    buttons[1].setAttribute('aria-busy', 'true');
+    equal(win.getComputedStyle(buttons[1]).cursor, 'progress');
+    equal(win.getComputedStyle(buttons[1]).opacity, '0.6');
+    buttons[1].removeAttribute('aria-busy');
+    buttons[1].disabled = true;
+    equal(win.getComputedStyle(buttons[1]).cursor, 'not-allowed');
+    equal(win.getComputedStyle(buttons[1]).backgroundColor, 'rgb(236, 211, 255)');
+    buttons[4].setAttribute('aria-disabled', 'true');
+    equal(win.getComputedStyle(buttons[4]).cursor, 'not-allowed');
+    if (window.pressFilterKey) {
+      buttons[2].focus();
+      await window.pressFilterKey('Tab');
+      assert(doc.activeElement === buttons[3]);
+      equal(win.getComputedStyle(buttons[3]).outlineWidth, '3px');
+      await window.pressFilterKey('Shift+Tab');
+      assert(doc.activeElement === buttons[2]);
+    }
+    buttons.forEach((button) => button.remove());
+  }],
+  ['native sort wrapper reserves desktop arrow spacing and preserves mobile hit area', async (use) => {
+    const result = await ready(await use());
+    await result.mountFilter({ Layout: 'Sidebar' });
+    const win = result.frame.contentWindow;
+    const select = result.block.querySelector('select');
+    const wrapper = select.parentElement;
+    equal(wrapper.className, 'product-listing-sort-control');
+    equal(select.getAttribute('aria-label'), 'Sort products');
+    equal(select.options.length, 5);
+    equal(result.block.querySelectorAll('select').length, 1);
+    await [900, 1024, 1280, 375, 768].reduce(async (previous, width) => {
+      await previous;
+      result.frame.style.width = `${width}px`;
+      await new Promise((resolve) => {
+        win.requestAnimationFrame(() => win.requestAnimationFrame(resolve));
+      });
+      const style = win.getComputedStyle(select);
+      if (width >= 900) {
+        equal(style.appearance, 'none');
+        equal(style.paddingRight, '40px');
+        equal(style.borderRadius, '6px');
+        equal(win.getComputedStyle(wrapper, '::after').pointerEvents, 'none');
+        assert(select.getBoundingClientRect().height >= 44);
+      } else {
+        equal(win.getComputedStyle(wrapper).display, 'contents');
+        const label = select.closest('.product-listing-sort').getBoundingClientRect();
+        const bounds = select.getBoundingClientRect();
+        assert(Math.abs(bounds.width - label.width) <= 1);
+        assert(Math.abs(bounds.height - label.height) <= 1);
+      }
+      change(select, 'name-desc');
+      equal(result.store.getState().sort, 'name-desc');
+    }, Promise.resolve());
+  }],
+  ['product headings use generated ordinary links without intercepting comparison', async (use) => {
+    const records = source === 'local'
+      ? [{ ...products[0], id: '001 &/+' }, ...products.slice(1)] : products;
+    const result = await ready(await use(records));
+    const rows = [...result.block.querySelectorAll('.product-listing-item')];
+    rows.forEach((row) => {
+      const link = row.querySelector('.product-listing-name a');
+      equal(link.getAttribute('href'), buildProductUrl(row.dataset.productId, result.store.getProductSourceSelection().source));
+      equal(link.getAttribute('target'), null);
+      equal(link.getAttribute('onclick'), null);
+      assert(!link.contains(row.querySelector('input[type="checkbox"]')));
+    });
+    const link = rows[0].querySelector('a');
+    link.focus();
+    result.store.setSort('name-desc');
+    assert(link.ownerDocument.activeElement === link);
+    let unprevented = false;
+    const inspect = (event) => {
+      if (event.target !== link) return;
+      unprevented = !event.defaultPrevented;
+      event.preventDefault();
+    };
+    link.ownerDocument.addEventListener('click', inspect);
+    link.click();
+    link.ownerDocument.removeEventListener('click', inspect);
+    assert(unprevented);
+    equal(result.store.getState().comparisonIds, []);
+  }],
   ['saved currency wins over DA.live default and changes only shared currency state', async (use) => {
     const result = await use(products, {
       noListing: true, savedCurrency: 'INR', currencyMetadataValues: ['EUR'],
@@ -393,7 +519,7 @@ const tests = [
     equal((await request).selectedCurrency, 'EUR');
     equal((await result.store.initialize()).selectedCurrency, 'EUR');
     equal(result.store.getState().error, null);
-    assert(!result.currencyControl.calls.includes('getItem'));
+    equal(result.currencyControl.readKeys, [`product-discovery.commerce.v1.${source}`]);
     equal(result.control.calls, 1);
   }],
   ['storage getter and read failures do not become product-loading errors', async (use) => {
@@ -548,10 +674,13 @@ const tests = [
       assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth);
     }, Promise.resolve());
   }],
-  ['default pages show three products with range, numbered and boundary controls', async (use) => {
-    const { block, control } = await ready(await use(products, { pageSize: null }));
-    equal(ids(block), [gamma, beta, alpha]);
-    equal(block.querySelector('.product-listing-count').textContent, '1-3 of 4 products');
+  ['default pages show six products with range, numbered and boundary controls', async (use) => {
+    const catalogue = Array.from({ length: 13 }, (unused, index) => ({
+      id: itemId(index), name: `Product ${index}`, price: index,
+    }));
+    const { block, control } = await ready(await use(catalogue, { pageSize: null }));
+    equal(ids(block), catalogue.slice(0, 6).map((product) => product.id));
+    equal(block.querySelector('.product-listing-count').textContent, '1-6 of 13 products');
     const navigation = () => block.querySelector('.product-listing-pagination');
     equal(navigation().getAttribute('aria-label'), 'Product pages');
     assert(navigation().querySelector('[data-action="previous"]').disabled);
@@ -559,24 +688,36 @@ const tests = [
     const next = navigation().querySelector('[data-action="next"]');
     next.focus();
     next.click();
-    equal(ids(block), [delta]);
-    equal(block.querySelector('.product-listing-count').textContent, '4-4 of 4 products');
+    equal(ids(block), catalogue.slice(6, 12).map((product) => product.id));
+    equal(block.querySelector('.product-listing-count').textContent, '7-12 of 13 products');
+    assert(!navigation().querySelector('[data-action="next"]').disabled);
+    navigation().querySelector('[data-action="next"]').click();
+    equal(ids(block), [itemId(12)]);
+    equal(block.querySelector('.product-listing-count').textContent, '13-13 of 13 products');
     assert(navigation().querySelector('[data-action="next"]').disabled);
     equal(block.ownerDocument.activeElement.getAttribute('aria-current'), 'page');
     navigation().querySelector('[data-action="previous"]').click();
-    equal(ids(block), [gamma, beta, alpha]);
+    equal(ids(block), catalogue.slice(6, 12).map((product) => product.id));
+    navigation().querySelector('[data-action="previous"]').click();
+    equal(ids(block), catalogue.slice(0, 6).map((product) => product.id));
     navigation().querySelector('[data-action="page"][data-page="2"]').click();
-    equal(ids(block), [delta]);
+    equal(ids(block), catalogue.slice(6, 12).map((product) => product.id));
     equal(control.calls, 1);
   }],
   ['page size configuration validates positive integers and last matching row wins', async (use) => {
-    const result = await ready(await use(products, { pageSize: 2 }));
-    equal(ids(result.block), [gamma, beta]);
+    const catalogue = Array.from({ length: 13 }, (unused, index) => ({
+      id: itemId(index), name: `Product ${index}`, price: index,
+    }));
+    const result = await ready(await use(catalogue, { pageSize: 2 }));
+    equal(ids(result.block), [itemId(0), itemId(1)]);
     [0, -2, 1.5, '2x', '', 'Infinity', '9007199254740992'].forEach((value) => {
-      equal(ids(result.mount(undefined, undefined, value)), [gamma, beta, alpha]);
+      equal(
+        ids(result.mount(undefined, undefined, value)),
+        catalogue.slice(0, 6).map((product) => product.id),
+      );
     });
-    equal(ids(result.mount(undefined, undefined, 1)), [gamma]);
-    equal(ids(result.mount(undefined, undefined, 10)).length, 4);
+    equal(ids(result.mount(undefined, undefined, 1)), [itemId(0)]);
+    equal(ids(result.mount(undefined, undefined, 10)).length, 10);
     const block = result.block.ownerDocument.createElement('div');
     block.className = 'product-listing';
     [2, 1].forEach((value) => {
@@ -586,7 +727,7 @@ const tests = [
     });
     result.block.after(block);
     result.decorate(block);
-    equal(ids(block), [gamma]);
+    equal(ids(block), [itemId(0)]);
     assert(!block.querySelector('.product-listing-authored').textContent.trim());
   }],
   ['all filter criteria and sorting reset pages while comparison changes do not', async (use) => {
@@ -646,36 +787,164 @@ const tests = [
     equal(result.store.getState().comparisonIds, [beta, alpha]);
     equal(result.control.calls, 1);
   }],
-  ['large catalogues use bounded page controls and one scrollable row on mobile', async (use) => {
+  ['large catalogues retain bounded six-item pagination', async (use) => {
     const catalogue = Array.from({ length: 60 }, (unused, index) => ({
       id: itemId(index), name: `Product ${index}`, price: index,
     }));
-    const { block, frame } = await ready(await use(catalogue, { pageSize: null }));
+    const { block, control } = await ready(await use(catalogue, { pageSize: null }));
     const navigation = block.querySelector('.product-listing-pagination');
-    navigation.querySelector('[data-page="20"]').click();
-    equal(ids(block), [itemId(57), itemId(58), itemId(59)]);
+    navigation.querySelector('[data-page="10"]').click();
+    equal(ids(block), catalogue.slice(54).map((product) => product.id));
     assert(navigation.querySelectorAll('button').length <= 9);
-    equal(navigation.querySelector('[aria-current="page"]').getAttribute('aria-label'), 'Page 20');
-    await [1280, 768, 320].reduce(async (previous, width) => {
-      await previous;
-      frame.style.width = `${width}px`;
-      await new Promise((resolve) => {
-        frame.contentWindow.setTimeout(resolve, 30);
-      });
-      block.querySelectorAll('.product-listing-views button').forEach((button) => {
-        button.click();
-        const cards = [...block.querySelectorAll('.product-listing-item')];
-        const { top } = cards[0].getBoundingClientRect();
-        cards.forEach((card) => {
-          assert(Math.abs(card.getBoundingClientRect().top - top) < 1);
-        });
-      });
+    equal(navigation.querySelector('[aria-current="page"]').getAttribute('aria-label'), 'Page 10');
+    equal(block.querySelector('.product-listing-count').textContent, '55-60 of 60 products');
+    equal(control.calls, 1);
+  }],
+  ['six cards use explicit responsive rows without overflow with and without a sidebar', async (use) => {
+    const catalogue = Array.from({ length: 13 }, (unused, index) => ({
+      ...products[0],
+      id: itemId(index),
+      name: `Long product name ${index}`,
+      price: index,
+      description: 'LongDescription'.repeat(12),
+      image: '/icons/search.svg',
+    }));
+    await [false, true].reduce(async (previousPair, paired) => {
+      await previousPair;
+      const result = await ready(await use(catalogue, { pageSize: null }));
+      if (paired) await result.mountFilter({ Layout: 'Sidebar' });
+      const { block, frame } = result;
+      const win = frame.contentWindow;
       const doc = frame.contentDocument;
-      assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth);
-      const list = block.querySelector('.product-listing-products');
-      equal(list.tabIndex, 0);
-      if (width === 320) assert(list.scrollWidth > list.clientWidth);
+      const cards = [...block.querySelectorAll('.product-listing-item')];
+      equal(cards.length, 6);
+      await waitFor(() => cards.every((card) => card.querySelector('img').naturalWidth > 0));
+      await [320, 375, 768, 900, 1024, 1280].reduce(async (previous, width) => {
+        await previous;
+        frame.style.width = `${width}px`;
+        await new Promise((resolve) => { win.setTimeout(resolve, 30); });
+        block.querySelectorAll('.product-listing-views button').forEach((button) => {
+          button.click();
+          const desktopColumns = block.dataset.view === 'grid' ? 3 : 2;
+          const columns = width < 900 ? 1 : desktopColumns;
+          const list = block.querySelector('.product-listing-products');
+          const bounds = list.getBoundingClientRect();
+          const style = win.getComputedStyle(list);
+          equal(style.gridAutoFlow, 'row');
+          equal(style.gridTemplateColumns.split(' ').length, columns);
+          assert(!['auto', 'scroll', 'hidden', 'clip'].includes(style.overflowX));
+          assert(list.scrollWidth <= list.clientWidth);
+          assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth);
+          equal(new Set(cards.map((card) => card.getBoundingClientRect().top)).size, 6 / columns);
+          cards.forEach((card, index) => {
+            const rect = card.getBoundingClientRect();
+            const rowStart = cards[Math.floor(index / columns) * columns].getBoundingClientRect();
+            assert(Math.abs(rect.top - rowStart.top) < 1);
+            if (index % columns) assert(rect.left > cards[index - 1].getBoundingClientRect().right);
+            if (index >= columns) {
+              assert(rect.top > cards[index - columns].getBoundingClientRect().bottom);
+            }
+            assert(rect.left >= bounds.left && rect.right <= bounds.right + 1);
+            assert(card.scrollWidth <= card.clientWidth);
+            assert(!['hidden', 'clip'].includes(win.getComputedStyle(card).overflowX));
+            if (columns === 1) assert(Math.abs(rect.width - (list.clientWidth - 8)) < 1);
+            const media = card.querySelector('.product-listing-media');
+            const image = media.querySelector('img');
+            equal(win.getComputedStyle(image).objectFit, 'contain');
+            assert(image.naturalWidth > 0 && image.naturalHeight > 0);
+            const ratio = block.dataset.view === 'list' ? 1 : 4 / 3;
+            assert(Math.abs(media.clientWidth / media.clientHeight - ratio) < 0.02);
+            const content = card.querySelector('.product-listing-content');
+            assert(content.scrollWidth <= content.clientWidth);
+            const nameStyle = win.getComputedStyle(card.querySelector('.product-listing-name'));
+            const priceStyle = win.getComputedStyle(card.querySelector('.product-listing-price'));
+            if (block.dataset.view === 'list') {
+              assert(media.getBoundingClientRect().right < content.getBoundingClientRect().left);
+              assert(media.clientWidth >= 63 && media.clientWidth <= 96);
+              equal(win.getComputedStyle(media).backgroundColor, 'rgb(248, 248, 248)');
+              equal(nameStyle.fontSize, '16px');
+              equal(nameStyle.fontWeight, '600');
+              equal(priceStyle.fontSize, '16px');
+              equal(priceStyle.fontWeight, '700');
+              equal(win.getComputedStyle(content).gap, '4px');
+              equal(win.getComputedStyle(card).paddingTop, '12px');
+              const description = card.querySelector('.product-listing-description');
+              equal(win.getComputedStyle(description).fontSize, '13px');
+              ['meta', 'rating', 'availability', 'compare'].forEach((field) => {
+                const control = card.querySelector(`.product-listing-${field}`);
+                equal(win.getComputedStyle(control).fontSize, '12px');
+              });
+              const compare = card.querySelector('.product-listing-compare');
+              equal(win.getComputedStyle(compare).gap, '8px');
+              assert(compare.getBoundingClientRect().height >= 44);
+              equal(card.querySelector('input').getBoundingClientRect().width, 20);
+            } else {
+              equal(nameStyle.fontSize, width < 900 ? '16px' : '20px');
+              equal(nameStyle.fontWeight, '700');
+              equal(priceStyle.fontSize, width < 900 ? '18px' : '22px');
+              equal(win.getComputedStyle(content).gap, '10px');
+            }
+            equal(card.querySelector('a').getAttribute('href'), buildProductUrl(catalogue[index].id, source));
+          });
+          const bottom = Math.max(...cards.map((card) => card.getBoundingClientRect().bottom));
+          assert(block.querySelector('.product-listing-pagination').getBoundingClientRect().top > bottom);
+          equal(list.tabIndex, 0);
+          equal(ids(block), catalogue.slice(0, 6).map((product) => product.id));
+        });
+      }, Promise.resolve());
+      equal(result.control.calls, 1);
     }, Promise.resolve());
+  }],
+  ['six-item filtered pages preserve selection, view and currency with partial final pages', async (use) => {
+    const catalogue = Array.from({ length: 13 }, (unused, index) => ({
+      id: itemId(index),
+      name: `Product ${index}`,
+      price: index + 1,
+      category: index < 7 ? 'Subset' : 'Other',
+    }));
+    const result = await ready(await use(catalogue, { pageSize: null }));
+    const { block, store } = result;
+    const navigation = block.querySelector('.product-listing-pagination');
+    [0, 1, 5, 6, 7, 12, 13].forEach((count) => {
+      store.applyFilters({ maxPrice: count });
+      equal(ids(block).length, Math.min(count, 6));
+      equal(navigation.hidden, count <= 6);
+      if (count > 6) assert(navigation.querySelector(`[data-action="page"][data-page="${Math.ceil(count / 6)}"]`));
+    });
+    store.clearFilters();
+    const firstCheckbox = block.querySelector('input');
+    firstCheckbox.click();
+    navigation.querySelector('[data-action="next"]').click();
+    block.querySelectorAll('.product-listing-views button')[1].click();
+    equal(navigation.querySelector('[aria-current="page"]').dataset.page, '2');
+    equal(ids(block), catalogue.slice(6, 12).map((product) => product.id));
+    block.querySelector('input').click();
+    store.setCurrency('GBP');
+    await result.waitForPrices();
+    equal(navigation.querySelector('[aria-current="page"]').dataset.page, '2');
+    equal(store.getState().comparisonIds, [itemId(0), itemId(6)]);
+    store.applyFilters({ selectedCategories: ['Subset'] });
+    equal(block.querySelector('.product-listing-count').textContent, '1-6 of 7 products');
+    assert(block.querySelector('input') === firstCheckbox && firstCheckbox.checked);
+    navigation.querySelector('[data-action="next"]').click();
+    equal(ids(block), [itemId(6)]);
+    equal(block.querySelector('.product-listing-count').textContent, '7-7 of 7 products');
+    store.applyFilters({ maxPrice: 6 });
+    equal(block.querySelector('.product-listing-count').textContent, '1-6 of 6 products');
+    assert(navigation.hidden);
+    store.clearFilters();
+    navigation.querySelector('[data-action="page"][data-page="3"]').click();
+    equal(ids(block), [itemId(12)]);
+    store.setSort('price-desc');
+    equal(ids(block), catalogue.slice(7).reverse().map((product) => product.id));
+    equal(navigation.querySelector('[aria-current="page"]').dataset.page, '1');
+    equal(block.dataset.view, 'list');
+    equal(store.getState().selectedCurrency, 'GBP');
+    equal(store.getState().comparisonIds, [itemId(0), itemId(6)]);
+    block.querySelectorAll('.product-listing-views button')[0].click();
+    equal(ids(block), catalogue.slice(7).reverse().map((product) => product.id));
+    equal(store.getState().comparisonIds, [itemId(0), itemId(6)]);
+    equal(result.control.calls, 1);
   }],
   ['discovery blocks share accessible purple tokens and responsive layouts', async (use) => {
     const result = await ready(await use());
@@ -901,7 +1170,7 @@ const tests = [
         result.store.setCurrency(currency);
         await result.waitForPrices();
         const price = result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`);
-        equal(comparison.querySelector('[data-attribute="price"] td').textContent, price.textContent);
+        equal(comparison.querySelector('.product-comparison-price').textContent, price.textContent);
         result.store.setSort('price-desc');
         equal(ids(result.block), [alpha, beta, gamma, delta]);
         result.store.applyFilters({ minPrice: 300, maxPrice: 1200 });
@@ -932,7 +1201,7 @@ const tests = [
       result.store.setComparisonSelected(alpha, true);
       result.store.applyFilters({ minPrice: 300 });
       await result.waitForPrices();
-      equal(comparison.querySelector('[data-attribute="price"] td').textContent, '$1,200.00');
+      equal(comparison.querySelector('.product-comparison-price').textContent, '$1,200.00');
       equal(result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`).textContent, '$1,200.00');
       assert(filter.textContent.includes('Price range (USD)'));
       equal(result.store.getState().selectedCurrency, 'INR');
@@ -1060,7 +1329,7 @@ const tests = [
     block.className = 'product-listing';
     result.block.after(block);
     result.decorate(block);
-    equal(ids(block).length, 3);
+    equal(ids(block).length, 4);
     equal(result.control.calls, 1);
   }],
 ];

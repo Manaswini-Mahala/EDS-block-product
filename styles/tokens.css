@@ -1,0 +1,153 @@
+:root {
+  /* Colours: site and commerce actions intentionally remain distinct. */
+  --ds-color-background: white;
+  --ds-color-surface: #fff;
+  --ds-color-surface-subtle: #f8f8f8;
+  --ds-color-text: #131313;
+  --ds-color-muted: #505050;
+  --ds-color-link: #3b63fb;
+  --ds-color-link-hover: #1d3ecf;
+  --ds-color-action-primary: #8500df;
+  --ds-color-action-primary-hover: #6400bc;
+  --ds-color-action-secondary: var(--ds-color-text);
+  --ds-color-action-secondary-hover: var(--ds-color-muted);
+  --ds-color-on-action: var(--ds-color-surface);
+  --ds-color-commerce-text: #21093d;
+  --ds-color-commerce-muted: #4a3264;
+  --ds-color-border: #9950d6;
+  --ds-color-divider: #d9baff;
+  --ds-color-surface-soft: #ecd3ff;
+  --ds-color-selected: #dfd0ff;
+  --ds-color-error: #93362c;
+  --ds-color-success: var(--ds-color-action-primary);
+  --ds-color-warning: var(--ds-color-commerce-muted);
+  --ds-color-focus: var(--ds-color-action-primary);
+  --ds-color-disabled-background: var(--ds-color-surface-soft);
+  --ds-color-disabled-text: var(--ds-color-commerce-muted);
+  --ds-color-disabled-border: var(--ds-color-divider);
+
+  /* Typography: preserve the existing site, product and PDP size roles. */
+  --ds-font-family-body: roboto, roboto-fallback, sans-serif;
+  --ds-font-family-heading: roboto-condensed, roboto-condensed-fallback, sans-serif;
+  --ds-font-size-body-m: 22px;
+  --ds-font-size-body-s: 19px;
+  --ds-font-size-body-xs: 17px;
+  --ds-font-size-heading-xxl: 55px;
+  --ds-font-size-heading-xl: 44px;
+  --ds-font-size-heading-l: 34px;
+  --ds-font-size-heading-m: 27px;
+  --ds-font-size-heading-s: 24px;
+  --ds-font-size-heading-xs: 22px;
+  --ds-font-size-product: 14px;
+  --ds-font-size-product-title: 20px;
+  --ds-font-size-product-description: 16px;
+  --ds-font-size-pdp-title: 28px;
+  --ds-font-size-price-card: 22px;
+  --ds-font-size-price-detail: 30px;
+  --ds-font-size-supporting: 13px;
+  --ds-font-size-caption: 12px;
+  --ds-font-weight-normal: 400;
+  --ds-font-weight-medium: 500;
+  --ds-font-weight-semibold: 600;
+  --ds-font-weight-bold: 700;
+  --ds-line-height-body: 1.6;
+  --ds-line-height-heading: 1.25;
+  --ds-line-height-control: 1.4;
+  --ds-line-height-detail: 1.55;
+  --ds-line-height-title: 1.2;
+  --ds-line-height-price: 1.3;
+  --ds-letter-spacing: 0;
+
+  /* Spacing: the suffix is the number of 4px units. */
+  --ds-space-0: 0;
+  --ds-space-1: 4px;
+  --ds-space-2: 8px;
+  --ds-space-3: 12px;
+  --ds-space-4: 16px;
+  --ds-space-5: 20px;
+  --ds-space-6: 24px;
+  --ds-space-8: 32px;
+  --ds-space-10: 40px;
+
+  /* Shape and elevation: no new decorative shadows. */
+  --ds-radius-control: 6px;
+  --ds-radius-card: 8px;
+  --ds-radius-pill: 999px;
+  --ds-radius-authored-button: 2.4em;
+  --ds-shadow-none: none;
+  --ds-shadow-selected: inset 0 0 0 1px var(--ds-color-action-primary);
+
+  /* Layout and controls: content and border-box PDP widths are separate. */
+  --ds-container-content: 1200px;
+  --ds-container-pdp: 1264px;
+  --ds-gutter-mobile: 24px;
+  --ds-gutter-desktop: 32px;
+  --ds-control-height: 44px;
+  --ds-command-height: 48px;
+  --ds-checkbox-size: 20px;
+  --ds-icon-size: 24px;
+  --ds-nav-height: 64px;
+  --ds-authored-button-padding: 0.5em 1.2em;
+
+  /* Accessibility: existing compact and regular focus offsets remain available. */
+  --ds-focus-width: 3px;
+  --ds-focus-offset: 3px;
+  --ds-focus-offset-compact: 2px;
+  --ds-focus-ring: var(--ds-focus-width) solid var(--ds-color-focus);
+  --ds-opacity-disabled: 0.6;
+  --ds-opacity-gallery-disabled: 0.4;
+
+  /* Legacy aliases: existing consumers and overrides do not need migration. */
+  --background-color: var(--ds-color-background);
+  --light-color: var(--ds-color-surface-subtle);
+  --dark-color: var(--ds-color-muted);
+  --text-color: var(--ds-color-text);
+  --link-color: var(--ds-color-link);
+  --link-hover-color: var(--ds-color-link-hover);
+  --product-ink: var(--ds-color-commerce-text);
+  --product-muted: var(--ds-color-commerce-muted);
+  --product-accent: var(--ds-color-action-primary);
+  --product-accent-hover: var(--ds-color-action-primary-hover);
+  --product-border: var(--ds-color-border);
+  --product-divider: var(--ds-color-divider);
+  --product-surface: var(--ds-color-surface);
+  --product-surface-soft: var(--ds-color-surface-soft);
+  --product-surface-selected: var(--ds-color-selected);
+  --product-error: var(--ds-color-error);
+  --product-radius: var(--ds-radius-card);
+  --product-control-radius: var(--ds-radius-control);
+  --product-control-height: var(--ds-control-height);
+  --product-font-size: var(--ds-font-size-product);
+  --product-title-size: var(--ds-font-size-product-title);
+  --product-space-xs: var(--ds-space-2);
+  --product-space-s: var(--ds-space-3);
+  --product-space-m: var(--ds-space-4);
+  --product-space-l: var(--ds-space-6);
+  --product-focus-ring: var(--ds-focus-width) solid var(--product-accent);
+  --body-font-family: var(--ds-font-family-body);
+  --heading-font-family: var(--ds-font-family-heading);
+  --body-font-size-m: var(--ds-font-size-body-m);
+  --body-font-size-s: var(--ds-font-size-body-s);
+  --body-font-size-xs: var(--ds-font-size-body-xs);
+  --heading-font-size-xxl: var(--ds-font-size-heading-xxl);
+  --heading-font-size-xl: var(--ds-font-size-heading-xl);
+  --heading-font-size-l: var(--ds-font-size-heading-l);
+  --heading-font-size-m: var(--ds-font-size-heading-m);
+  --heading-font-size-s: var(--ds-font-size-heading-s);
+  --heading-font-size-xs: var(--ds-font-size-heading-xs);
+  --nav-height: var(--ds-nav-height);
+}
+
+@media (width >= 900px) {
+  :root {
+    --ds-font-size-body-m: 18px;
+    --ds-font-size-body-s: 16px;
+    --ds-font-size-body-xs: 14px;
+    --ds-font-size-heading-xxl: 45px;
+    --ds-font-size-heading-xl: 36px;
+    --ds-font-size-heading-l: 28px;
+    --ds-font-size-heading-m: 22px;
+    --ds-font-size-heading-s: 20px;
+    --ds-font-size-heading-xs: 18px;
+  }
+}

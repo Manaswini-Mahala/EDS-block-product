@@ -162,6 +162,26 @@ const tests = [
     link.focus();
     assert(document.activeElement === link);
   }],
+  ['authored CTA uses shared button metrics without changing ordinary links', async () => {
+    const result = fixture();
+    const action = element('a', 'Explore products');
+    action.href = '#products';
+    action.className = 'button primary';
+    const link = element('a', 'Details');
+    link.href = '#details';
+    result.description.append(action, link);
+    decorate(result.block);
+    const style = getComputedStyle(action);
+    equal(style.fontSize, '14px');
+    equal(style.fontWeight, '600');
+    equal(style.borderRadius, '6px');
+    equal(style.paddingTop, '8px');
+    equal(style.paddingRight, '12px');
+    equal(style.backgroundColor, 'rgb(133, 0, 223)');
+    assert(!link.classList.contains('button'));
+    action.focus();
+    assert(document.activeElement === action);
+  }],
   ['handles missing images and empty blocks without inventing copy', async () => {
     const result = fixture({ image: false });
     decorate(result.block);

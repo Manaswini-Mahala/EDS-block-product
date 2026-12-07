@@ -1,7 +1,13 @@
-import { ProductServiceError } from './product-service.js';
+import {
+  ProductServiceError, deepFreeze, pdpFieldNames, productPdpError,
+} from './product-service.js';
 
 /** @typedef {import('../models/product').Product} Product */
 /** @typedef {{ -readonly [Key in keyof Product]: Product[Key] }} MutableProduct */
+/** @typedef {import('../models/product').ProductPdpFields} ProductPdpFields */
+/**
+ * @typedef {{ -readonly [Key in keyof ProductPdpFields]: ProductPdpFields[Key] }} MutablePdpFields
+ */
 
 const localCatalogueUrl = new URL('../../data/products.json', import.meta.url);
 const dummyJSONCatalogueUrl = new URL('https://dummyjson.com/products');
@@ -66,12 +72,76 @@ function imageUrl(value, base) {
 
 /** @param {Product[]} products @returns {readonly Product[]} */
 function freezeCatalogue(products) {
-  products.forEach((product) => {
-    if (product.images) Object.freeze(product.images);
-    if (product.specifications) Object.freeze(product.specifications);
-    Object.freeze(product);
+  const ids = new Set(products.map((product) => product.id));
+  products.forEach((value) => {
+    const product = /** @type {MutableProduct} */ (value);
+    if (product.relatedProductIds) {
+      product.relatedProductIds = product.relatedProductIds.filter((id) => ids.has(id));
+    }
+    if (product.specificationHighlightKeys) {
+      product.specificationHighlightKeys = product.specificationHighlightKeys.filter(
+        (key) => Object.prototype.hasOwnProperty.call(product.specifications || {}, key),
+      );
+    }
   });
-  return Object.freeze(products);
+  return deepFreeze(products);
+}
+
+/** @param {Record<string, unknown>} record @param {URL} base */
+function copyPdp(record, base) {
+  const fields = /** @type {MutablePdpFields} */ (
+    Object.fromEntries(pdpFieldNames.filter((field) => record[field] != null)
+      .map((field) => [field, record[field]]))
+  );
+  if (fields.images) fields.images = fields.images.map((url) => new URL(url, base).href);
+  if (fields.highlights) fields.highlights = [...fields.highlights];
+  if (fields.specificationHighlights) {
+    fields.specificationHighlights = fields.specificationHighlights.map((entry) => ({
+      key: entry.key, icon: entry.icon, label: entry.label, value: entry.value,
+    }));
+  }
+  if (fields.relatedProductIds) fields.relatedProductIds = [...fields.relatedProductIds];
+  if (fields.specificationHighlightKeys) {
+    fields.specificationHighlightKeys = [...fields.specificationHighlightKeys];
+  }
+  if (fields.media360) {
+    fields.media360 = { frames: fields.media360.frames.map((url) => new URL(url, base).href) };
+  }
+  if (fields.delivery) fields.delivery = { text: fields.delivery.text };
+  if (fields.pdpContentProvenance) {
+    const { kind, source } = fields.pdpContentProvenance;
+    fields.pdpContentProvenance = {
+      kind,
+      ...(typeof source === 'string' ? { source } : {}),
+    };
+  }
+  if (fields.reviews) {
+    fields.reviews = fields.reviews.map((entry) => ({
+      rating: entry.rating,
+      comment: entry.comment,
+      ...(typeof entry.author === 'string' ? { author: entry.author } : {}),
+      ...(typeof entry.date === 'string' ? { date: entry.date } : {}),
+      ...(typeof entry.demonstration === 'boolean' ? { demonstration: entry.demonstration } : {}),
+    }));
+  }
+  if (fields.qAndA) {
+    fields.qAndA = fields.qAndA.map((entry) => ({
+      question: entry.question,
+      ...(typeof entry.answer === 'string' ? { answer: entry.answer } : {}),
+      ...(typeof entry.demonstration === 'boolean' ? { demonstration: entry.demonstration } : {}),
+    }));
+  }
+  if (fields.support) {
+    fields.support = {
+      ...(typeof fields.support.text === 'string' ? { text: fields.support.text } : {}),
+      ...(fields.support.links ? {
+        links: fields.support.links.map((link) => ({
+          label: link.label, url: new URL(link.url, base).href,
+        })),
+      } : {}),
+    };
+  }
+  return fields;
 }
 
 /**
@@ -130,6 +200,9 @@ export function normalizeLocalCatalogue(records, baseUrl = localCatalogueUrl) {
       if (!isSpecifications(record.specifications)) invalid(source, `${position}: invalid specifications`);
       product.specifications = Object.fromEntries(Object.entries(record.specifications));
     }
+    const error = productPdpError(record, base);
+    if (error) invalid(source, `${position}: invalid ${error}`);
+    Object.assign(product, copyPdp(record, base));
     return product;
   });
   return freezeCatalogue(products);
@@ -170,7 +243,7 @@ function normalizeDummyJSONProduct(record, index, base, identifiers) {
   if (Array.isArray(record.images)) {
     const images = Array.from(record.images, (value) => imageUrl(value, base))
       .filter((value) => value !== undefined);
-    if (images.length) product.images = images;
+    if (images.length || record.images.length === 0) product.images = images;
   }
   const image = imageUrl(record.thumbnail, base) ?? product.images?.[0];
   if (image !== undefined) product.image = image;
@@ -186,15 +259,80 @@ function normalizeDummyJSONProduct(record, index, base, identifiers) {
     specifications['Minimum order quantity'] = String(record.minimumOrderQuantity);
   }
   if (Object.keys(specifications).length) product.specifications = specifications;
+  const providerFields = {
+    delivery: isNonblankString(record.shippingInformation)
+      ? { text: record.shippingInformation } : undefined,
+    warranty: record.warrantyInformation,
+    returnPolicy: record.returnPolicy,
+    originalPrice: record.originalPrice,
+    reviewCount: record.reviewCount,
+    specificationHighlights: record.specificationHighlights,
+  };
+  Object.entries(providerFields).forEach(([field, value]) => {
+    if (value == null) return;
+    const candidate = { ...product, [field]: value };
+    if (!productPdpError(candidate, base, false)) {
+      Object.assign(product, copyPdp({ [field]: value }, base));
+    }
+  });
+  if (Array.isArray(record.reviews)) {
+    const reviews = record.reviews.filter(isRecord).map((entry) => ({
+      rating: entry.rating,
+      comment: entry.comment,
+      ...(typeof entry.reviewerName === 'string' ? { author: entry.reviewerName } : {}),
+      ...(entry.date != null ? { date: entry.date } : {}),
+      demonstration: true,
+    })).filter((entry) => !productPdpError({ reviews: [entry] }, base, false));
+    if (reviews.length || record.reviews.length === 0) {
+      Object.assign(product, copyPdp({ reviews }, base));
+    }
+  }
   return product;
+}
+
+/**
+ * @param {MutableProduct} product
+ * @param {import('../models/product').ProductEnrichment | undefined} entry
+ * @param {URL} base
+ */
+function enrichProduct(product, entry, base) {
+  if (entry === undefined) return;
+  if (!isRecord(entry)) invalid('DummyJSON', `product ${product.id}: invalid enrichment`);
+  const allowed = [...pdpFieldNames.filter((field) => field !== 'discountPercentage'), 'specifications'];
+  if (Object.keys(entry).some((field) => !allowed.includes(field))) {
+    invalid('DummyJSON', `product ${product.id}: forbidden enrichment field`);
+  }
+  const error = productPdpError({ ...entry, price: 0, id: product.id }, base, false);
+  if (error) invalid('DummyJSON', `product ${product.id}: invalid enrichment ${error}`);
+  if (entry.specifications != null && !isSpecifications(entry.specifications)) {
+    invalid('DummyJSON', `product ${product.id}: invalid enrichment specifications`);
+  }
+  const missing = Object.fromEntries(Object.entries(entry)
+    .filter(([field]) => field !== 'specifications' && !Object.prototype.hasOwnProperty.call(product, field)));
+  const fields = copyPdp(missing, base);
+  const effectiveError = productPdpError({ ...product, ...fields }, base, false);
+  if (effectiveError) invalid('DummyJSON', `product ${product.id}: invalid enrichment ${effectiveError}`);
+  Object.assign(product, fields);
+  if (entry.specifications) {
+    const supplementary = Object.fromEntries(Object.entries(entry.specifications)
+      .filter(([key]) => !Object.prototype.hasOwnProperty.call(product.specifications || {}, key)));
+    product.specifications = { ...product.specifications, ...supplementary };
+  }
 }
 
 /**
  * @param {unknown} response
  * @param {string | URL} [baseUrl]
+ * @param {Readonly<Record<string, import('../models/product').ProductEnrichment>>} [enrichment]
+ * @param {string | URL} [enrichmentBaseUrl]
  * @returns {readonly Product[]}
  */
-export function normalizeDummyJSONCatalogue(response, baseUrl = dummyJSONCatalogueUrl) {
+export function normalizeDummyJSONCatalogue(
+  response,
+  baseUrl = dummyJSONCatalogueUrl,
+  enrichment = {},
+  enrichmentBaseUrl = localCatalogueUrl,
+) {
   const source = 'DummyJSON';
   if (!isRecord(response) || !Array.isArray(response.products)) {
     invalid(source, 'expected a response object with a products array');
@@ -211,9 +349,19 @@ export function normalizeDummyJSONCatalogue(response, baseUrl = dummyJSONCatalog
     invalid(source, 'limit cannot be smaller than the returned product count');
   }
   const base = catalogueBase(baseUrl, source);
+  if (!isRecord(enrichment)
+    || Object.keys(enrichment).some((id) => !id.trim() || id !== id.trim())) {
+    invalid(source, 'invalid enrichment identifiers');
+  }
+  const supplementalBase = catalogueBase(enrichmentBaseUrl, 'Local');
   const identifiers = new Set();
   const products = Array.from(response.products, (record, index) => (
     normalizeDummyJSONProduct(record, index, base, identifiers)
   ));
+  products.forEach((value) => {
+    const entry = Object.prototype.hasOwnProperty.call(enrichment, value.id)
+      ? enrichment[value.id] : undefined;
+    enrichProduct(/** @type {MutableProduct} */ (value), entry, supplementalBase);
+  });
   return freezeCatalogue(products);
 }

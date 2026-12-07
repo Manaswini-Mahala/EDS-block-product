@@ -28,6 +28,67 @@ function rejects(operation, source, reason) {
   });
 }
 
+test('structured highlights are validated, detached, frozen and API-first', () => {
+  const entry = {
+    key: 'ram', icon: 'memory', label: 'RAM', value: 'Supplied RAM',
+  };
+  const authored = { specificationHighlights: [entry], pdpContentProvenance: { kind: 'demonstration' } };
+  const record = { id: 78, title: 'Provider fixture', specifications: { ignored: 'Not normalized' } };
+  const [product] = normalizeDummyJSONCatalogue(envelope([record]), apiBase, { 78: authored });
+  assert.deepEqual(product.specificationHighlights, [entry]);
+  assert.notEqual(product.specificationHighlights[0], entry);
+  assert(Object.isFrozen(product.specificationHighlights));
+  assert(Object.isFrozen(product.specificationHighlights[0]));
+  assert.equal(Object.isFrozen(entry), false);
+  assert.equal(product.pdpContentProvenance.kind, 'demonstration');
+  const providerEntry = { ...entry, value: 'Provider RAM' };
+  const [provider] = normalizeDummyJSONCatalogue(envelope([
+    { ...record, specificationHighlights: [providerEntry] },
+  ]), apiBase, { 78: authored });
+  assert.deepEqual(provider.specificationHighlights, [providerEntry]);
+  const [empty] = normalizeDummyJSONCatalogue(envelope([
+    { ...record, specificationHighlights: [] },
+  ]), apiBase, { 78: authored });
+  assert.deepEqual(empty.specificationHighlights, []);
+  const [local] = normalizeLocalCatalogue([{ id: 'local', name: 'Local', ...authored }], localBase);
+  assert.deepEqual(local.specificationHighlights, [entry]);
+  assert.equal(normalizeLocalCatalogue([{ id: 'none', name: 'None' }], localBase)[0]
+    .specificationHighlights, undefined);
+});
+
+test('structured highlights reject malformed authored entries, including losing values', () => {
+  const valid = {
+    key: 'ram', icon: 'memory', label: 'RAM', value: 'Supplied RAM',
+  };
+  const missing = ['key', 'icon', 'label', 'value'].map((field) => {
+    const entry = { ...valid };
+    delete entry[field];
+    return [entry];
+  });
+  const invalid = [
+    {}, 'invalid', [null], new Array(1), ...missing,
+    [{ ...valid, label: ' ' }], [{ ...valid, value: '' }], [{ ...valid, key: ' ram' }],
+    [{ ...valid, icon: 'unknown' }], [{ ...valid, icon: '<svg>' }],
+    [{ ...valid, extra: 'forbidden' }], [valid, { ...valid }],
+    Array.from({ length: 5 }, (unused, index) => ({ ...valid, key: `key-${index}` })),
+  ];
+  invalid.forEach((specificationHighlights) => {
+    const authored = { specificationHighlights };
+    rejects(() => normalizeDummyJSONCatalogue(envelope([
+      { id: 78, title: 'Provider', specificationHighlights: [valid] },
+    ]), apiBase, { 78: authored }), 'DummyJSON', /specificationHighlights/);
+    rejects(
+      () => normalizeLocalCatalogue([{ id: 'local', name: 'Local', ...authored }], localBase),
+      'Local',
+      /specificationHighlights/,
+    );
+    const [provider] = normalizeDummyJSONCatalogue(envelope([
+      { id: 78, title: 'Provider', specificationHighlights },
+    ]), apiBase);
+    assert.equal(provider.specificationHighlights, undefined);
+  });
+});
+
 test('normalizes the existing local catalogue without changing values or image destinations', async () => {
   const base = new URL('../data/products.json', import.meta.url);
   const records = JSON.parse(await readFile(base, 'utf8'));
@@ -135,6 +196,9 @@ test('normalizes API identities, values, media and useful comparison specificati
     discountPercentage: 20,
     image: 'https://dummyjson.com/thumb.png',
     images: ['https://dummyjson.com/one.png', 'https://dummyjson.com/two.png'],
+    delivery: { text: '3 days' },
+    warranty: '1 year',
+    returnPolicy: '30 days',
     specifications: {
       SKU: 'SKU-42',
       Warranty: '1 year',
@@ -202,6 +266,294 @@ test('omits invalid optional API fields without dropping the product or fabricat
   [0.5, Number.MAX_SAFE_INTEGER + 1].forEach((stock) => {
     const [stockProduct] = normalizeDummyJSONCatalogue(envelope([{ id: 1, title: 'Stock', stock }]));
     assert.equal('availability' in stockProduct, false);
+  });
+});
+
+test('rejects blank or malformed Local and enrichment policies but omits invalid API policies', () => {
+  const invalidPolicies = ['', ' ', '\t\r\n', false, 0, [], {}, Object('policy')];
+  ['warranty', 'returnPolicy'].forEach((field) => {
+    invalidPolicies.forEach((value) => {
+      rejects(() => normalizeLocalCatalogue([
+        { id: 'policy', name: 'Policy', [field]: value },
+      ], localBase), 'Local', new RegExp(field));
+      rejects(() => normalizeDummyJSONCatalogue(envelope([{ id: 1, title: 'Policy' }]), apiBase, { 1: { [field]: value } }), 'DummyJSON', new RegExp(`enrichment ${field}`));
+    });
+  });
+  [...invalidPolicies, null, undefined].forEach((value) => {
+    const [product] = normalizeDummyJSONCatalogue(envelope([{
+      id: 1, title: 'Policy', warrantyInformation: value, returnPolicy: value,
+    }]));
+    assert.deepEqual(product, { id: '1', name: 'Policy', sourceCurrency: 'USD' });
+  });
+});
+
+test('absent and null policies remain optional while valid strings retain exact values', () => {
+  [null, undefined].forEach((value) => {
+    assert.deepEqual(normalizeLocalCatalogue([{
+      id: 'policy', name: 'Policy', warranty: value, returnPolicy: value,
+    }], localBase), [{ id: 'policy', name: 'Policy', sourceCurrency: 'USD' }]);
+    assert.deepEqual(normalizeDummyJSONCatalogue(
+      envelope([{ id: 1, title: 'Policy' }]),
+      apiBase,
+      { 1: { warranty: value, returnPolicy: value } },
+    ), [{ id: '1', name: 'Policy', sourceCurrency: 'USD' }]);
+  });
+  const policies = { warranty: ' 1 year ', returnPolicy: '30 days' };
+  assert.deepEqual(normalizeLocalCatalogue([
+    { id: 'policy', name: 'Policy', ...policies },
+  ], localBase), [{
+    id: 'policy', name: 'Policy', sourceCurrency: 'USD', ...policies,
+  }]);
+  const [product] = normalizeDummyJSONCatalogue(envelope([{
+    id: 1, title: 'Policy', warrantyInformation: policies.warranty, returnPolicy: policies.returnPolicy,
+  }]));
+  assert.deepEqual(product, {
+    id: '1',
+    name: 'Policy',
+    sourceCurrency: 'USD',
+    ...policies,
+    specifications: { Warranty: policies.warranty, 'Return policy': policies.returnPolicy },
+  });
+});
+
+test('supplementary policies preserve canonical API fields and reject protected overrides', () => {
+  const response = envelope([{
+    id: 1,
+    title: 'Canonical',
+    price: 0,
+    stock: 0,
+    rating: 0,
+    warrantyInformation: 'Provider warranty',
+    returnPolicy: 'Provider returns',
+  }]);
+  const original = structuredClone(response);
+  const canonical = normalizeDummyJSONCatalogue(response, apiBase);
+  assert.deepEqual(normalizeDummyJSONCatalogue(response, apiBase, {
+    1: { warranty: 'Supplementary warranty', returnPolicy: 'Supplementary returns' },
+  }), canonical);
+  Object.entries({
+    id: '2',
+    name: 'Replacement',
+    title: 'Replacement',
+    price: 100,
+    stock: 5,
+    availability: true,
+    sourceCurrency: 'EUR',
+  }).forEach(([field, value]) => {
+    rejects(() => normalizeDummyJSONCatalogue(response, apiBase, {
+      1: { [field]: value },
+    }), 'DummyJSON', /forbidden enrichment field/);
+  });
+  assert.deepEqual(response, original);
+});
+
+test('API-first enrichment validates losing values independently and effective price relationships', () => {
+  const response = envelope([{
+    id: 1,
+    title: 'Canonical',
+    brand: '',
+    description: '',
+    price: 80,
+    originalPrice: 100,
+    discountPercentage: 20,
+    stock: 0,
+    rating: 0,
+    reviewCount: 0,
+    images: ['./provider.png'],
+    warrantyInformation: 'Provider warranty',
+    reviews: [{
+      rating: 0, comment: 'Provider sample', reviewerName: '', date: '2025-01-01T00:00:00.000Z',
+    }],
+  }]);
+  const canonical = normalizeDummyJSONCatalogue(response, apiBase);
+  assert.deepEqual(normalizeDummyJSONCatalogue(response, apiBase, {
+    1: {
+      originalPrice: 0,
+      reviewCount: 4,
+      images: ['https://example.com/supplementary.png'],
+      warranty: 'Other warranty',
+      reviews: [{ rating: 5, comment: 'Other sample', demonstration: true }],
+    },
+  }), canonical);
+  assert.equal(canonical[0].reviewCount, 0);
+  assert.equal(canonical[0].brand, '');
+  assert.equal(canonical[0].description, '');
+  assert.equal(canonical[0].rating, 0);
+  assert.equal(canonical[0].availability, false);
+  rejects(() => normalizeDummyJSONCatalogue(response, apiBase, {
+    1: { originalPrice: -1 },
+  }), 'DummyJSON', /enrichment originalPrice/);
+  const missingOriginal = envelope([{
+    id: 1, title: 'Price', price: 80, discountPercentage: 20,
+  }]);
+  assert.equal(normalizeDummyJSONCatalogue(missingOriginal, apiBase, {
+    1: { originalPrice: 100 },
+  })[0].originalPrice, 100);
+  [0, 90, 120].forEach((originalPrice) => {
+    rejects(() => normalizeDummyJSONCatalogue(missingOriginal, apiBase, {
+      1: { originalPrice },
+    }), 'DummyJSON', /enrichment originalPrice/);
+  });
+  ['brand', 'description', 'image', 'rating', 'category', 'discountPercentage'].forEach((field) => {
+    rejects(() => normalizeDummyJSONCatalogue(response, apiBase, {
+      1: { [field]: null },
+    }), 'DummyJSON', /forbidden enrichment field/);
+  });
+});
+
+test('explicitly empty API arrays and zero values are not replaced by enrichment', () => {
+  const response = envelope([{
+    id: 1,
+    title: 'Empty collections',
+    price: 0,
+    rating: 0,
+    stock: 0,
+    discountPercentage: 0,
+    originalPrice: 0,
+    reviewCount: 0,
+    images: [],
+    reviews: [],
+  }]);
+  const canonical = normalizeDummyJSONCatalogue(response, apiBase);
+  const products = normalizeDummyJSONCatalogue(response, apiBase, {
+    1: {
+      originalPrice: 100,
+      reviewCount: 10,
+      images: ['https://example.com/other.png'],
+      reviews: [{ rating: 5, comment: 'Sample', demonstration: true }],
+    },
+  });
+  assert.deepEqual(products, canonical);
+  assert.deepEqual(products[0].images, []);
+  assert.deepEqual(products[0].reviews, []);
+  assert.equal(products[0].originalPrice, 0);
+  assert.equal(products[0].reviewCount, 0);
+  assert.equal(products[0].discountPercentage, 0);
+  assert.equal(products[0].price, 0);
+});
+
+test('enrichment fills missing fields, retains empty values and appends only missing specification keys', () => {
+  const response = envelope([{
+    id: 1, title: 'Specifications', sku: 'API SKU', warrantyInformation: 'API warranty',
+  }]);
+  const entry = {
+    subtitle: '',
+    badge: '',
+    highlights: [],
+    images: [],
+    reviews: [],
+    reviewCount: 0,
+    qAndA: [],
+    relatedProductIds: [],
+    delivery: { text: 'Demonstration delivery information' },
+    specifications: {
+      Added: 'Supplementary', Warranty: 'Not API', SKU: 'Not API', Last: 'Last value',
+    },
+    specificationHighlightKeys: ['Added', 'SKU', 'Unknown'],
+  };
+  const [product] = normalizeDummyJSONCatalogue(response, apiBase, { 1: entry });
+  ['subtitle', 'badge', 'highlights', 'images', 'reviews', 'reviewCount', 'qAndA', 'relatedProductIds'].forEach((field) => {
+    assert.deepEqual(product[field], entry[field]);
+  });
+  assert.deepEqual(product.delivery, entry.delivery);
+  assert.deepEqual(Object.entries(product.specifications), [
+    ['SKU', 'API SKU'], ['Warranty', 'API warranty'], ['Added', 'Supplementary'], ['Last', 'Last value'],
+  ]);
+  assert.deepEqual(product.specificationHighlightKeys, ['Added', 'SKU']);
+  assert.deepEqual(normalizeDummyJSONCatalogue(response, apiBase, {
+    1: { subtitle: null, images: undefined, specifications: null },
+  }), normalizeDummyJSONCatalogue(response, apiBase));
+});
+
+test('provenance rejects coercible and unsupported kinds for Local and matched enrichment', () => {
+  [null, undefined, 0, true, '', ' ', 'verified', ['provider'], Object('provider'),
+    { toString: () => 'provider' }].forEach((kind) => {
+    const pdpContentProvenance = { kind };
+    rejects(
+      () => normalizeLocalCatalogue([{ id: '1', name: 'Local', pdpContentProvenance }], localBase),
+      'Local',
+      /pdpContentProvenance/,
+    );
+    rejects(() => normalizeDummyJSONCatalogue(
+      envelope([{ id: 1, title: 'API' }]),
+      apiBase,
+      { 1: { pdpContentProvenance } },
+    ), 'DummyJSON', /enrichment pdpContentProvenance/);
+  });
+  ['provider', 'demonstration'].forEach((kind) => {
+    assert.equal(normalizeDummyJSONCatalogue(
+      envelope([{ id: 1, title: 'API' }]),
+      apiBase,
+      { 1: { pdpContentProvenance: { kind } } },
+    )[0].pdpContentProvenance.kind, kind);
+  });
+});
+
+test('enrichment reconciles exact related references without adding products', () => {
+  const response = envelope([{ id: 1, title: 'One' }, { id: 2, title: 'Two' }]);
+  const products = normalizeDummyJSONCatalogue(response, apiBase, {
+    1: { relatedProductIds: ['2', '02', 'missing'] },
+    '01': { subtitle: 'Not matched' },
+    missing: { subtitle: 'Not created' },
+  });
+  assert.deepEqual(products.map((product) => product.id), ['1', '2']);
+  assert.deepEqual(products[0].relatedProductIds, ['2']);
+  assert.equal('subtitle' in products[0], false);
+  [['2', '2'], ['1'], [''], [' '], [' 2'], ['2 '], [2]].forEach((relatedProductIds) => {
+    rejects(
+      () => normalizeDummyJSONCatalogue(response, apiBase, { 1: { relatedProductIds } }),
+      'DummyJSON',
+      /enrichment relatedProductIds/,
+    );
+  });
+});
+
+test('enrichment detaches and freezes nested content without retaining private review metadata', () => {
+  const response = envelope([{ id: 1, title: 'One' }, { id: 2, title: 'Two' }]);
+  const entry = {
+    highlights: ['Demonstration'],
+    images: ['./image.png'],
+    media360: { frames: ['./frame.png'] },
+    reviews: [{
+      rating: 0, comment: 'Sample', demonstration: true, reviewerEmail: 'private@example.com',
+    }],
+    qAndA: [{ question: 'Sample question', answer: 'Sample answer', demonstration: true }],
+    support: { text: 'Sample support', links: [{ label: 'Support', url: './support' }] },
+    delivery: { text: 'Sample delivery' },
+    relatedProductIds: ['2', 'missing'],
+    specifications: { Sample: 'Sample value' },
+    specificationHighlightKeys: ['Sample'],
+    pdpContentProvenance: { kind: 'demonstration', source: 'Example configuration' },
+  };
+  const enrichment = { 1: entry };
+  const originalResponse = structuredClone(response);
+  const originalEnrichment = structuredClone(enrichment);
+  const [product] = normalizeDummyJSONCatalogue(response, apiBase, enrichment, 'https://example.com/config/enrichment.js');
+  assert.equal(product.media360.frames[0], 'https://example.com/config/frame.png');
+  assert.equal(product.support.links[0].url, 'https://example.com/config/support');
+  assert.equal('reviewerEmail' in product.reviews[0], false);
+  const checkFrozen = (value) => {
+    if (value !== null && typeof value === 'object') {
+      assert.equal(Object.isFrozen(value), true);
+      Object.values(value).forEach(checkFrozen);
+    }
+  };
+  checkFrozen(product);
+  Object.keys(entry).forEach((field) => assert.notEqual(product[field], entry[field]));
+  assert.throws(() => { product.reviews[0].rating = 5; }, TypeError);
+  assert.throws(() => { product.media360.frames.push('other'); }, TypeError);
+  assert.deepEqual(response, originalResponse);
+  assert.deepEqual(enrichment, originalEnrichment);
+  entry.highlights.push('Later change');
+  assert.deepEqual(product.highlights, ['Demonstration']);
+  [null, [], { images: [scriptImage] },
+    { support: { links: [{ label: 'Bad', url: 'https://user:secret@example.com' }] } },
+    { reviewCount: -1 }, { reviews: [{ rating: 6, comment: 'Bad' }] }].forEach((invalidEntry) => {
+    rejects(
+      () => normalizeDummyJSONCatalogue(response, apiBase, { 1: invalidEntry }),
+      'DummyJSON',
+      /invalid enrichment/,
+    );
   });
 });
 

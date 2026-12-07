@@ -15,8 +15,10 @@ const moduleSources = new Map(await Promise.all(
     new URL('../scripts/services/dummyjson-product-service.js', import.meta.url),
     new URL('../scripts/services/product-normalizer.js', import.meta.url),
     new URL('../scripts/config/product-discovery.js', import.meta.url),
+    new URL('../scripts/config/product-enrichment.js', import.meta.url),
     new URL('../scripts/config/currency.js', import.meta.url),
     new URL('../scripts/utils/custom-metadata.js', import.meta.url),
+    new URL('../scripts/services/commerce-persistence-service.js', import.meta.url),
     new URL('../scripts/services/currency-preference-service.js', import.meta.url)]
     .map(async (url) => [url.href, await readFile(url, 'utf8')]),
 ));
@@ -71,12 +73,18 @@ const catalogue = [
 const priceOrder = ['P005', 'P002', 'P003', 'P001', 'P004', 'P006'];
 
 async function createSelectors(context, products = catalogue, source = '') {
-  const fetchMock = context.mock.method(globalThis, 'fetch', async () => ({
+  const fetchMock = context.mock.fn(async () => ({
     ok: true,
     json: async () => (source === 'dummyjson' ? {
       products: structuredClone(products), total: products.length, skip: 0, limit: products.length,
     } : structuredClone(products)),
   }));
+  const enrichmentUrl = new URL('../data/product-enrichment.json', import.meta.url);
+  context.mock.method(globalThis, 'fetch', (...args) => (
+    args[0].href === enrichmentUrl.href
+      ? Promise.resolve({ ok: true, json: async () => ({ local: {}, dummyjson: {} }) })
+      : fetchMock(...args)
+  ));
   const sources = new Map(moduleSources);
   sources.set(readerUrl.href, `
     export default function readSource() {

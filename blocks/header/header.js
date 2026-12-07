@@ -1,160 +1,289 @@
-import { getMetadata } from '../../scripts/aem.js';
+import { decorateIcons, getMetadata } from '../../scripts/aem.js';
 import { loadFragment } from '../fragment/fragment.js';
+import readProductSource from '../../scripts/config/product-source.js';
+import {
+  getState, subscribe, initialize, getProductSourceSelection, resolveProductSourceSelection,
+} from '../../scripts/state/app-state.js';
+import { getProductDetailContext } from '../../scripts/utils/product-discovery-context.js';
 
-// media query match that indicates mobile/tablet width
-const isDesktop = window.matchMedia('(min-width: 900px)');
+const instances = new WeakMap();
+let sequence = 0;
 
-/**
- * Closes the open nav dropdown (desktop) or the nav menu (mobile) on Escape
- * @param {KeyboardEvent} e keydown event
- */
-function closeOnEscape(e) {
-  if (e.code === 'Escape') {
-    const nav = document.getElementById('nav');
-    const navSections = nav.querySelector('.nav-sections');
-    if (!navSections) return;
-    const navSectionExpanded = navSections.querySelector('[aria-expanded="true"]');
-    if (navSectionExpanded && isDesktop.matches) {
-      // eslint-disable-next-line no-use-before-define
-      toggleAllNavSections(navSections);
-      navSectionExpanded.focus();
-    } else if (!isDesktop.matches) {
-      // eslint-disable-next-line no-use-before-define
-      toggleMenu(nav, navSections);
-      nav.querySelector('button').focus();
-    }
+async function buildHeader(block) {
+  const doc = block.ownerDocument;
+  const win = doc.defaultView;
+  let fragment;
+  try {
+    const metadata = getMetadata('nav');
+    const path = metadata ? new URL(metadata, doc.location.href).pathname : '/nav';
+    fragment = await loadFragment(path);
+  } catch {
+    fragment = null;
   }
-}
-
-/**
- * Closes the open nav dropdown (desktop) or the nav menu (mobile) when focus leaves the nav
- * @param {FocusEvent} e focusout event
- */
-function closeOnFocusLost(e) {
-  const nav = e.currentTarget;
-  if (!nav.contains(e.relatedTarget)) {
-    const navSections = nav.querySelector('.nav-sections');
-    if (!navSections) return;
-    const navSectionExpanded = navSections.querySelector('[aria-expanded="true"]');
-    if (navSectionExpanded && isDesktop.matches) {
-      // eslint-disable-next-line no-use-before-define
-      toggleAllNavSections(navSections, false);
-    } else if (!isDesktop.matches) {
-      // eslint-disable-next-line no-use-before-define
-      toggleMenu(nav, navSections, false);
-    }
-  }
-}
-
-/**
- * Toggles all nav sections
- * @param {Element} sections The container element
- * @param {Boolean|string} expanded Whether the element should be expanded or collapsed
- */
-function toggleAllNavSections(sections, expanded = false) {
-  if (!sections) return;
-  sections.querySelectorAll('.nav-drop > button').forEach((button) => {
-    button.setAttribute('aria-expanded', expanded);
+  block.dataset.navStatus = fragment ? 'ready' : 'unavailable';
+  const nav = doc.createElement('nav');
+  sequence += 1;
+  nav.id = sequence === 1 ? 'nav' : `nav-${sequence}`;
+  nav.setAttribute('aria-label', 'Main navigation');
+  if (fragment) nav.append(...fragment.children);
+  ['brand', 'sections', 'tools'].forEach((name, index) => {
+    if (!nav.children[index]) nav.append(doc.createElement('div'));
+    nav.children[index].classList.add(`nav-${name}`);
   });
-}
-
-/**
- * Toggles the entire nav
- * @param {Element} nav The container element
- * @param {Element} navSections The nav sections within the container element
- * @param {*} forceExpanded Optional param to force nav expand behavior when not null
- */
-function toggleMenu(nav, navSections, forceExpanded = null) {
-  const expanded = forceExpanded !== null ? !forceExpanded : nav.getAttribute('aria-expanded') === 'true';
-  const button = nav.querySelector('.nav-hamburger button');
-  document.body.style.overflowY = (expanded || isDesktop.matches) ? '' : 'hidden';
-  // the desktop nav is always expanded, so aria-expanded only applies to the mobile menu
-  if (isDesktop.matches) nav.removeAttribute('aria-expanded');
-  else nav.setAttribute('aria-expanded', expanded ? 'false' : 'true');
-  toggleAllNavSections(navSections, expanded || isDesktop.matches ? 'false' : 'true');
-  button.setAttribute('aria-label', expanded ? 'Open navigation' : 'Close navigation');
-
-  // enable menu collapse on escape keypress
-  if (!expanded || isDesktop.matches) {
-    // collapse menu on escape press
-    window.addEventListener('keydown', closeOnEscape);
-    // collapse menu on focus lost
-    nav.addEventListener('focusout', closeOnFocusLost);
-  } else {
-    window.removeEventListener('keydown', closeOnEscape);
-    nav.removeEventListener('focusout', closeOnFocusLost);
-  }
-}
-
-/**
- * loads and decorates the header, mainly the nav
- * @param {Element} block The header block element
- */
-export default async function decorate(block) {
-  // load nav as fragment
-  const navMeta = getMetadata('nav');
-  const navPath = navMeta ? new URL(navMeta, window.location).pathname : '/nav';
-  const fragment = await loadFragment(navPath);
-
-  // decorate nav DOM
-  block.textContent = '';
-  const nav = document.createElement('nav');
-  nav.id = 'nav';
-  while (fragment.firstElementChild) nav.append(fragment.firstElementChild);
-
-  const classes = ['brand', 'sections', 'tools'];
-  classes.forEach((c, i) => {
-    const section = nav.children[i];
-    if (section) section.classList.add(`nav-${c}`);
+  const brand = nav.querySelector('.nav-brand');
+  brand.querySelectorAll('a.button').forEach((link) => {
+    link.classList.remove('button', 'primary', 'secondary', 'accent');
+    link.closest('.button-wrapper, .button-container')?.classList.remove('button-wrapper', 'button-container');
   });
+  const sections = nav.querySelector('.nav-sections');
+  sections.querySelectorAll('.default-content-wrapper > ul > li').forEach((item, index) => {
+    const list = item.querySelector(':scope > ul');
+    if (!list) return;
+    item.classList.add('nav-drop');
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.setAttribute('aria-expanded', 'false');
+    if (!list.id) list.id = `${nav.id}-submenu-${index + 1}`;
+    button.setAttribute('aria-controls', list.id);
+    const labels = [...item.childNodes].filter((child) => child !== list);
+    const linked = labels.some((child) => child.nodeType === 1
+      && (child.matches('a') || child.querySelector('a')));
+    if (linked) {
+      button.classList.add('nav-drop-toggle');
+      button.setAttribute('aria-label', `Toggle ${labels.map((child) => child.textContent).join('').trim()} submenu`);
+      list.before(button);
+    } else {
+      button.append(...labels);
+      item.prepend(button);
+    }
+  });
+  sections.querySelectorAll('a[href]').forEach((link) => {
+    const url = new URL(link.href, doc.location.href);
+    if (url.origin === doc.location.origin && url.pathname === doc.location.pathname
+      && !url.hash && !link.hasAttribute('aria-current')) link.setAttribute('aria-current', 'page');
+  });
+  const tools = nav.querySelector('.nav-tools');
+  tools.querySelectorAll('a.button').forEach((link) => {
+    link.classList.remove('button', 'primary', 'secondary', 'accent');
+    link.classList.add('ds-button', 'ds-button-primary', 'nav-action');
+  });
+  tools.querySelectorAll('a:has(.icon)').forEach((link) => {
+    link.classList.add('ds-button', 'ds-button-icon');
+    if (!link.hasAttribute('aria-label')) {
+      const label = link.textContent.trim();
+      if (label) link.setAttribute('aria-label', label);
+    }
+    [...link.childNodes].filter((child) => child.nodeType === 3).forEach((child) => {
+      const label = doc.createElement('span');
+      label.className = 'ds-visually-hidden';
+      label.textContent = child.textContent;
+      child.replaceWith(label);
+    });
+  });
+  const authoredCart = [...tools.querySelectorAll('a[href]')].find((link) => {
+    const url = new URL(link.href, doc.location.href);
+    return url.origin === doc.location.origin && url.pathname === '/cart';
+  });
+  const cart = authoredCart || doc.createElement('a');
+  cart.href = '/cart';
+  cart.classList.remove('ds-button-primary', 'nav-action');
+  cart.classList.add('nav-cart', 'ds-button', 'ds-button-icon');
+  cart.setAttribute('aria-label', 'Shopping cart, quantity unavailable');
+  const icon = doc.createElement('span');
+  icon.className = 'icon icon-cart';
+  icon.setAttribute('aria-hidden', 'true');
+  const badge = doc.createElement('span');
+  badge.className = 'nav-cart-count';
+  badge.setAttribute('aria-hidden', 'true');
+  badge.hidden = true;
+  cart.replaceChildren(icon, badge);
+  if (!authoredCart) tools.querySelector('.nav-action')?.before(cart);
+  if (!tools.contains(cart)) tools.append(cart);
+  decorateIcons(cart);
+  const announcement = doc.createElement('span');
+  announcement.className = 'nav-cart-status ds-visually-hidden';
+  announcement.setAttribute('role', 'status');
+  announcement.setAttribute('aria-atomic', 'true');
+  tools.append(announcement);
+  const hamburger = doc.createElement('div');
+  hamburger.className = 'nav-hamburger';
+  const toggle = doc.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'ds-focus';
+  toggle.setAttribute('aria-controls', nav.id);
+  const hamburgerIcon = doc.createElement('span');
+  hamburgerIcon.className = 'nav-hamburger-icon';
+  hamburgerIcon.setAttribute('aria-hidden', 'true');
+  toggle.append(hamburgerIcon);
+  hamburger.append(toggle);
+  nav.prepend(hamburger);
+  nav.querySelectorAll('a, button').forEach((control) => control.classList.add('ds-focus'));
+  const wrapper = doc.createElement('div');
+  wrapper.className = 'nav-wrapper';
+  wrapper.append(nav);
+  block.replaceChildren(wrapper);
 
-  const navBrand = nav.querySelector('.nav-brand');
-  const brandLink = navBrand.querySelector('.button');
-  if (brandLink) {
-    brandLink.className = '';
-    brandLink.closest('.button-container').className = '';
-  }
+  const desktop = win.matchMedia('(min-width: 900px)');
+  let connected = false;
+  let controller;
+  let observer;
+  let unsubscribe;
+  let savedOverflow;
+  let lastQuantity;
 
-  const navSections = nav.querySelector('.nav-sections');
-  if (navSections) {
-    navSections.querySelectorAll(':scope .default-content-wrapper > ul > li').forEach((navSection) => {
-      const subList = navSection.querySelector(':scope > ul');
-      if (!subList) return;
-      navSection.classList.add('nav-drop');
-      // wrap the dropdown label in a button so it is announced as expandable
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.setAttribute('aria-expanded', false);
-      [...navSection.childNodes].forEach((node) => {
-        if (node !== subList) button.append(node);
-      });
-      navSection.prepend(button);
-      button.addEventListener('click', () => {
-        const expanded = button.getAttribute('aria-expanded') === 'true';
-        if (isDesktop.matches) {
-          button.focus();
-          toggleAllNavSections(navSections);
-        }
-        button.setAttribute('aria-expanded', !expanded);
-      });
+  function closeDropdowns() {
+    sections.querySelectorAll('.nav-drop > button').forEach((button) => {
+      button.setAttribute('aria-expanded', 'false');
     });
   }
 
-  // hamburger for mobile
-  const hamburger = document.createElement('div');
-  hamburger.classList.add('nav-hamburger');
-  hamburger.innerHTML = `<button type="button" aria-controls="nav" aria-label="Open navigation">
-      <span class="nav-hamburger-icon"></span>
-    </button>`;
-  hamburger.addEventListener('click', () => toggleMenu(nav, navSections));
-  nav.prepend(hamburger);
-  nav.setAttribute('aria-expanded', 'false');
-  // prevent mobile nav behavior on window resize
-  toggleMenu(nav, navSections, isDesktop.matches);
-  isDesktop.addEventListener('change', () => toggleMenu(nav, navSections, isDesktop.matches));
+  function setMenu(open) {
+    const expanded = open && !desktop.matches;
+    if (expanded && savedOverflow === undefined) {
+      savedOverflow = doc.body.style.overflowY;
+      doc.body.style.overflowY = 'hidden';
+    } else if (!expanded && savedOverflow !== undefined) {
+      doc.body.style.overflowY = savedOverflow;
+      savedOverflow = undefined;
+    }
+    if (desktop.matches) nav.removeAttribute('aria-expanded');
+    else nav.setAttribute('aria-expanded', String(expanded));
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.setAttribute('aria-label', expanded ? 'Close navigation' : 'Open navigation');
+    closeDropdowns();
+  }
 
-  const navWrapper = document.createElement('div');
-  navWrapper.className = 'nav-wrapper';
-  navWrapper.append(nav);
-  block.append(navWrapper);
+  function renderCart(snapshot, available = true) {
+    if (!connected || !block.isConnected || !block.contains(wrapper)) return;
+    const ready = available && snapshot?.status === 'ready';
+    let status = 'unavailable';
+    if (available && snapshot?.status === 'loading') status = 'loading';
+    if (ready) status = 'ready';
+    cart.dataset.cartStatus = status;
+    if (!ready) {
+      badge.hidden = true;
+      cart.setAttribute('aria-label', cart.dataset.cartStatus === 'loading'
+        ? 'Shopping cart, loading quantity' : 'Shopping cart, quantity unavailable');
+      announcement.textContent = '';
+      lastQuantity = undefined;
+      return;
+    }
+    const total = snapshot.cart.reduce((sum, entry) => sum + win.BigInt(entry.quantity), 0n);
+    const quantity = total.toString();
+    const label = `Shopping cart, ${quantity} ${total === 1n ? 'item' : 'items'}`;
+    badge.textContent = total > 99n ? '99+' : quantity;
+    badge.hidden = false;
+    cart.setAttribute('aria-label', label);
+    if (lastQuantity !== undefined && lastQuantity !== quantity) announcement.textContent = label;
+    lastQuantity = quantity;
+  }
+
+  function connectCart() {
+    try {
+      if (doc.location.pathname === '/product') {
+        const context = getProductDetailContext(doc);
+        unsubscribe = context.subscribe((snapshot) => {
+          renderCart(snapshot.appState, snapshot.route.status === 'selected'
+            && snapshot.status !== 'loading-error');
+        });
+        return;
+      }
+      const metadata = readProductSource(doc);
+      let selection = getProductSourceSelection();
+      const isCart = doc.location.pathname === '/cart';
+      if (isCart && (metadata.count !== 1 || metadata.value !== 'dummyjson')) {
+        renderCart(null, false);
+        return;
+      }
+      if (!selection) {
+        if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) {
+          renderCart(null, false);
+          return;
+        }
+        selection = resolveProductSourceSelection();
+        if (!selection?.explicit || selection.source !== metadata.value) {
+          renderCart(null, false);
+          return;
+        }
+      }
+      if (isCart && (!selection.explicit || selection.source !== 'dummyjson')) {
+        renderCart(null, false);
+        return;
+      }
+      unsubscribe = subscribe(renderCart);
+      if (getState().status === 'idle' && selection.explicit) initialize().catch(() => {});
+    } catch {
+      renderCart(null, false);
+    }
+  }
+
+  function disconnect() {
+    if (!connected) return;
+    connected = false;
+    unsubscribe?.();
+    unsubscribe = null;
+    controller.abort();
+    observer.disconnect();
+    setMenu(false);
+  }
+
+  function connect() {
+    if (connected || !block.isConnected) return;
+    connected = true;
+    controller = new win.AbortController();
+    const { signal } = controller;
+    nav.addEventListener('click', (event) => {
+      if (!(event.target instanceof win.Element)) return;
+      if (event.target.closest('.nav-hamburger')) {
+        setMenu(nav.getAttribute('aria-expanded') !== 'true');
+        return;
+      }
+      const dropdown = event.target.closest('.nav-drop > button');
+      if (dropdown) {
+        const expanded = dropdown.getAttribute('aria-expanded') === 'true';
+        if (desktop.matches) closeDropdowns();
+        dropdown.setAttribute('aria-expanded', String(!expanded));
+      } else if (event.target.closest('a[href]')) setMenu(false);
+    }, { signal });
+    nav.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      const expanded = sections.querySelector('.nav-drop > button[aria-expanded="true"]');
+      if (desktop.matches && expanded) {
+        closeDropdowns();
+        expanded.focus();
+      } else if (!desktop.matches && nav.getAttribute('aria-expanded') === 'true') {
+        setMenu(false);
+        toggle.focus();
+      }
+    }, { signal });
+    nav.addEventListener('focusout', (event) => {
+      if (!nav.contains(event.relatedTarget)) setMenu(false);
+    }, { signal });
+    desktop.addEventListener('change', () => setMenu(false), { signal });
+    observer = new win.MutationObserver(() => {
+      if (!block.isConnected || !block.contains(wrapper)) disconnect();
+    });
+    observer.observe(doc.body, { childList: true, subtree: true });
+    setMenu(false);
+    connectCart();
+  }
+
+  return { wrapper, connect, disconnect };
+}
+
+export default function decorate(block) {
+  const existing = instances.get(block);
+  if (existing?.wrapper && block.contains(existing.wrapper)) {
+    existing.connect();
+    return Promise.resolve();
+  }
+  if (existing?.pending) return existing.pending;
+  existing?.disconnect?.();
+  const instance = {};
+  instances.set(block, instance);
+  instance.pending = buildHeader(block).then((header) => {
+    Object.assign(instance, header, { pending: null });
+    header.connect();
+  });
+  return instance.pending;
 }

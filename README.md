@@ -33,6 +33,165 @@ npm run lint
 1. Start AEM Proxy: `aem up` (opens your browser at `http://localhost:3000`)
 1. Open the `EDS-block-product` directory in your favorite IDE and start coding :)
 
+## Header and cart indicator
+
+The Header retains the `nav` metadata override and `/nav.plain.html` default.
+Author three ordered sections: brand, navigation list, and tools. Brand text,
+images and link destinations remain authored. Nested navigation lists become
+keyboard-operable disclosure buttons. Optional icon links and a formatted Sign In
+link are styled, not supplied with new search, account or wishlist functionality.
+The local `store`, `search`, `heart`, `user` and `cart` icons are available for authors.
+The synthetic test nav uses TechStore; production branding is not hardcoded.
+
+Desktop uses the compact white header and shared design tokens. Below 900px the
+existing hamburger pattern remains, with brand and cart accessible while collapsed
+and secondary tools in the expanded menu. Escape, focus leaving navigation and
+desktop resizing close it; closing/removal restores the previous body scroll style.
+Every document must load tokens, global styles and shared components in that order.
+
+The cart link always targets `/cart`. Its badge is the sum of existing shared-State
+cart quantities, not the number of product lines. Zero appears only after successful
+catalogue loading/hydration; pending or unavailable quantities hide the badge.
+Totals above 99 display `99+` while the accessible name retains the exact total.
+Quantity changes are announced without moving focus. The Header does not own a
+commerce store, read storage directly, or fetch a second catalogue. It uses the
+existing validated document context on `/product`, otherwise the locked source or
+valid explicit metadata. It never independently selects an absent-metadata fallback.
+Concurrent `initialize()` calls reuse the existing in-flight promise; repeated
+decoration does not duplicate markup, handlers or subscriptions. Removal disconnects
+observers/subscriptions and late completion cannot update detached navigation.
+
+### Cart document setup
+
+The current storefront uses DummyJSON. Create the blank `/cart` document in DA.live
+with the normal page shell and this **explicit custom metadata**, using exactly one
+key/value pair:
+
+```html
+<meta name="custom-meta-key" content="product-source">
+<meta name="custom-meta-value" content="dummyjson">
+```
+
+Do not derive its source from query parameters, overlapping product IDs, or a Local
+fallback. Missing, duplicate, blank, padded, differently cased or Local metadata
+leaves the cart quantity unavailable without loading/hydrating a fallback source.
+The cart document uses existing source-specific persistence after catalogue loading.
+A full cart page, checkout and new tool destinations are outside this integration.
+No DA.live content is created or published by the implementation.
+
+### Header validation
+
+`test/header.html` exercises the production loader; `test/header-journey.mjs`
+supplies a synthetic authored nav and mocks only network boundaries in standalone
+Edge. It covers shared loading, exact quantities, real-storage reload, source
+isolation, failures, lifecycle, native keyboard input and six responsive widths.
+Screenshots are written to the OS temporary directory. With an existing Playwright
+installation, run from the repository:
+
+```sh
+node test/header-journey.mjs <path-to-existing-playwright>
+```
+
+The existing `test/pdp-journey.mjs` also checks live shared-State header updates and
+PDP-to-cart navigation into an explicitly configured blank DummyJSON document.
+These synthetic fixtures do not prove unpublished DA.live nav/cart authoring.
+
+## CSS foundation
+
+Every document loads `styles/tokens.css`, `styles/styles.css`, then
+`styles/components.css` through ordinary eager stylesheet links. Use the same order
+in standalone fixtures. There is no CSS `@import`, compilation or loader change.
+
+- `tokens.css` owns reusable values and all existing site/`--product-*` aliases.
+- `styles.css` owns global EDS typography, authored `.button` variants, section
+	containers and the existing PDP section layout. Their appearance is unchanged.
+- `components.css` provides opt-in `.ds-*` classes. Existing blocks are not migrated.
+- `fonts.css` retains the existing font-loading path; `lazy-styles.css` remains for
+	genuinely nonessential additions, not tokens or essential controls.
+
+### Token inventory
+
+New tokens use `--ds-<category>-<role>`. The following suffixes are the exact public
+inventory; prepend the category shown in the first column.
+
+| Prefix | Suffixes |
+| --- | --- |
+| `--ds-color-` | `background`, `surface`, `surface-subtle`, `text`, `muted`, `link`, `link-hover` |
+| `--ds-color-` | `action-primary`, `action-primary-hover`, `action-secondary`, `action-secondary-hover`, `on-action`, `commerce-text`, `commerce-muted` |
+| `--ds-color-` | `border`, `divider`, `surface-soft`, `selected`, `error`, `success`, `warning`, `focus`, `disabled-background`, `disabled-text`, `disabled-border` |
+| `--ds-font-family-` | `body`, `heading` |
+| `--ds-font-size-` | `body-m`, `body-s`, `body-xs`, `heading-xxl`, `heading-xl`, `heading-l`, `heading-m`, `heading-s`, `heading-xs` |
+| `--ds-font-size-` | `product`, `product-title`, `product-description`, `pdp-title`, `price-card`, `price-detail`, `supporting`, `caption` |
+| `--ds-font-weight-` | `normal`, `medium`, `semibold`, `bold` |
+| `--ds-line-height-` | `body`, `heading`, `control`, `detail`, `title`, `price` |
+| `--ds-space-` | `0`, `1`, `2`, `3`, `4`, `5`, `6`, `8`, `10` (0/4/8/12/16/20/24/32/40px) |
+| `--ds-radius-` | `control`, `card`, `pill`, `authored-button` |
+| `--ds-shadow-` | `none`, `selected` (existing thumbnail inset treatment, not new elevation) |
+| `--ds-container-` | `content`, `pdp` (1200px content width, 1264px PDP border-box width) |
+| `--ds-gutter-` | `mobile`, `desktop` (24px/32px) |
+| `--ds-focus-` | `width`, `offset`, `offset-compact`, `ring` |
+| `--ds-opacity-` | `disabled`, `gallery-disabled` |
+| Other | `--ds-letter-spacing`, `--ds-control-height`, `--ds-command-height`, `--ds-checkbox-size`, `--ds-icon-size`, `--ds-nav-height`, `--ds-authored-button-padding` |
+
+Site links stay blue; commerce primary actions stay purple; secondary shared
+actions use the existing neutral site colours. Success reuses the existing
+availability accent, and warning reuses muted commerce ink: always provide text,
+not colour alone. Site/commerce text and surfaces remain separate semantic roles.
+Authored buttons retain their 2.4em pill radius; shared controls use 6px/44px, while
+48px command height remains available. PDP title/price typography is intentionally
+different from card typography. Both existing 2px and 3px focus offsets are retained.
+
+Site typography still changes at 900px. Responsive conventions remain literal
+480px (compact details), 600px (intermediate layouts), 900px (desktop interactions)
+and 1100px (wide recommendation layout). Do not use `var()` in media thresholds;
+keep matching CSS/JavaScript desktop queries at 900px. Do not unify content-specific
+thresholds without validating the owning block.
+
+### Shared classes
+
+```html
+<button type="button" class="ds-button ds-button-primary">Save</button>
+<label class="ds-label" for="query">Search</label>
+<input class="ds-control" id="query" type="search" placeholder="Search products">
+<label><input class="ds-checkbox" type="checkbox"> Available</label>
+```
+
+Use `.ds-button` with one colour variant: `.ds-button-primary`,
+`.ds-button-secondary`, `.ds-button-outline` or `.ds-button-quiet`. Add
+`.ds-button-icon` for a stable square icon control and supply an accessible name.
+`.ds-button-command` supplies a 48px minimum height with 8px/16px padding. Standard
+buttons use 44px minimum height, 8px/12px padding, a 1px border, 6px radius,
+14px/600 typography and an 8px icon gap. Scoped compatibility selectors apply this
+same base to existing Product Discovery controls without changing handlers or
+turning ordinary content links into buttons. Primary, outline, quiet, selected
+and chip variants remain distinct; segmented corners, 44px steppers/navigation
+icons, 56px stacked mobile filter groups and 72px gallery thumbnails retain their
+intentional geometry. Hero keeps
+its contrasting white focus ring; the AI action remains focusable but unavailable.
+Use native buttons for commands and anchors for navigation; do not combine shared
+classes with legacy `.button` styling. Hover, active, pressed/current, focus,
+disabled and busy presentation are provided without adding behaviour.
+
+Use `.ds-control` on inputs, selects and textareas, `.ds-checkbox` on native
+checkboxes and `.ds-label` on associated labels. Apply `aria-invalid="true"` with
+an associated error message. Prefer native `disabled`; `aria-disabled` and
+`aria-busy` only style/announce state and do not prevent activation. Consumers must
+guard their handlers and provide loading/status feedback without removing labels.
+`.ds-focus` adds the shared focus ring; `.ds-visually-hidden` keeps noninteractive
+supporting text accessible. Do not use it to conceal focusable controls. Shared
+controls respect reduced motion and provide forced-colour focus indicators.
+
+Keep media dimensions, grids, dropdown/dialog placement, tables, selected-group
+visibility, section composition and block lifecycle rules in the owning block.
+Existing block overrides still use legacy aliases such as `--product-accent`;
+new shared components consume `--ds-*` tokens directly. Aliases declared at the
+root do not automatically recompute for a canonical token overridden only below it.
+Before introducing a token, identify its reusable semantic purpose, reuse an
+existing role where suitable, and document its value, consumers and compatibility
+checks here. Do not copy arbitrary block values into global styles or migrate a
+block merely because a token now exists. Local `--ds-button-*` properties are
+component implementation details, not additional global design tokens.
+
 ## Product Discovery foundation (Phase 1)
 
 Phase 1 established configuration and contracts without activating the API migration.
@@ -320,12 +479,624 @@ npx --no-install tsc --allowJs --checkJs --noEmit --strict --exactOptionalProper
 ```
 
 Run all six source-specific Product Discovery browser URLs below, plus Hero and AI
-Recommendation. Comparison must render mobile articles below 900px and restore its table
-at 900px and above, preserving focus and avoiding page overflow. Keep responsive assertions;
+Recommendation. Comparison uses one native table at every width, with product-only
+columns and horizontal scrolling confined to its named region. Verify spanning section
+and specification labels, retained DOM/focus through resizing, and no page overflow.
+Keep responsive assertions;
 use a standalone browser when a hidden integrated-browser page suspends iframe animation
 frames/media-query events. Fixtures mock both product and Frankfurter responses, not
 conversion or pricing behavior. Live provider availability, published media, and EDS
 CSP/CORS still require deployment verification.
+
+### PDP Foundation: Contracts and Navigation (Gate 1)
+
+`scripts/models/commerce.d.ts` defines readonly `CartEntry`, `CommerceState`, and
+`PersistedCommerce`. Cart lines contain only product IDs and quantities; wishlist
+entries are IDs. The persistence contract adds literal version 1 and source `local`
+or `dummyjson`, never product objects, prices, browser/storage types, or UI state.
+These are declarations only; runtime quantity validation and persistence are deferred.
+
+`scripts/models/product-detail.d.ts` defines discriminated `ProductRouteSelection`
+and `ProductDetailSnapshot`, reusing normalized Product, ProductDiscoveryState,
+ProductPricingSnapshot, and ServiceFailure. Ready snapshots require a selected route
+and product; loading, missing-id, invalid-id, not-found, and loading-error states expose no product.
+`ProductDetailContext` declares snapshot access, subscription/unsubscribe, and async
+retry; no context implementation or App State extension is introduced in this gate.
+
+`scripts/utils/product-navigation.js` now exports `buildProductUrl(productId, source)`
+and `readProductRoute(url)`. Gate 4 source review replaces the original ID-only contract:
+the builder returns `/product?productId=...&source=local` or `source=dummyjson` using
+URL APIs and throws TypeError for invalid IDs or sources. IDs remain exact opaque strings, including
+leading zeros and encoded special characters. Parsing accepts HTTP(S) URL objects,
+absolute HTTP(S) strings, and root-relative URLs. Frozen results are `{ status:
+'selected', productId, source }`, `{ status: 'missing', productId: null }`, or `{ status:
+'invalid', productId: null }`. Empty/padded/duplicate IDs, malformed inputs, wrong
+paths, unsupported protocols, missing/invalid/duplicate source on selected routes,
+and extra query parameters are invalid. Legacy ID-only selected routes are invalid. Fragments
+do not affect selection. The utility never reads browser globals, fetches, or navigates.
+
+Run `node --test test/product-navigation.test.mjs`, the existing strict Product
+Discovery checker (including new assertions in `test/product-contracts.ts`), standalone
+strict JSDoc checking, scoped lint, and `git diff --check`. App State, Listing links,
+persistence, the authored `/product` document, and all five PDP blocks were deferred in Gate 1.
+
+### PDP Foundation: Commerce Persistence (Gate 2)
+
+`scripts/services/commerce-persistence-service.js` default-exports
+`createCommercePersistenceService({ getStorage } = {})`. Construction/import never
+access browser storage or fetch. The default accessor lazily reads `window.localStorage`;
+tests inject only `getItem`/`setItem`. No commerce state or catalogue is held by the service.
+
+The synchronous `CommercePersistenceServiceContract` exposes `read(source)` and
+`write(source, persistedCommerce)`. Sources are exact `local` or `dummyjson`, using only
+`product-discovery.commerce.v1.local` or `product-discovery.commerce.v1.dummyjson` respectively.
+The write argument is the complete Gate 1 version-1, source-scoped payload, not bare state.
+
+Read results are frozen `{ status: 'success', data: PersistedCommerce }`,
+`{ status: 'empty', data: null }` for a missing key, or `{ status, data: null }` for
+`invalid-data`, `storage-unavailable`, or `storage-error`. A stored valid empty payload
+is success, not missing. Write results are frozen `{ status }` with success or the same
+three failure statuses. Unavailable storage includes accessor exceptions/null/undefined;
+getItem/setItem exceptions are storage-error. Parsing, validation, and serialization
+failures are invalid-data. No storage exception or stored content is logged or propagated.
+
+Validate exact fields, version 1, matching source, dense cart/wishlist arrays, exact
+nonempty unpadded string IDs, positive safe-integer quantities, and uniqueness within
+each array. Reject unsupported fields rather than discarding them; never clamp quantities.
+Serialize a validated detached payload; successful reads return deeply frozen detached
+data. Supplied objects stay untouched. Every read consults storage; no successful/failed
+read or write creates an in-memory commerce cache. Reads never write or repair data,
+including unsupported versions. Catalogue membership, stock, and reconciliation remain
+App State responsibilities for a later gate; App State and blocks are unchanged here.
+
+Run `node --test test/commerce-persistence-service.test.mjs`, the existing strict checker
+with persistence contract assertions, scoped lint, and `git diff --check`.
+
+### PDP Foundation: App State Commerce (Gate 3)
+
+The existing `scripts/state/app-state.js` is the only commerce state owner.
+Every frozen snapshot includes initially empty readonly `cart` and `wishlistIds`,
+reusing `CommerceState` and `CartEntry`. Cart entries and both collections are frozen.
+There is no second store, product catalogue, subscription API or persistence integration.
+Gate 6 Stage A adds persistence integration below without changing these command contracts.
+
+All commands return the resulting frozen App State snapshot:
+
+- `addToCart(productId, quantity)` adds a line or merges into its existing quantity.
+- `setCartQuantity(productId, quantity)` updates an existing line; absent lines reject.
+- `removeFromCart(productId)` explicitly removes a line; absent known IDs are no-ops.
+- `clearCart()` empties only the cart.
+- `setWishlistSelected(productId, selected)` adds/removes a known ID without duplicates.
+- `clearWishlist()` empties only the wishlist.
+
+Product commands require a ready catalogue and exact known unpadded string IDs.
+Quantities must be positive safe integers, including safe merged totals; zero is not
+removal. Validation throws existing-style TypeError, RangeError or readiness Error
+without publishing partial changes. No-op commands preserve snapshot identity and
+do not notify. Clears work without readiness, matching `clearComparison()`.
+
+Known normalized numeric stock limits apply to additions, merged totals and updates;
+explicitly unavailable products reject. When stock is undefined, positive safe-integer
+quantities and safe merged totals are allowed if the product is not explicitly unavailable.
+Unknown stock means no numeric constraint is available to enforce, not confirmed unlimited
+inventory. Wishlist and explicit removal/clearing do not need stock. No limits are fabricated
+or clamped, and descriptive minimum-order specifications are not interpreted as purchase rules.
+
+Filters, sorting, comparison and currency updates preserve commerce state. The resolver
+locks the catalogue source per page lifecycle; ready `initialize()` calls return current
+state without reloading or switching sources. Failed initial loads retry the same selected
+service and cannot accept product commands before readiness. No runtime catalogue-switch
+or reconciliation API is added; a new page lifecycle starts empty. Browser storage
+restoration/writes, Listing/PDP UI and navigation integration remain deferred.
+
+Run `node --experimental-vm-modules --test --test-name-pattern=commerce test/app-state.test.mjs`,
+the complete App State and native suites, the unchanged strict checker with commerce
+snapshot assertions, scoped ESLint, diagnostics and `git diff --check`.
+
+### App State Commerce Persistence (Gate 6 Stage A)
+
+App State owns one lazy instance of the existing commerce persistence service. After
+the selected catalogue loads, it reads only the locked resolver source's version-1
+key and reconciles IDs against that complete normalized catalogue. Catalogue readiness,
+cart, wishlist and read diagnostics publish together in one coherent frozen snapshot.
+Repeated/concurrent initialization does not repeat hydration or add subscriptions.
+
+Structurally invalid, unsupported or wrong-source payloads restore neither collection.
+For valid payloads, unknown cart/wishlist IDs are removed; unavailable, zero-stock and
+over-stock cart lines are dropped without clamping. Valid quantities and opaque IDs are
+preserved. Unknown stock does not mean zero; known unavailable products remain eligible
+for wishlist restoration. Reading/reconciliation alone does not rewrite stored data.
+
+Explicit cart/wishlist clears before hydration record intent for their own collection,
+even when the initial empty snapshot makes the command a no-op. Loading, synchronous
+storage reads and failed catalogue loads/retries cannot undo that intent. If restoration
+would revive explicitly cleared entries, the reconciled cleared snapshot is written once.
+Other product commands retain their existing readiness requirement.
+
+All six commerce commands automatically persist successful changed snapshots, using
+only version, source, cart IDs/quantities and wishlist IDs. No-op/invalid commands and
+unrelated State updates do not write. Writes happen before subscriber notification, so
+reentrant commands cannot be followed by a stale outer write. Command return values
+and immutable snapshots are unchanged; no independent commerce subscriptions/cache exist.
+
+`getState().commercePersistence` is frozen diagnostics with separate `readStatus` and
+`writeStatus`. Both start at `idle`; read retains `success`, `empty`, `invalid-data`,
+`storage-unavailable` or `storage-error`. Write retains `idle` until an attempted save,
+then the existing write result. Failed writes preserve successful in-memory changes and
+do not affect catalogue `status`/`error`; the next changed commerce command retries saving.
+No-op commands do not retry. Unreadable/invalid data is not automatically repaired or
+rehydrated in that lifecycle. Failed saves can leave older data to reappear after reload.
+
+No cross-tab synchronization, migration, source switching, server persistence, variants
+or Product Actions UI are introduced. Gallery, Information, navigation and DA.live are
+unchanged. Stage B remains a separate approval.
+
+Run the App State, selector and persistence-service native suites, strict product contract
+check, scoped ESLint and existing native/browser regressions. State VM fixtures inject
+isolated storage through the real existing persistence service; tests cover fresh page
+lifecycles without using visitor storage.
+
+### PDP Foundation: Detail Context and Listing Links (Gate 4)
+
+`scripts/utils/product-detail-context.js` default-exports
+`createProductDetailContext({ store, pricing, readSource, url })`. Supply existing App State
+(including `getProductSourceSelection()` and `resolveProductSourceSelection()`),
+Product Pricing Service, and a synchronous
+metadata reader; the factory never creates services or catalogues. The shared owner
+supplies `readSource: () => readProductSource(doc)` from the existing metadata layer.
+The URL defaults to the current location and is parsed once with `readProductRoute()`.
+
+Application consumers obtain the shared context through `getProductDetailContext()`
+from `scripts/utils/product-discovery-context.js`. That existing owner caches one
+context per document and supplies its existing document/default-group pricing service.
+`getDiscoveryPricing(section = document, group = 'default')` exposes the same existing
+section/group coordinator when a consumer needs its pricing API. PDP consumers must
+share the document context, not create a context or pricing service per block.
+Document/default PDP pricing is independent of Listing section/group pricing; it does
+not automatically inherit a Listing instance's authored default or coordinator identity.
+
+The context exposes `getSnapshot()`, `subscribe(listener)` returning unsubscribe,
+and `retry()` returning a snapshot promise. Construction/getSnapshot do not initialize
+or connect underlying subscriptions. Before connecting, the first selected-route subscriber
+calls `resolveProductSourceSelection()` on the existing State resolver without loading products,
+and requires its explicit locked source to match the URL token. A mismatch or selection
+failure yields `loading-error` before subscriptions, `initialize()`, or any product request.
+Metadata changes between context creation and subscription cannot start a different catalogue
+request. The first valid subscriber connects once to App State
+and pricing and initializes only an idle selected catalogue with valid source metadata.
+Additional consumers share
+those subscriptions. The last unsubscribe releases both; reconnection uses current
+snapshots and ready catalogues without refetching. Subscriber exceptions are isolated,
+unchanged reference snapshots are suppressed, and reentrant mutations do not deliver
+stale snapshots. The existing pricing coordinator retains its own shared State subscription
+while active; the detail context does not replace that established lifecycle.
+
+Missing/invalid routes produce `missing-id`/`invalid-id` without product loading.
+Selected routes produce `loading` for idle/loading State, `loading-error` with the existing
+State ServiceFailure after failure, or `ready`/`not-found` after exact normalized ID lookup.
+Before lookup, selected routes require exactly one explicit `product-source` value matching
+the URL token and the resolver's locked explicit source. Missing, invalid, duplicate,
+mismatched metadata, implicit local fallback, or a ready store without recorded source
+yield `loading-error` with `INVALID_DATA` and no product. Known-invalid metadata prevents
+subscriptions and initialization. Metadata is read once; configuration correction requires
+a fresh page lifecycle. Retry cannot bypass source validation or select another catalogue.
+Ready products are catalogue references, not copies. Every frozen snapshot contains
+the current App State and the existing pricing snapshot; pricing status remains separate
+from product readiness. No price calculation or product mutation occurs in the context.
+`retry()` establishes and validates the same locked source before delegating to existing
+`initialize()`, exposing failures through snapshots;
+it adds no retry API, ready-catalogue refresh or automatic error retry.
+
+Listing product headings now contain ordinary anchors generated exclusively with
+`buildProductUrl(product.id, getProductSourceSelection().source)`, using only the resolver's
+recorded identity, not rereading Listing metadata. Layout, heading text, focus styling and separate comparison
+controls remain intact; no navigation interception or router is introduced. No related
+product-card implementation exists yet. Gate 4 added no PDP blocks and changed no DA.live documents.
+
+A blank `/product` page can consume this lazy API without blocks; no eager page bootstrap
+was added. Obtain `getProductDetailContext()` and subscribe to start existing App State
+initialization; a truly blank page with no consumer remains idle. Full-page navigation
+creates a new App State/source lock. The source token is a consistency assertion, never
+a catalogue selector or fallback. Generated Listing links fail closed against a different
+PDP source even when IDs overlap. It is not authenticated provenance: a manually edited
+token is checked against the configured catalogue, not a historical navigation origin.
+
+Run native detail-context/navigation tests, the full native suite, the unchanged strict
+checker with live-factory contract assertions, standalone strict context checking, scoped
+JavaScript/CSS lint, diagnostics and diff hygiene. Run Listing/Filter/Comparison browser
+suites with both sources. Click/direct-load/reload checks can use a mocked block-free local
+document; these do not verify published DA.live metadata, code deployment or content.
+
+### PDP Blocks: Gallery and Information (Gate 5)
+
+The independently placeable `product-image-gallery` and `product-information` blocks
+consume the approved shared document detail context. Neither creates a catalogue,
+resolver, State store or pricing service. No eager page bootstrap, router, authentication,
+backend or DA.live content changes are introduced. Product Details Tabs, Product Action
+and Related Products remain deferred; commerce persistence and commands are unchanged.
+
+Author separate one-column tables with these headers. A blank data row is sufficient:
+
+```markdown
+| Product Image Gallery |
+| --- |
+| |
+
+| Product Information |
+| --- |
+| |
+```
+
+Optional introduction rows retain their existing headings, rich text, links and other
+nodes. There are no required data/configuration rows, ID rows, duplicate catalogue data,
+authored price/currency rows or supported variants. Unknown rows remain introduction
+content rather than being silently consumed. Information uses an `h1` for the product
+name without an authored heading, or the next heading level after its introduction
+(capped at `h6`). The page's normal section/layout authoring controls block placement;
+neither production block rearranges the other.
+
+The page URL must satisfy Gate 4's `/product?productId=...&source=local` or
+`source=dummyjson` contract, with one explicit matching `product-source` custom metadata
+value. A selected valid consumer lazily initializes the existing State; both blocks
+share the same product reference, request and document/default pricing coordinator.
+Source tokens never switch catalogues. Missing, invalid, not-found, loading and
+loading-error states are announced without fabricated product content. Loading errors
+offer explicit delegated retry; invalid source configuration still requires a new page
+lifecycle, not repeated retries.
+
+- Gallery uses normalized `image` followed by `images`, removing duplicate URLs and
+	blanks locally. Local products currently supply at most one image; API products may
+	supply several. Images are contained in a stable 4:3 area, capped at 720px wide.
+	PDP Redesign Gate 2 places thumbnails vertically beside the image from 900px and
+	in a locally scrolling horizontal strip below it on smaller screens. Overlaid
+	previous/next controls, thumbnails and selectable position dots appear only for
+	multiple images; arrows stop at the first/last image. Thumbnail buttons support
+	native activation plus Left/Right/Up/Down/Home/End keys, visible focus and selected
+	state. Image selection remains instance-local across State/pricing updates.
+	Missing/broken media has a fallback without another product request. Expand is
+	enabled only for a loaded image and opens an accessible native modal dialog with
+	a named Close control and Escape support. Native modal behavior contains focus;
+	closing returns focus to Expand when still connected and restores prior scrolling.
+	Removal/redecoration closes the viewer and aborts its listeners and image callbacks;
+	reattached blocks reconnect without resetting selection or fetching products again.
+	No zoom, pan, 360 viewer or decorative 360 control is implemented. The current
+	data has no real 360 frame assets; a future frame viewer requires separate approval.
+- Information displays the normalized name, optional brand/category/description,
+	and supplied positive discount percentage. Purchase availability belongs exclusively
+	to Product Actions. PDP Redesign Gate 3 adds
+	optional badge/subtitle, supplied rating and explicit review count (including zero),
+	at most four summaries supplied by optional `specificationHighlights` (with legacy
+	`specificationHighlightKeys` fallback), and
+	at most three supplied `highlights` bullets, preserving supplied order. Absent groups
+	stay hidden; neither descriptions nor arbitrary specifications become highlights.
+	The visual refinement places an icon-led summary band directly after the price group,
+	followed by green-checked feature bullets. Structured entries render their authored
+	key, icon identifier, label and value verbatim; no specifications or labels are generated.
+	Decorative inline SVGs cover processor/CPU,
+	RAM/memory, storage, display, convertible form and hinge keys; other configured keys
+	use a neutral information icon. Legacy keys still resolve supplied values and retain
+	the original key as label. Structured entries also support battery and shield-check icons.
+	The local container width selects four/two/one equal columns with subtle separators,
+	without changing PDP composition. Icons are purple and features use green check circles.
+	The **Write a Review** button now opens the matching Product Tabs review form on-page.
+	If no matching connected Tabs instance exists, it reports that the form is unavailable.
+	Sample review-array lengths never become genuine review counts. Demonstration
+	merchandising is visibly disclosed and its supplied count explicitly labeled as demo.
+	Because provenance is aggregate rather than field-level, demonstration provenance
+	conservatively excludes all original/savings comparisons.
+	Current prices still come only from shared `formatPrice()`, independently
+	loading/unavailable with a truthful currency-fallback notice. Genuine supplied
+	`originalPrice` can appear struck through with savings only when current pricing is
+	available, the actual display quote is USD, and shared `formatUsd()` can format both
+	amounts. Other currencies, unavailable pricing, equal originals and rounded-zero savings
+	hide comparisons. Discount percentages never reconstruct originals; source prices,
+	visitor/page currency precedence and shared service ownership are unchanged.
+- `scripts/utils/product-detail-block.js` exports `watchProductDetail(block, render)`.
+	It returns idempotent `connect()`/`disconnect()` and delegated `retry()`. One shared
+	removal observer per document unsubscribes detached consumers and stops after the
+	last one. Reattaching and redecorating reconnects without refetching a ready catalogue.
+	`productDetailMessage(snapshot)` supplies safe common non-ready status text.
+
+Run `/test/pdp-blocks.html` over local HTTP for isolated, boundary-mocked browser tests
+using the real adapters, resolver, State and pricing. They cover each block alone and
+both together, both sources, all detail statuses, optional data, safe text, media failure,
+keyboard/focus, currency loading/error/fallback, one request, redecoration and cleanup.
+The keyboard case deliberately uses a visible iframe so native focus is possible.
+Use `/test/pdp-blocks.html?only=product-image-gallery` for focused gallery coverage
+across both sources, including dots, native dialog keys/focus, independent instances,
+failure states, removal/redecoration and overflow at 320, 360, 768, 900, 1100, 1280
+and 1440px. Native keyboard cases require the existing Playwright `pressPDPKey`
+binding; manual runs explicitly report unavailable keyboard checks as skipped.
+Use `/test/pdp-blocks.html?only=product-information` for focused Information checks:
+supplied/missing/zero values, demo disclosure, limited summaries/features, safe long text,
+USD-only comparisons and fallback, stable nodes/focus, independent instances and
+retry-listener cleanup/reconnection. The native keyboard binding also checks the
+unavailable review affordance. Journey assertions retain all Gallery/commerce checks
+and verify truthful Information content and desktop/mobile overflow/overlap.
+Use `/test/pdp-blocks.html?only=product-actions` for focused quantity/cart/wishlist,
+exclusive stock ownership, supplied-policy precedence, unavailable states and native keys.
+Continue the full native suite, unchanged strict checker, scoped JS/CSS lint, diagnostics
+and existing browser regressions. Check actual media, screenshots, long text and overflow
+at mobile/tablet/desktop sizes before publishing.
+
+For a local review against the real API, open
+`/test/pdp-blocks.html?preview&source=dummyjson` (optional `&productId=...`). The review
+fixture uses EDS-shaped wrappers and the production section-layout CSS, while isolating
+preference storage. Pricing rules are unchanged. `source=local` previews the
+local catalogue; its sample product media is not bundled locally. This fixture and its
+temporary test-route simulation do not verify DA.live authoring, deployed code or live
+page metadata. The fixture does not change published content.
+
+### PDP Block: Product Actions (Gate 6 Stage B)
+
+Author an independently placeable one-column table; a blank data row is sufficient:
+
+```markdown
+| Product Actions |
+| --- |
+| |
+```
+
+Optional introduction rows preserve their existing nodes. No product IDs, prices,
+currencies, variants or configuration rows are authored in the block. The normal EDS
+block loader loads `blocks/product-actions/product-actions.js` and its scoped CSS;
+no bootstrap or registration changes are required. Use the existing explicit matching
+PDP route/source metadata contract. The block does not alter other blocks' placement.
+
+Quantity starts at one and remains instance-local until Add to Cart. Native numeric
+input and decrease/increase buttons require positive safe integers. Known stock is
+checked against the quantity already in the shared cart, not just the current draft;
+unknown stock permits safe quantities without inventing inventory. Drafts are never
+silently clamped after shared updates. Zero/unavailable stock disables cart controls,
+not wishlist. Missing pricing does not introduce a new purchase restriction.
+
+Actions is the sole owner of purchase availability, immediately below quantity and near
+Add to Cart. Numeric inventory is shown only when supplied; a cart reaching its remaining
+capacity does not change the product to out of stock. Unknown availability is explicit.
+Supplied `delivery.text`, `warranty` and `returnPolicy` render below the commands, with
+missing rows omitted and wording unchanged. Truck, shield and return icons accompany values;
+category labels are visually hidden semantic `dt` elements, not visible headings.
+These are qualified supplied/demo information,
+not independently verified store promises. No delivery dates are calculated and no policy
+or inventory is manufactured. Information no longer renders an availability row.
+
+Add to Cart calls existing `addToCart(id, quantity)` with merge semantics. Wishlist
+calls existing `setWishlistSelected(id, selected)` and reflects membership with button
+text and `aria-pressed`. Shared snapshots update cart counts, membership and capacity
+without replacing controls or resetting another instance's draft. Blocks share the
+existing document context, pricing and catalogue; they do not calculate/store prices,
+access storage directly or introduce a commerce store. Stage A persists commands.
+
+Success feedback uses an atomic polite status region; quantity/command errors use an
+alert region linked to the input. Controls have accessible names, visible focus and
+44px minimum targets. Native Enter/Space and numeric arrow keys work; keyboard stepper
+boundaries retain focus on the input, and cart-capacity exhaustion moves focused action
+controls to the still-available wishlist button. Other PDP statuses disable/hide the
+form and announce safe status text, with delegated explicit loading-error retry.
+
+Storage failure does not turn in-memory success into an action error. A brief session-only
+notice accompanies failed saves without exposing diagnostic codes. Decoration is
+idempotent; removal releases the instance's subscription and redecoration reconnects
+current State without another catalogue request. Native keyboard tests require the
+Playwright `pressPDPKey` binding; ordinary browser runs explicitly report those skips.
+
+The existing `/test/pdp-blocks.html` browser runner includes Actions coverage. The local
+API preview shows all five blocks using production section-layout CSS and fixture-only
+isolated storage. Check desktop/tablet/mobile screenshots and the existing native,
+contract, JS/CSS lint and browser regressions. This does not verify published DA.live
+content. Buy Now and variants are not introduced.
+
+### PDP Block: Product Tabs / Details (Gate 7)
+
+Author an independently placeable one-column block; a blank row is sufficient:
+
+```markdown
+| Product Tabs |
+| --- |
+| |
+```
+
+Optional introduction rows preserve their headings, rich text and links. Do not
+author product IDs, prices, specification records or configuration rows. Use the
+existing matching PDP route and explicit source metadata. Normal EDS block loading
+requires no registration or bootstrap changes; DA.live content is not changed here.
+
+The five always-visible tabs are Overview, Specifications, Reviews, Q&A and Support.
+Overview is initially selected. Arrow Left/Right and Home/End move focus without
+selection; native Enter/Space activate. Each instance has unique tab/panel IDs,
+roving tabindex and independent selection. Tab moves into the active panel and its
+controls. Navigation stays outside a single bounded scroll viewport (at most 36rem
+or 60dvh including padding); tab activation resets scroll, without trapping wheel,
+touch or keyboard input at scroll boundaries.
+
+Overview reuses description/brand/category. Specifications retains the supplied
+definition list, never merges the illustrative highlight band. Missing Overview or
+specifications use clearly labelled Demo data. Reviews distinguish supplied entries,
+Demonstration reviews and Locally submitted entries; missing entries show a labelled
+example, never a fabricated customer rating/count. Q&A uses supplied entries or
+Example Q&A and marks unanswered questions honestly. Support reuses supplied policies,
+text and validated links; each missing text group has Example support information
+that explicitly is not a seller commitment. Aggregate demonstration provenance is
+conservatively disclosed; provider origin is not independent verification.
+
+Local arbitrary specification labels and values are displayed as supplied, skipping
+blank keys or values. DummyJSON details use the adapter's existing mapped SKU,
+warranty, shipping, return policy and minimum order quantity. They are descriptive
+fields, not additional inventory or purchase rules. Product strings are rendered as
+text, never interpreted as HTML. Long labels/values wrap; narrow screens stack each
+term above its value using the existing product styling tokens.
+
+The block uses the existing shared PDP snapshot and `watchProductDetail`, with no
+additional product requests or commerce/pricing logic. Out-of-stock products retain
+their details. Other PDP statuses use the shared messages and explicit delegated
+retry. Unrelated cart, wishlist, pricing and persistence updates preserve the section
+and detail nodes. Independent instances have unique heading IDs. The helper's optional
+`onDisconnect` callback aborts the block's retry listener; explicit redecoration safely
+rebinds one listener and reconnects the shared subscription.
+
+The local review form requires a name (100 characters maximum), integer rating 1–5
+and review text (5000 characters maximum). Only successful browser persistence clears
+the draft and adds a Locally submitted review. Failures retain the draft and give
+feedback; malformed saved data is not overwritten. Up to 200 local reviews are retained
+per source/product, without changing normalized ratings, reviewCount or commerce.
+Storage is browser/origin-local, not authenticated, synchronized or sent to a backend.
+Concurrent writes from separate browser tabs are not transactional.
+
+`scripts/services/product-review-storage.js` lazily reads/writes localStorage key
+`product-discovery.reviews.v1.<source>.<encodeURIComponent(productId)>`, with payload:
+
+```json
+{"version":1,"source":"local","productId":"P001","reviews":[{"name":"Example author","rating":4,"text":"Example local review"}]}
+```
+
+Reads/submissions validate the exact envelope and entry shapes, scope, lengths and rating.
+Stored/submitted text always uses textContent. Reviews are separate from cart/wishlist.
+`scripts/utils/product-review-navigation.js` registers connected instance callbacks, not
+product/review state. Write a Review matches source and product ID, preferring the same
+EDS section and then the first registered match. It activates Reviews, scrolls the form
+into view and focuses its heading. Successful submissions refresh matching instances;
+storage events refresh other open documents. Teardown unregisters callbacks/listeners.
+
+The existing PDP runner includes both-source Details coverage and passes representative
+raw DummyJSON fields through the real adapter/normalizer. Focused runs use
+`/test/pdp-blocks.html?only=product-tabs&source=local` or `source=dummyjson`. Native retry
+Enter/Space tests require the existing `pressPDPKey` binding. Responsive checks cover
+320/360/768/900/1100/1280/1440px, long text, and 2x CSS zoom; browser-toolbar zoom remains a
+separate manual check. Local fixtures and API previews do not verify DA.live publishing.
+Run `node --test test/product-review-storage.test.mjs` for review persistence and navigation
+scope checks. The production-loader journey also saves/restores reviews across reload,
+checks product isolation, and exercises native manual tab activation and form focus.
+
+### PDP Block: Related Products (Gate 8)
+
+Author an independently placeable one-column block; a blank row is sufficient:
+
+```markdown
+| Related Products |
+| --- |
+| |
+```
+
+Optional headings, rich introduction text and links retain their nodes. Without an
+authored heading the block supplies "Related Products". No count, currency, product
+ID or data rows are configured. The initial maximum is three. Standard EDS loading
+requires no bootstrap changes and no DA.live document has been modified.
+
+The pure `selectRelatedProducts(product, catalogue, limit = 3)` helper in
+`scripts/selectors/related-product-selectors.js` compares trimmed, case-insensitive
+exact categories, excludes the current exact ID, and preserves catalogue order and
+original references. Missing categories produce no matches; fewer matches are shown
+without unrelated backfill. Brand, price and availability do not affect matching.
+Invalid product/catalogue arguments or nonnumeric limits throw TypeError; negative,
+fractional or unsafe limits throw RangeError. A zero limit returns an empty array.
+
+Cards display supplied images with missing/broken-media fallbacks, linked names,
+optional brands/descriptions, formatted prices and actual availability. Unavailable
+products remain visible, including when the current product is out of stock. Text is
+never interpreted as HTML; descriptions display up to three lines. The responsive
+grid has one mobile, two tablet and three desktop columns, with stable 4:3 media.
+There are no comparison controls, filters, pagination, sorting or carousel.
+
+Links use only `buildProductUrl(candidate.id, source)` and the locked source identity:
+`/product?productId=<encoded-id>&source=local|dummyjson`. Opaque IDs, including internal
+spaces and reserved characters, round-trip without numeric coercion. No `id` alias
+or navigation interception is introduced.
+
+The existing PDP snapshot provides both current product and full catalogue. Matching
+only recomputes when either reference changes, independently of Listing filters.
+Prices use the existing document/default coordinator; currency updates change price
+text and truthful fallback notices without replacing cards or focused links. Shared
+messages handle non-ready states with delegated explicit retry. Empty matches show
+"No related products found." The existing disconnect hook aborts block-owned retry
+and media listeners. Explicit redecoration reconnects once and reconciles images that
+finished loading while detached, without another catalogue request.
+
+Run `node --test test/related-product-selectors.test.mjs` for pure selector coverage.
+The existing PDP browser runner covers both actual normalization paths, optional/safe
+content, correct source-specific links, pricing, media, statuses, multiple instances,
+cleanup, native keys and retained nodes/focus. Focused URLs use
+`/test/pdp-blocks.html?only=related-products&source=local` or `source=dummyjson`.
+Native tests require the existing `pressPDPKey` binding. Verify 320/768/1280px screenshots,
+long text and zoom alongside the existing native, contract, lint and browser regressions.
+The API preview now shows all five PDP blocks; mock/preview evidence does not establish
+DA.live publishing or live page metadata.
+
+### Production-Loader Local Journeys (Integration Step 3A)
+
+`test/pdp-journey.mjs` exports `runPDPJourney(browser, { origin })` and can run
+directly using an existing Playwright installation and installed Microsoft Edge:
+
+```sh
+node test/pdp-journey.mjs /absolute/path/to/existing/node_modules/playwright
+```
+
+Serve this repository at `http://localhost:4173` first. The exported driver also
+accepts a different HTTP origin. No dependency installation or package changes
+are needed. The CLI reports source results, document checks, request counts and
+browser errors; the exported function also returns each document's status/count.
+
+The two `test/pdp-journey-*.html` fixtures contain undecorated EDS rows and load
+the unchanged `/scripts/scripts.js` entry point. The driver fulfills authored HTML
+responses for the Listing document and canonical `/product` URL, with fixed source
+metadata independent of the URL token. Production section/block discovery, dynamic
+JS/CSS loading, route parsing, resolver, adapters, State and PDP consumers then run
+normally. No decorator is mounted by the driver and no PDP snapshot is injected.
+
+HTTP-boundary fixtures provide deterministic Local and raw DummyJSON catalogue
+payloads, navigation/footer content and telemetry acknowledgements. Catalogue
+examples derive from the repository data, with an opaque Local ID, overlapping
+cross-source IDs, multiple API images and unavailable matches. These are not live
+DummyJSON availability checks or proof that DA.live serves those documents.
+
+The complete source journeys cover native Listing/Related links, direct entry and
+reload, exact product identity across five blocks, one catalogue request per loaded
+document, real same-origin cart/wishlist persistence, overlapping-ID isolation,
+unavailable destinations and the existing invalid-route statuses. They check
+320/768/900/1099/1100/1280/1440px geometry, unchanged block order, contained main media, aligned Related
+cards, overflow, overlapping controls, focus and native Enter/Space.
+Storage is never mocked: a new browser context isolates the run, created commerce
+keys are removed in cleanup, and the context is closed even when assertions fail.
+Existing native and block/browser regression coverage is retained.
+
+Step 3B must verify actual DA.live authoring and section layout, explicit matching
+Listing/PDP metadata, deployed modules/assets, real provider responses, published
+navigation/direct-load/reload behavior and storage on the deployed origin. These
+local checks do not verify authenticated authoring, publishing, the deployed
+responsive composition, live media/CDN delivery or actual browser-toolbar zoom.
+
+### PDP Presentation Layout
+
+Keep Gallery, Information and Actions together in their existing order within an EDS
+section. The generated section container/wrapper classes activate scoped composition
+in `styles/styles.css`; no block moves or decorates another block. Phase 1 uses these
+responsive layouts:
+
+- Below 900px, the authored order stacks naturally.
+- From 900px through 1099px, Gallery spans the left column and Information/Actions
+	stack at the top of the right column. Details and Related Products remain full-width below.
+- At 1100px and above, Gallery, Information and Actions form a top-aligned row using
+	proportional 5/4/3 tracks of a twelve-column grid. When both Details and Related
+	Products are present in the same section, they form an 8/4 lower row. Related cards
+	use two columns within that narrower region, retaining all three matches.
+
+Either lower block remains full-width when its partner is absent. A section without
+all three main blocks, or an independently authored block, keeps normal EDS layout.
+Introductory authored content remains above the composition. Existing content width,
+gutters, spacing and control tokens are reused, without fixed heights or DOM reordering.
+
+The block/browser runner adds 22 composition cases across Local and DummyJSON,
+including complete, missing-block and independently authored sections at all seven
+journey widths. Run `test/pdp-blocks.html?only=layout` for this focused coverage.
+
+Gallery retains its contained 4:3 stage and missing-media fallbacks. Its thumbnail
+rail is vertical from 900px and locally scrolling horizontally below 900px; arrows
+overlay the stage, dots select images and Expand opens a native enlarged-image dialog.
+These changes remain block-local and do not alter the section composition.
+Information has a compact title/price hierarchy; Actions keeps visible
+focus, feedback and touch-sized controls. Specifications remains a semantic definition
+list with alternating neutral rows, not placeholder tabs. Related cards use contained
+media, equal-height row stretching and flexible content spacing. No routes, data,
+pricing, State, persistence, new actions or authoring models are changed.
 
 ## Standalone Product Service adapters
 
@@ -348,11 +1119,128 @@ Run the isolated adapter tests alongside the existing native regression suites:
 node --experimental-vm-modules --test test/product-service-adapters.test.mjs
 ```
 
+### DummyJSON Product Enrichment (PDP Redesign Gate 1)
+
+Authored enrichment lives in `data/product-enrichment.json`, using exact source-keyed
+maps: `{ "local": {}, "dummyjson": { "1": { ... } } }`. The Local map must remain empty.
+The existing Local catalogue at `data/products.json`, its loader and its adapter are
+unchanged. Never match entries by product name, SKU, approximate IDs or another source's IDs.
+
+Only the DummyJSON adapter calls the lazy default `loadProductEnrichment()` export from
+`scripts/config/product-enrichment.js`. Importing that module, constructing adapters or
+loading Local products never requests enrichment. The resource URL is resolved with
+`new URL('../../data/product-enrichment.json', import.meta.url)`, independently of page
+paths/query strings. `enrichmentBaseUrl` is now the JSON resource URL, not the module URL.
+
+The API request and handled enrichment read start together. Existing API failures reject
+promptly with their original errors. API success waits for enrichment or its approved
+fallback before the adapter passes the `dummyjson` map and JSON base URL to the unchanged
+normalizer. Enrichment precedes deep freezing, adapter caching and App State publication;
+Listing, Comparison and PDP reuse the same normalized products. There is one separate
+same-origin enrichment read, not another catalogue, store, detail request or source fallback.
+Existing two-argument normalizer calls still use an empty enrichment map.
+
+Concurrent enrichment calls share one module-scoped promise. Successful parsed data and
+unavailable-resource fallback remain cached for the module lifecycle. Separate adapter
+factories still have their own API catalogue requests/caches. Both resource requests have
+independent ten-second abort timeouts through body reading, with timer cleanup; waiting for
+enrichment never extends or resets the API timeout. No background retry or refresh is added.
+
+| Enrichment condition | Behavior |
+| --- | --- |
+| Valid JSON/source envelope | Validate, deeply freeze, cache and apply missing fields. |
+| Missing file, HTTP/network failure or timeout | Cache empty source maps; use API-only products and warn developers once. |
+| Malformed JSON | Reject with `ProductServiceError` / `INVALID_JSON`; clear rejected loader promise. |
+| Invalid source envelope | Reject with `ProductServiceError` / `INVALID_DATA`; clear rejected loader promise. |
+| Invalid matched authored fields | Retain normalizer `INVALID_DATA`; invalidate that configuration and failed adapter cache. |
+| Unknown ID or no matching entry | Ignore enrichment; never create a product or use fuzzy matching. |
+
+Explicit invocation after rejected loads may retry. Identity-guarded
+`invalidateProductEnrichment(configuration)` prevents a stale failure from discarding a newer
+configuration. Valid configuration survives API validation failures. Availability fallback
+and successful catalogue/configuration changes require a fresh document to reload. Warnings
+contain only a safe failure category/status, never private errors, and do not change shopper UI.
+
+Matched entries are validated independently, including losing values. Approved optional
+fields fill only absent normalized properties; null/undefined enrichment is omitted.
+Provider zero values, empty strings and arrays, including explicitly empty media/review
+arrays, win without replacement or concatenation. Nonempty invalid provider media/review
+arrays retain the existing invalid-entry omission rules. Canonical identity, name, brand,
+description, primary image, current price, rating, stock, availability, source currency
+and discount percentage cannot be supplied by enrichment. Price/discount relationships
+are validated against the effective API-first result, never a losing authored value.
+API specification values and order are preserved; only missing supplementary keys are added.
+
+Provenance kind must be the actual string `demonstration` or `provider`, without coercion.
+Unknown enrichment IDs do not create products. Related IDs use exact, unique, unpadded
+strings, reject self-references and are reconciled against the same catalogue; unresolved
+related IDs and specification-highlight keys are pruned. Media/support URLs are validated
+and resolved against the enrichment JSON URL. Nested content is detached and deeply frozen;
+neither provider responses nor shared configuration are mutated. Invalid matched authored
+entries reject the catalogue with `ProductServiceError` / `INVALID_DATA`.
+
+The existing ID `"1"` entry contains only demonstration subtitle, badge, highlight and
+provenance text. DummyJSON sample reviews carry `demonstration: true`; reviewer emails and
+raw metadata are not retained. Review counts are not inferred from review samples, and
+original prices are not calculated from percentages. Demonstration reviews, counts,
+discounts, delivery guarantees, warranties and return promises are not verified facts.
+Provider-origin content describes what the service supplied, not independent verification.
+These optional contracts do not implement additional PDP presentation or commerce behavior.
+
+The approved visual refinement additionally supplies demonstration entries for exact API
+IDs `78` (MacBook Pro 14), `79` (Asus Zenbook dual screen), `80` (Huawei Matebook X Pro),
+`81` (Lenovo Yoga 920) and `82` (Dell XPS 13 9300). Their specifications and single feature
+phrases are curated from those exact DummyJSON descriptions reviewed on 2026-12-07:
+M1 Pro/Retina, dual screens, high-resolution touchscreen, convertible form/flexible hinge,
+and InfinityEdge respectively. Provenance remains demonstration and records the source ID
+and review date; provider origin is not independent verification. This refinement adds four
+explicit `specificationHighlights` cells and three authored feature strings per laptop.
+RAM/storage and other illustrative values are demonstration configuration, not manufacturer
+specifications; existing genuine `specifications` remain unchanged. The visible disclosure
+states that configuration/features are not verified product claims or manufacturer specifications.
+Provenance explicitly records description plus illustrative sample hardware/features.
+No price, count, stock or policy promise is authored. Yoga 920 is not ThinkPad E14.
+Entry `"1"`, the empty Local enrichment map and Local catalogue remain unchanged. Local
+products without either configured highlight field continue to omit the summary band.
+
+Optional structured highlights use this JSON shape:
+
+```json
+{"key":"processor","icon":"cpu","label":"Processor","value":"Intel Core i7"}
+```
+
+The array accepts zero to four entries, each with exactly those four nonblank string fields.
+Keys must be unpadded and unique. Supported icon identifiers are `cpu`, `memory`, `hard-drive`,
+`monitor`, `laptop`, `battery`, `shield-check` and neutral `information`; raw SVG is rejected.
+Malformed matched authored fields reject even when API values would win. Valid API own
+properties take precedence; an explicit empty array stays empty and suppresses the legacy
+fallback. Missing/null fields are omitted. Normalization detaches entries and deeply freezes
+them without mutating provider/configuration inputs or injecting sample cells into genuine
+specifications. Existing legacy references are still reconciled normally. Rendering never
+derives labels, hardware, features or placeholder cells from descriptions.
+
+Native `response.json()`/`JSON.parse()` does not reject duplicate object keys. Before publishing
+authored enrichment, run the publication safeguard in the existing adapter test file:
+
+```sh
+node --experimental-vm-modules --test --test-name-pattern="authored enrichment JSON" test/product-service-adapters.test.mjs
+```
+
+It first validates JSON grammar, then uses the already-installed development-only
+`@babel/eslint-parser` to reject duplicate decoded keys throughout nested objects/arrays,
+including escaped-key collisions. The full native suite includes this check. No parser or
+dependency is added to browser delivery. Runtime duplicate detection is intentionally not
+claimed; bypassing the pre-publication check leaves the native parser's duplicate-key limitation.
+Gate 1 migrates only the existing demonstration text and provenance; visible demo labels,
+additional facts/media and all PDP visual or interactive work require later approval.
+
 ## Product Source Selection (Phase 3 Gates 1 and 2)
 
 App State owns one module-scoped resolver per page lifecycle. It resolves source metadata
-only at the first argument-free `initialize()` call. Missing `product-source` metadata
-selects local. To opt into DummyJSON, publish this EDS page metadata before initialization:
+at the first argument-free `initialize()` or `resolveProductSourceSelection()` call,
+whichever occurs first. Missing `product-source` metadata selects local for existing State
+consumers, but PDP requires explicit selection. To opt into DummyJSON, publish this EDS page
+metadata before first source resolution:
 
 ```html
 <meta name="custom-meta-key" content="product-source">
@@ -382,7 +1270,24 @@ Each resolver retains its selected normalized service or its resolution error. L
 metadata changes cannot switch its source or clear a selection failure. Selection does
 not fetch; the selected service's loading methods retain the existing adapter cache and
 explicit retry behavior. No automatic retry, fallback, or runtime switching is added.
-Phase 1 configuration and declarations remain unchanged.
+Phase 1 checker configuration remains unchanged.
+
+Gate 4 adds `getSourceSelection()`, returning null until successful service selection,
+then the same frozen `{ source: 'local' | 'dummyjson', explicit: boolean }` record.
+`explicit` distinguishes absent-metadata local fallback from one exact supported value.
+The getter never selects, rereads metadata, constructs an adapter, fetches or throws a
+retained resolution failure. App State exposes it as `getProductSourceSelection()` without
+adding snapshot fields. Listing uses the locked source for links; PDP requires explicit
+matching metadata and selection even though non-PDP initialization retains local fallback.
+
+`resolveSourceSelection()` deliberately calls the same resolver's `getService()` and returns
+its frozen source record without invoking `loadProducts()`. It constructs only the selected
+adapter on first resolution, locks selection or failure, and propagates retained resolution
+errors. State exposes it as argument-free `resolveProductSourceSelection()`, using the same
+private resolver that `initialize()` uses. It does not change State status or products,
+read currency preferences, fetch, or accept an expected-source override. Construction,
+passive getters and context snapshot access remain lazy; PDP resolves only for a selected
+valid consumer subscription or explicit retry. Later initialization uses that locked service.
 
 App State receives the selected service's cached immutable `readonly Product[]`: required
 source USD, omitted nullable optional fields, absolute media URLs, and detached product
@@ -429,7 +1334,7 @@ Existing two-cell rows can supply the heading, description, currency, and page s
 | Currency | INR |
 | Heading | Featured Products |
 | Description | Explore our collection of products |
-| Products per page | 3 |
+| Products per page | 6 |
 
 `Heading` and `Description` are optional and use the existing key/value authoring
 structure. Nonempty trimmed values render as an `h2` and a `p` above the controls
@@ -447,11 +1352,13 @@ valid page default exists. Missing, empty, malformed, or unsupported values use 
 Prices are converted from source USD through the shared Gate 6 coordinator and formatted
 with the document language. The original source prices remain unchanged.
 
-`Products per page` accepts a positive safe integer and defaults to **3**.
+`Products per page` accepts a positive safe integer and defaults to **6**.
 Setting names are case-insensitive; values are trimmed. Zero, negative, fractional,
-empty, nonnumeric, and unsafe integer values use 3. The last matching two-cell row
+empty, nonnumeric, and unsafe integer values use 6. The last matching two-cell row
 wins, including an invalid value reverting to the default. Configuration rows are
 consumed; unknown or malformed rows remain authored content.
+Valid authored overrides remain supported, including an explicit value of 3;
+changing the default does not rewrite DA.live content.
 
 For example, the EDS-rendered block structure can be:
 
@@ -459,7 +1366,7 @@ For example, the EDS-rendered block structure can be:
 <div class="product-listing">
 	<div><div><h2>Featured products</h2><p>Our current selection.</p></div></div>
 	<div><div>Currency</div><div>USD</div></div>
-	<div><div>Products per page</div><div>3</div></div>
+	<div><div>Products per page</div><div>6</div></div>
 </div>
 ```
 
@@ -471,16 +1378,26 @@ Comparison checkboxes share the store's three-product limit, retain selected
 products when filtered out, and always allow deselection. There is no separate
 catalogue fetch, filtering implementation, or comparison store in the block.
 
-Each page displays a single horizontal row of cards, never a second card row.
-On narrow screens or with larger configured page sizes, the labeled product list
-scrolls locally instead of shrinking cards into unreadable columns or overflowing
-the page. It is keyboard-focusable for native horizontal scrolling. Grid mode
-uses vertical cards; List mode uses wider cards with side-by-side media where
-space permits, still in one row. Neither mode changes the current page.
+Both modes use explicit CSS Grid columns and row-based flow, not horizontal strips.
+Below 900px both modes display exactly one card per row. At 900px and above, Grid
+has three columns (six products form two rows) and List has two columns (six products
+form three rows). Grid retains contained 4:3 media. List cards place a bounded
+64-96px square thumbnail beside flexible product information, with a subtle neutral
+background and object-fit contain. List uses 16px semibold names, 16px bold prices,
+13px descriptions and 12px secondary labels, with 12px card padding and 4px detail
+gaps. Comparison labels retain a 44px target and 20px checkbox; shared toolbar and
+pagination controls are unchanged. Grid typography and spacing are unchanged.
+Text wraps without truncation, and neither the
+product list nor the page requires horizontal scrolling. Pagination follows the
+complete rows. The labeled product list remains keyboard-focusable. Neither mode
+changes the current page or comparison selection. A uniquely paired mobile Listing has a bottom-sticky Sort/Filter
+bar, bounded by that Listing, with normal-flow clearance and safe-area padding.
+Its Sort action uses the same native select moved from the desktop toolbar, not
+another sorting interface. An unpaired Listing keeps its existing toolbar.
 
 Previous, Next, and numbered buttons update only the visible selector slice, with
 no API calls, URL changes, or reloads. The toolbar and polite result status report
-the current range and filtered total, for example `1-3 of 8 products`. Filter
+the current range and filtered total, for example `1-6 of 8 products`. Filter
 criteria changes (including clearing filters) and sort changes reset to page 1.
 Comparison updates leave pagination alone; selected products remain selected on
 other pages and the shared selection limit still applies. Multiple Listing
@@ -531,8 +1448,10 @@ Also check desktop/mobile layouts, grid/list modes, keyboard focus, and an actua
 DA.live-authored page through the local AEM proxy before publishing.
 The browser suite includes default/custom/invalid page sizes, boundary navigation,
 range counts, filter/sort resets, independent instances, cached card reuse,
-comparison persistence/limits, bounded page controls, and non-wrapping rows at
-320/768/1280px. Legacy integration fixtures explicitly request a larger page size
+comparison persistence/limits, bounded page controls, six-card row arrangements,
+contained List images, and both product-list and page overflow. Layout checks cover
+320, 375, 768, 900, 1024 and 1280px with and without the Filter sidebar, for both
+catalogue sources. Legacy integration fixtures explicitly request a larger page size
 where they need the complete small test catalogue on one page.
 
 ## Advanced Search and Filter block
@@ -580,21 +1499,24 @@ state, so they do not create independent catalogues or independent filter sets.
 Sidebar layout places only the two dedicated EDS block wrappers in a shared
 container. Unrelated section content remains outside that container. Wrappers
 that also contain other authored elements are not moved. At 900px and above the
-filter is beside the listing; below 900px the pair stacks and the filter options
-use a native collapsible disclosure. Search, active filters, and Clear All remain
-outside that disclosure. Collapsing it preserves selections. Author-hiding a
+filter is beside the listing; below 900px the pair stacks and Filter opens a
+full-screen native dialog. Search, active filters, and the page's Clear All remain
+available outside the dialog when it is closed. Closing it preserves selections. Author-hiding a
 group instead clears its shared criteria, disables it, and removes its active
 filters; later external changes to those hidden criteria are also cleared.
 
 Search applies through shared state after 300ms without further input, including
 when the input is cleared. New typing cancels the previous timer; only the latest
 draft is applied. Category, brand, and valid price changes remain immediate,
-without Apply, and preserve a pending search draft. Sorting and comparison
+and preserve a pending search draft. The mobile Apply Filters action closes the
+panel without a second commit or draft filter store. Invalid price drafts retain
+the existing validation and keep Apply from closing until corrected or cleared.
+Close/Escape can dismiss the panel without rolling back valid selections. Sorting and comparison
 changes also leave that draft intact. Applied search changes reset Listing
 pagination to page 1 through its existing subscription, not while typing.
 Clear All and search-chip removal clear immediately and cancel pending search;
 external search changes, disabled contexts, removal, and fresh decoration also
-cancel pending timers. No extra requests, search implementation, or styles are added.
+cancel pending timers. No extra requests or search implementation are added.
 Search matches every whitespace-separated word only in the product title (normalized
 as `name`), ignoring case. Brand, category, description, and type are not text-search fields.
 Category/brand options come from the full shared catalogue, trimmed and
@@ -613,15 +1535,105 @@ One shared mutation observer handles removal and section moves because EDS has n
 teardown callback; it stops after the last discovery registration is disposed.
 No additional observer, catalogue request, dependency, or state store is introduced.
 
+Desktop checkbox groups with at most three available options show all options and
+no View all action. Larger groups always show the first three inline; View all opens
+a wider, non-modal desktop dialog beside the corresponding section. Every option
+appears immediately, including existing checked selections. Category and Brand
+inputs in both views use the same selection handler and shared State updates; there
+is no draft filter store or additional filtering logic. Closing or switching dialogs
+never changes selections. Hidden inline options remain selected and removable through
+chips; Clear All and external State changes also synchronize the dialog. Price inputs
+do not use this dialog.
+
+Applied-filter chips, the live announcement and the normal Clear All action share
+one bottom region after the desktop filter controls. Chips wrap naturally without
+fixed-height spacers or horizontal scrolling. Applying/removing chips preserves
+the heading, search and control positions in document flow; normal focus scrolling
+and scroll-range clamping can still occur when the page becomes shorter. Removing
+the final chip focuses bottom Clear All instead of jumping to product search.
+The same nodes retain their normal mobile-page position outside the modal.
+
+Listing Sort By remains a native select with its original options and accessible
+label. A presentation-only wrapper reserves 40px end padding for a decorative
+desktop chevron. Below 900px the wrapper uses display contents so the original
+mobile select still covers its full intended action area. No dropdown state,
+keyboard interception or additional sorting handler is introduced.
+
+The desktop header contains only a group-specific search input and the X button;
+there is no alphabet navigation strip. Search uses trimmed, case-insensitive
+complete-label prefix matching (`startsWith`): `skin` matches `skin-care`, while
+`kin` and `care` do not. It only hides existing options in the open popup; it never
+changes global product search, selections or results. Clearing the query restores
+all options and checked states. Closing, reopening or switching groups resets the
+popup query, not selections. The existing no-match message remains available.
+
+Accented Latin initials use their base letter for grouping; other initials appear
+under `#`. Alphabetically ordered sections flow continuously through CSS columns,
+top-to-bottom within each column, then left-to-right. Groups avoid column breaks
+where possible and follow preceding groups with normal spacing, not grid-row gaps.
+Large groups use labelled continued sections sized against available dialog height.
+Individual checkbox labels remain intact. The auto-height column container sits
+inside a vertically scrollable options region, avoiding sideways column overflow.
+Native keyboard order follows the visual column order without positive tabindex
+values or CSS reordering. The search/close header remains visible during scrolling.
+
+Option counts are exact product totals from the complete loaded catalogue, using
+the same trimmed, case-insensitive category/brand matching as filtering. They are
+not stock quantities or counts within current results. Missing fields are excluded;
+no additional catalogue request or state store is needed. The white, purple-accented
+panel is viewport-clamped, normally 720–960px wide, with a stationary header and
+independently scrolling options. These additions apply only at 900px and above.
+
+Only one desktop options dialog can be open across filter instances. Its labelled
+heading, named X button and checkboxes remain keyboard accessible with visible focus.
+Opening focuses a selected option or the first option. X, outside click and Escape
+close it and restore focus to its View all control. The popup has a white surface,
+subtle border/shadow and independently scrollable options; it does not lock page
+scrolling or add a modal backdrop. Positioning flips/clamps within the viewport and
+updates on scrolling, resizing and State-driven layout changes. Removal, disabled
+contexts and transitions below 900px close it and release its temporary listeners.
+
+Mobile always exposes every option in the selected group. Category/Brand/Price
+navigation and the options area scroll independently; header and footer actions
+remain visible. Only the footer contains Clear All, beside Apply; both pending
+search and invalid price drafts reset through the existing shared clearing handler.
+The page Clear All remains available when the modal is closed. The same fieldsets
+move into the dialog and back before the desktop bottom region on close, resize
+or removal. Native modal behavior plus boundary-key handling contains focus;
+Escape/Close/Apply restore focus, and root scrolling is locked only while open.
+
+Pairing still uses the existing context's block references. Listing sends a scoped
+`discovery-filter-request` with its identity and an `open` or status request; Filter
+reports derived count/readiness through `discovery-filter-status`. These are UI
+events only, not filter state. Counts match active criteria (including search and
+each supplied price bound). Listeners rebind on pairing changes and disconnect on
+removal. Duplicate roles retain their warning/disabled behavior; standalone Filters
+have their own mobile opener. No shared context or App State contract is changed.
+
 ### Filter validation
 
 Serve the repository over local HTTP and open `/test/advanced-search-filter.html`.
 The dependency-free suite loads the real blocks, state, service, and selectors in
 isolated iframes, mocking only the catalogue response. Completion is reported in
 the page title and `window.testResults`. Open
-`/test/advanced-search-filter.html?preview` for the actual catalogue and sidebar
-layout, without network mocks. The existing sample product image is not bundled;
+`/test/advanced-search-filter.html?preview&source=dummyjson` for the live API catalogue
+or `?preview&source=local` for the local catalogue and sidebar, without network mocks.
+The preview writes explicit fixture metadata before initialization; it does not
+change source selection in production. The existing sample product image is not bundled;
 the listing's image fallback is expected until that asset is published.
+
+Responsive integration checks cover 320/375/768/900/1024/1280px, option-count boundaries,
+uneven continuous columns, oversized continued groups, actual checkbox geometry
+against native Tab/Shift+Tab order, prefix-only search, query clearing and hidden
+selection retention, absence of alphabet navigation,
+immediate desktop dialog application, retained selections, Category/Brand multi-select,
+switching and single-popup ownership, outside/Escape dismissal and focus restoration,
+long-list scrolling, viewport-edge placement, external State/chips/Clear All updates,
+mobile control identity, native dialog keys, price errors, cleanup,
+single-sort ownership, contained media and final-row clearance. Validation screenshots
+are under `test/screenshots/advanced-search-filter/`: one Listing image per width and
+an open-filter image for each mobile width. Screenshots are local verification
+artifacts, not proof of deployed DA.live content or assets.
 
 Run the native suite above and both browser suites after shared-context changes.
 Targeted lint commands from the repository root:
@@ -642,6 +1654,20 @@ or depend on Section Metadata processing.
 Author a **Product Comparison** table in the same EDS section as its Product
 Listing. It works without content. Put optional headings and introductory rich
 text in content cells; original nodes, links, and formatting are retained.
+The block always displays an `h2` titled **Product Comparison**, using the same
+heading typography and colour as Product Listing and Advanced Search & Filter.
+Its description updates directly from shared comparison selection:
+
+- No selection: `Select products to compare their features and specifications.`
+- One or more selected: `Select up to 3 products using Compare in the Product Listing.`
+
+The generated heading and description precede retained authored content. The table
+and its scroll region are hidden when selection is empty; removing the final
+product restores the no-selection description and focuses it. Loading and retry
+feedback remains separate from the selection description. Token-based top padding
+and heading/description/table spacing apply only inside Comparison, without
+changing adjacent blocks or global styles.
+
 The only configuration row is optional:
 
 | Setting | Default | Meaning |
@@ -672,16 +1698,26 @@ single-product states invite selection through the Listing. Loading is shared;
 Comparison starts initialization only from `idle` and never automatically retries
 errors. Use the Listing's existing retry action for recovery.
 
-Desktop (900px and above) displays a semantic attribute-row/product-column table.
-Below 900px, products stack vertically with labeled attribute lists; only one
-presentation is rendered at a time. Comparison remains outside the two-wrapper
+One native semantic table is used at every width. Its header contains one column
+per selected product, with image, name, brand, price, and Remove. There is no
+separate Attribute column. Each section heading and specification label occupies
+its own row spanning all selected product columns; each following value row has
+one cell per product. Explicit header IDs associate values with their product,
+section, and specification label. Products stay side by side on mobile, with
+horizontal scrolling inside a named, keyboard-focusable Comparison region rather
+than the page. Label text stays visible while scrolling, and resizing retains the
+table and controls. Comparison remains outside the two-wrapper
 Filter/Listing sidebar, so its layout does not affect unrelated section content.
 Removal preserves useful keyboard focus, including the empty-state message after
 the last removal. Other blocks' updates do not steal focus.
 
-Product identity includes image, name, and brand. Common rows are price, rating,
-availability, and description. Specification rows come from the union of the
-selected products' exact keys, in first-seen order; no names or units are inferred.
+Summary contains supplied rating, availability, description, Spec Score, and
+Release Date. Performance groups processor/CPU, RAM/memory, and storage; Display
+groups display/screen and resolution. Unrecognized specification keys retain
+their exact labels under Other Specifications. Group matching trims and ignores
+case only for classification; the selected products' exact keys and values are
+unchanged, with first-seen ordering within each group. Empty sections are omitted;
+no specification names, units, scores, dates, or display data are invented.
 Blank keys and entirely empty rows are omitted. Missing values use `Not available`;
 zero prices/ratings and explicit out-of-stock values remain visible. Missing or
 broken images use `Image unavailable`, and relative image URLs resolve against
@@ -915,7 +1951,7 @@ the site's Roboto typography. The recommendation heading uses 20px bold type,
 14px controls, 6px control radii, 8px outer radii, 44px controls, and 8/12/16/24px
 spacing. Neither reference relies on shadows, animated transitions, or motion.
 
-Shared `--product-*` variables in `styles/styles.css` expose these conventions
+Shared `--product-*` aliases in `styles/tokens.css` expose these conventions
 for Product Listing, Advanced Search & Filter, Product Comparison, and future
 product blocks. Override tokens on a section or individual block to customize
 that scope. Tokens are additive: global body/link/button defaults and reference

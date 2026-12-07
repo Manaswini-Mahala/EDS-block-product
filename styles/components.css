@@ -1,0 +1,276 @@
+.ds-button,
+:where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation, .hero-banner, header) {
+  --ds-button-background: var(--ds-color-surface);
+  --ds-button-text: var(--ds-color-text);
+  --ds-button-border: var(--ds-color-border);
+  --ds-button-hover-background: var(--ds-color-surface-soft);
+  --ds-button-hover-text: var(--ds-color-text);
+  --ds-button-active-background: var(--ds-color-selected);
+  --ds-button-active-text: var(--ds-color-text);
+  --ds-button-padding: var(--ds-space-2) var(--ds-space-3);
+  --ds-button-cursor: pointer;
+}
+
+:where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation, header) {
+  --ds-button-background: var(--product-surface);
+  --ds-button-text: var(--product-ink);
+  --ds-button-border: var(--product-border);
+  --ds-button-hover-background: var(--product-surface-soft);
+  --ds-button-hover-text: var(--product-ink);
+  --ds-button-active-background: var(--product-surface-selected);
+  --ds-button-active-text: var(--product-ink);
+}
+
+.ds-button-primary,
+:where(.advanced-search-filter .advanced-search-filter-apply, .product-actions .product-actions-add, .product-listing button[aria-pressed='true'], .product-listing button[aria-current='page'], .ai-product-recommendation .ai-product-recommendation-action, .hero-banner a.button.primary, .hero-banner a.button.accent) {
+  --ds-button-background: var(--ds-color-action-primary);
+  --ds-button-text: var(--ds-color-on-action);
+  --ds-button-border: var(--ds-color-action-primary);
+  --ds-button-hover-background: var(--ds-color-action-primary-hover);
+  --ds-button-hover-text: var(--ds-color-on-action);
+  --ds-button-active-background: var(--ds-color-action-primary-hover);
+  --ds-button-active-text: var(--ds-color-on-action);
+}
+
+:where(.advanced-search-filter .advanced-search-filter-apply, .product-actions .product-actions-add, .product-listing button[aria-pressed='true'], .product-listing button[aria-current='page'], .ai-product-recommendation .ai-product-recommendation-action) {
+  --ds-button-background: var(--product-accent);
+  --ds-button-text: var(--product-surface);
+  --ds-button-border: var(--product-accent);
+  --ds-button-hover-background: var(--product-accent-hover);
+  --ds-button-hover-text: var(--product-surface);
+  --ds-button-active-background: var(--product-accent-hover);
+  --ds-button-active-text: var(--product-surface);
+}
+
+.ds-button-secondary {
+  --ds-button-background: var(--ds-color-action-secondary);
+  --ds-button-text: var(--ds-color-on-action);
+  --ds-button-border: var(--ds-color-action-secondary);
+  --ds-button-hover-background: var(--ds-color-action-secondary-hover);
+  --ds-button-hover-text: var(--ds-color-on-action);
+  --ds-button-active-background: var(--ds-color-action-secondary-hover);
+  --ds-button-active-text: var(--ds-color-on-action);
+}
+
+.ds-button-outline,
+:where(.product-comparison .product-comparison-remove, .product-actions .product-actions-wishlist) {
+  --ds-button-text: var(--ds-color-action-primary);
+  --ds-button-border: var(--ds-color-action-primary);
+}
+
+.ds-button-quiet,
+:where(.advanced-search-filter .advanced-search-filter-expand, header .nav-hamburger button, header .nav-drop > button) {
+  --ds-button-background: transparent;
+  --ds-button-text: var(--ds-color-action-primary);
+  --ds-button-border: transparent;
+}
+
+:where(.advanced-search-filter .advanced-search-filter-active button) {
+  --ds-button-background: var(--ds-color-surface-soft);
+  --ds-button-text: var(--ds-color-action-primary);
+  --ds-button-border: var(--ds-color-action-primary);
+}
+
+:where(.product-actions .product-actions-wishlist[aria-pressed='true']) {
+  --ds-button-background: var(--ds-color-selected);
+}
+
+:where(.hero-banner a.button.secondary) {
+  --ds-button-background: transparent;
+  --ds-button-text: var(--ds-color-on-action);
+  --ds-button-border: var(--ds-color-on-action);
+  --ds-button-hover-background: var(--ds-color-surface);
+  --ds-button-hover-text: var(--ds-color-action-primary);
+}
+
+.ds-button-command,
+:where(.product-actions .product-actions-commands button, .advanced-search-filter .advanced-search-filter-dialog-footer button) {
+  --ds-button-padding: var(--ds-space-2) var(--ds-space-4);
+  --ds-button-height: var(--ds-command-height);
+
+}
+
+.ds-button-icon {
+  --ds-button-padding: 0;
+  --ds-button-border: transparent;
+
+  flex: none;
+  width: var(--ds-control-height);
+  height: var(--ds-control-height);
+}
+
+.ds-button-icon > :where(svg, img, .icon) {
+  flex: none;
+  width: var(--ds-icon-size);
+  height: var(--ds-icon-size);
+}
+
+.ds-button:where(:hover):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])),
+:where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation) button:where(:hover):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])),
+.hero-banner a.button:hover:where(:not([aria-disabled='true'], [aria-busy='true'])),
+:where(header .nav-hamburger button, header .nav-drop > button):where(:hover):where(:not(:disabled, [aria-disabled='true'])) {
+  --ds-button-background: var(--ds-button-hover-background);
+  --ds-button-text: var(--ds-button-hover-text);
+}
+
+.ds-button:where(:active, [aria-pressed='true'], [aria-current='page']):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])),
+:where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation) button:where(:active):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])),
+.hero-banner a.button:active:where(:not([aria-disabled='true'], [aria-busy='true'])),
+:where(header .nav-hamburger button, header .nav-drop > button):where(:active):where(:not(:disabled, [aria-disabled='true'])) {
+  --ds-button-background: var(--ds-button-active-background);
+  --ds-button-text: var(--ds-button-active-text);
+}
+
+.ds-button:where([aria-busy='true']),
+:where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation) button:where([aria-busy='true']),
+.hero-banner a.button[aria-busy='true'] {
+  --ds-button-cursor: progress;
+
+  opacity: var(--ds-opacity-disabled);
+}
+
+.ds-button:where(:disabled, [aria-disabled='true']),
+:where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation) button:where(:disabled, [aria-disabled='true']),
+.hero-banner a.button[aria-disabled='true'] {
+  --ds-button-background: var(--ds-color-disabled-background);
+  --ds-button-text: var(--ds-color-disabled-text);
+  --ds-button-border: var(--ds-color-disabled-border);
+  --ds-button-cursor: not-allowed;
+}
+
+.ds-button,
+.ds-button:any-link,
+:where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation) button,
+.hero-banner .hero-banner-content a.button:any-link,
+header :where(.nav-hamburger, .nav-drop) > button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  min-height: var(--ds-button-height, var(--ds-control-height));
+  max-width: 100%;
+  margin: 0;
+  border: 1px solid var(--ds-button-border);
+  border-radius: var(--ds-radius-control);
+  padding: var(--ds-button-padding);
+  background: var(--ds-button-background);
+  color: var(--ds-button-text);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-product);
+  font-weight: var(--ds-font-weight-semibold);
+  line-height: var(--ds-line-height-control);
+  letter-spacing: var(--ds-letter-spacing);
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: var(--ds-button-cursor);
+}
+
+.ds-label {
+  display: block;
+  margin-bottom: var(--ds-space-2);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-product);
+  font-weight: var(--ds-font-weight-semibold);
+  line-height: var(--ds-line-height-control);
+}
+
+.ds-control {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ds-control-height);
+  margin: 0;
+  border: 1px solid var(--ds-color-border);
+  border-radius: var(--ds-radius-control);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  background: var(--ds-color-surface);
+  color: var(--ds-color-text);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-product);
+  line-height: var(--ds-line-height-control);
+  letter-spacing: var(--ds-letter-spacing);
+}
+
+textarea.ds-control {
+  min-height: calc(var(--ds-control-height) * 2);
+  resize: vertical;
+}
+
+.ds-control::placeholder {
+  color: var(--ds-color-commerce-muted);
+  opacity: 1;
+}
+
+.ds-control:where([aria-invalid='true']) {
+  border-color: var(--ds-color-error);
+}
+
+.ds-control:where(:disabled, [aria-disabled='true']) {
+  border-color: var(--ds-color-disabled-border);
+  background: var(--ds-color-disabled-background);
+  color: var(--ds-color-disabled-text);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.ds-checkbox {
+  flex: none;
+  width: var(--ds-checkbox-size);
+  height: var(--ds-checkbox-size);
+  margin: 0;
+  accent-color: var(--ds-color-action-primary);
+  vertical-align: middle;
+}
+
+.ds-checkbox:where([aria-invalid='true']) {
+  outline: 1px solid var(--ds-color-error);
+  outline-offset: var(--ds-focus-offset-compact);
+}
+
+.ds-checkbox:where(:disabled, [aria-disabled='true']) {
+  opacity: var(--ds-opacity-disabled);
+  cursor: not-allowed;
+}
+
+.ds-focus:focus-visible,
+.ds-button:focus-visible,
+:where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation) button:focus-visible,
+header :where(.nav-hamburger, .nav-drop) > button:focus-visible,
+.ds-control:focus-visible,
+.ds-checkbox:focus-visible {
+  outline: var(--ds-focus-ring);
+  outline-offset: var(--ds-focus-offset);
+}
+
+.ds-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  border: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-button,
+  .ds-control {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .ds-focus:focus-visible,
+  .ds-button:focus-visible,
+  .ds-control:focus-visible,
+  .ds-checkbox:focus-visible {
+    outline-color: Highlight;
+  }
+}

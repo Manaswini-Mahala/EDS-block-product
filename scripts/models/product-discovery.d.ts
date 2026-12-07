@@ -1,6 +1,7 @@
 import type { CurrencyCode, CurrencyPreferenceSource } from './currency';
+import type { CommerceState } from './commerce';
 import type { Product } from './product';
-import type { ServiceFailure } from './services';
+import type { CommerceReadResult, CommerceWriteResult, ServiceFailure } from './services';
 
 export interface ProductDiscoveryConfig {
   readonly productsEndpoint: string;
@@ -11,6 +12,13 @@ export interface ProductDiscoveryConfig {
 
 export type SortOrder = 'price-asc' | 'price-desc' | 'name-asc' | 'name-desc' | 'rating-desc';
 
+export type ProductSource = 'local' | 'dummyjson';
+
+export interface ProductSourceSelection {
+  readonly source: ProductSource;
+  readonly explicit: boolean;
+}
+
 export interface ProductFilters {
   readonly searchQuery: string;
   readonly selectedCategories: readonly string[];
@@ -19,7 +27,7 @@ export interface ProductFilters {
   readonly maxPrice: number | null;
 }
 
-export interface ProductDiscoveryState extends ProductFilters {
+export interface ProductDiscoveryState extends ProductFilters, CommerceState {
   readonly products: readonly Product[];
   readonly status: 'idle' | 'loading' | 'ready' | 'error';
   readonly error: ServiceFailure | null;
@@ -28,4 +36,8 @@ export interface ProductDiscoveryState extends ProductFilters {
   readonly comparisonLimit: number;
   readonly selectedCurrency: CurrencyCode;
   readonly currencySource: CurrencyPreferenceSource;
+  readonly commercePersistence: {
+    readonly readStatus: 'idle' | CommerceReadResult['status'];
+    readonly writeStatus: 'idle' | CommerceWriteResult['status'];
+  };
 }

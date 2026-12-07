@@ -25,6 +25,7 @@ recommendation processing, and UI rendering separate. Existing ownership is:
 - `scripts/config/product-source.js`: EDS source metadata reading.
 - `scripts/state/app-state.js`: immutable application state and mutation APIs.
 - `scripts/selectors/product-selectors.js`: derived filtered/sorted products.
+- `scripts/selectors/related-product-selectors.js`: pure category-based PDP matches.
 - `data/products.json`: current catalogue, not block-authored duplicate records.
 - `blocks/product-listing/`: catalogue UI.
 - `blocks/advanced-search-filter/`: shared filter controls.
@@ -109,8 +110,10 @@ and consumer tests. Missing sample media may depend on separately published cont
 ### Product Normalizers (Phase 2 Step 1)
 
 - `scripts/services/product-normalizer.js` exports pure `normalizeLocalCatalogue(records, baseUrl?)`
-  and `normalizeDummyJSONCatalogue(response, baseUrl?)`, returning detached, deeply frozen
+  and `normalizeDummyJSONCatalogue(response, baseUrl?, enrichment?, enrichmentBaseUrl?)`,
+  returning detached, deeply frozen
   `Product` arrays with source USD. These helpers do not fetch, cache, select sources, or wire state.
+  Two-argument API calls remain compatible and use an empty enrichment map.
 - Local records retain valid modeled values, including zero, false, and blank strings; nullable
   optional values are omitted. Images resolve against the local catalogue URL by default.
   Invalid local values reject rather than silently changing the existing validated catalogue.
@@ -123,7 +126,11 @@ and consumer tests. Missing sample media may depend on separately published cont
   Required identity failures and duplicates reject the whole catalogue; invalid optional API
   fields are omitted. API media uses HTTP(S), with thumbnail then first valid image as fallback.
 - Comparison specifications include only SKU, warranty, shipping, return policy, and positive
-  minimum order quantity. Reviews, metadata, weight, and dimensions are not imported.
+  minimum order quantity from the provider. Delivery, warranty and returns also have typed
+  optional PDP fields. Valid review samples use the restricted rating/comment/author/date
+  contract with `demonstration: true`; emails, raw metadata, weight and dimensions are not retained.
+  Explicitly empty API images/reviews arrays remain present and cannot be replaced by enrichment;
+  nonempty arrays whose entries are all invalid retain the existing omission behavior.
 - Failures reuse `ProductServiceError` with `INVALID_DATA` and source/reason messages through a
   one-way import; the existing Product Service does not import or invoke the normalizers.
 - Run `node --test test/product-normalizer.test.mjs` with the existing native regression suites.
@@ -145,9 +152,66 @@ and consumer tests. Missing sample media may depend on separately published cont
   Timers always clear. No automatic retry, local fallback, or API detail request is implemented.
 - App State consumes the selected adapter through the source resolver. The original loader
   remains unchanged; selectors and blocks contain no provider-specific logic.
+- PDP Redesign Gate 1 moves only the existing demonstration entry into
+  `data/product-enrichment.json`, with exact `local`/`dummyjson` maps and an empty Local map.
+  The existing `scripts/config/product-enrichment.js` default export is now lazy
+  `loadProductEnrichment(): Promise<ProductEnrichmentConfiguration>`. Resolve its resource
+  with `new URL('../../data/product-enrichment.json', import.meta.url)`; exported
+  `enrichmentBaseUrl` is that JSON URL. Only the DummyJSON adapter calls the loader. Imports,
+  factory construction and Local loads remain enrichment-request-free. Do not import it into
+  the normalizer, Local adapter, State or PDP blocks, or add a catalogue/store/source override.
+- Start API and handled enrichment reads together. API failures retain prompt original
+  rejection; API success awaits enrichment before unchanged normalization/freezing/caching
+  and publication. Each request has an independent ten-second abort timeout through its body
+  read and timer cleanup. Keep the complete API endpoint/parameters and per-factory API cache.
+  Concurrent enrichment calls share one module-scoped promise and deeply frozen configuration.
+- Missing/HTTP/network/timeout enrichment is optional: cache empty maps and issue one safe
+  developer warning per module lifecycle, without shopper UI changes or automatic retries.
+  Malformed JSON rejects with INVALID_JSON; invalid source envelopes/matched authored fields
+  reject with INVALID_DATA. Rejected loader/adapter promises clear for explicit retry.
+  `invalidateProductEnrichment(configuration)` identity-guards matched-field invalidation;
+  stale failures cannot discard newer configuration and invalid API payloads retain valid
+  configuration. Cached successes/availability fallback require a fresh document to reload.
+- Pass the loaded `dummyjson` map and JSON base URL as the normalizer's third/fourth arguments.
+  Source envelope validation requires exactly two record maps, an empty Local map and exact
+  nonblank unpadded DummyJSON map keys. Keep matched-field/effective-value validation in the
+  existing normalizer; unknown IDs remain ignored. Preserve the original Local data and behavior.
+- Validate matched authored field shapes independently, including losing values; then
+  validate relationships against the effective API-first result. Reject protected canonical
+  fields and discountPercentage with existing INVALID_DATA diagnostics. Fill only absent
+  own properties, omitting optional null/undefined entries; preserve zero, empty strings and
+  provider arrays without replacement/concatenation. Keep API specification values/order and
+  append only missing supplementary keys. Require a genuine supported provenance-kind string.
+- Unknown enrichment IDs never create products. Related IDs must be exact nonblank unpadded
+  unique strings without self-references. Reconcile against the same catalogue and prune
+  unresolved related/specification-highlight references. Reuse URL validation, restricted
+  nested copying and deep freezing; never mutate responses or configuration.
+- PDP refinement adds optional `specificationHighlights` to the shared Product/PDP/API
+  contract: zero to four entries with exactly nonblank string `key`, `icon`, `label`, `value`.
+  Keys are unique and unpadded. Allow only `cpu`, `memory`, `hard-drive`, `monitor`, `laptop`,
+  `battery`, `shield-check`, `information` identifiers; never accept raw SVG or extra fields.
+  Validate matched authored values even when losing; valid API own properties win, including
+  explicit empty arrays. Omit optional null/undefined values. Detach nested entries before
+  deep freezing and never inject presentation/sample cells into genuine specifications.
+  Retain legacy `specificationHighlightKeys` reconciliation; structured entries take priority,
+  including empty arrays. Render supplied labels/values verbatim, not generated descriptions.
+  Illustrative configuration/features for exact IDs 78–82 belong only in enrichment JSON
+  with demonstration provenance and visible qualification; ID 81 is Lenovo Yoga 920.
+- The existing ID "1" entry is demonstration merchandising text only. Sample reviews,
+  review counts, discounts, delivery guarantees, warranties or return promises must not be
+  claimed as verified facts. Never infer counts from sample length or original prices from
+  percentages. Provider provenance records origin, not independent verification. Optional
+  PDP contracts do not imply completed UI, extra Local content or commerce changes.
 - Run `node --experimental-vm-modules --test test/product-service-adapters.test.mjs` alongside
   the existing native suites. Phase 1 checker files remain unchanged; adapters are checked
   separately using the same strict, exactOptionalPropertyTypes, noEmit compiler settings.
+- Native JSON parsing cannot reject duplicate keys. Before publication, run the existing
+  adapter test with `--test-name-pattern="authored enrichment JSON"`; it validates grammar and
+  uses the existing development-only ESLint parser to reject duplicate decoded keys, including
+  nested/escaped collisions. No new parser/dependency reaches browser delivery. Do not claim
+  runtime duplicate detection or skip this authored-data safeguard. Browser fixtures and the
+  PDP journey count the enrichment resource separately, while retaining all catalogue, source,
+  pricing, commerce and UI assertions. Gate 1 does not implement rendering or new PDP actions.
 
 ### Standalone Source Selection (Phase 3 Gate 1)
 
@@ -160,8 +224,18 @@ and consumer tests. Missing sample media may depend on separately published cont
   distinguishes absence from present blank values and duplicates. Imports never read metadata.
 - `scripts/services/product-service-resolver.js` default-exports
   `createProductServiceResolver(readSource)`. Inject a synchronous reader returning that
-  shape; the resolver itself has no runtime DOM dependency. It exposes only `getService()`,
-  returning the existing `NormalizedProductServiceContract`.
+  shape; the resolver itself has no runtime DOM dependency. `getService()` returns the
+  existing `NormalizedProductServiceContract`. Gate 4 also adds `getSourceSelection()`:
+  null until successful selection, then the same frozen `{ source, explicit }` record.
+  Source is exact `local` or `dummyjson`; explicit is false only for absent-metadata local
+  fallback. Inspection never resolves, rereads, constructs, fetches or throws a retained
+  failure. App State delegates through `getProductSourceSelection()` without snapshot fields.
+  `resolveSourceSelection()` deliberately resolves through this same resolver's getService()
+  and returns its frozen source record without loadProducts(). First resolution constructs
+  only the selected adapter, locks metadata selection/failure, and propagates retained errors.
+  State delegates through argument-free `resolveProductSourceSelection()` on the same private
+  resolver initialize() uses. It never accepts a URL source override, fetches, changes State
+  status/products or reads currency preferences. Construction and passive getters remain lazy.
 - Construction does not read metadata, construct adapters, or fetch. First access selects
   local for absent metadata or one exact `local` value, and API for one exact `dummyjson`.
   Present blanks, whitespace, casing variations, unknown values, and duplicate tags reject
@@ -336,10 +410,212 @@ and consumer tests. Missing sample media may depend on separately published cont
   all six Product Discovery browser source variants, Hero and AI. Strict contracts cover
   the pricing APIs consumed by Listing, Comparison and USD filter thresholds; the unchanged
   Phase 1 checker does not check complete block implementations.
-- Preserve real responsive assertions. Below 900px Comparison renders mobile articles;
-  at 900px and above it renders a table. Verify resizing both directions, retained focus,
+- Preserve real responsive assertions. Comparison uses one native table at every width,
+  with only product columns, spanning section/specification-label rows, and explicit
+  value-cell header associations. Mobile keeps products side by side with horizontal
+  scrolling inside the named keyboard-focusable Comparison region only. Verify resizing
+  both directions, retained table/control DOM and focus, readable labels while scrolling,
   and no page overflow in a standalone browser if integrated hidden iframes suspend events.
   No currency selector UI or Gate 7 behavior is introduced.
+
+### PDP Foundation Contracts and Navigation (Gate 1)
+
+- `scripts/models/commerce.d.ts` declares readonly cart lines (`productId`, `quantity`),
+  cart/wishlist state, and a version-1 persistence payload scoped to `local` or `dummyjson`.
+  Persist IDs and quantities only; never product records, prices, or UI state. These
+  contracts do not implement persistence, quantity validation, or App State mutations.
+- `scripts/models/product-detail.d.ts` reuses Product, ProductDiscoveryState,
+  ProductPricingSnapshot and ServiceFailure. ProductRouteSelection distinguishes selected,
+  missing and invalid IDs. ProductDetailSnapshot distinguishes missing-id, invalid-id, loading,
+  not-found, ready and loading-error; only ready contains a normalized product. The minimal
+  ProductDetailContext exposes getSnapshot(), subscribe(listener) returning unsubscribe,
+  and retry() returning Promise<ProductDetailSnapshot>. Gate 4 implements this contract.
+- `scripts/utils/product-navigation.js` now exports buildProductUrl(productId, source) and
+  readProductRoute(url). Gate 4 source review replaces the original ID-only contract with
+  `/product?productId=...&source=local` or `source=dummyjson`. Only this utility knows the
+  path/query contract. Selected results include source; invalid builder sources throw
+  TypeError. Missing/invalid/duplicate source on a selected route rejects, including legacy
+  ID-only links. The token asserts consistency, never selects a catalogue. Preserve
+  opaque string IDs, casing, leading zeros and encoded special characters. Builder
+  invalid IDs throw TypeError; parser invalid inputs return frozen discriminated results.
+  Parse HTTP(S) URL objects/absolute strings or root-relative routes. Reject empty/padded
+  IDs, duplicate parameters, extra parameters, wrong paths and malformed URLs; ignore
+  fragments. No browser-global access, fetch, automatic navigation or routing framework.
+- Run test/product-navigation.test.mjs and strict assertions in test/product-contracts.ts,
+  the unchanged checker, standalone strict navigation check, scoped lint and diff hygiene.
+  Do not infer completed cart, wishlist, Listing navigation, persistence or PDP blocks
+  from these declarations. They remain subsequent reviewed gates.
+
+### Commerce Persistence (PDP Gate 2)
+
+- `scripts/services/commerce-persistence-service.js` default-exports the lazy factory
+  createCommercePersistenceService({ getStorage } = {}). Inject a synchronous accessor
+  returning getItem/setItem storage for native tests; default localStorage access occurs
+  only during operations. Never fetch or maintain independent in-memory commerce state.
+- The CommercePersistenceServiceContract exposes read(source) and write(source, payload).
+  Use exact source-scoped keys product-discovery.commerce.v1.local and
+  product-discovery.commerce.v1.dummyjson. Writes accept the full Gate 1 PersistedCommerce
+  payload; no storage/HTTP/provider types are added to that payload contract.
+- CommerceReadResult is success with detached frozen data, empty with null for missing
+  data, or invalid-data/storage-unavailable/storage-error with null. CommerceWriteResult
+  has success or one of those three failure statuses. Accessor failures/absent storage are
+  unavailable; getItem/setItem exceptions are storage-error. Invalid JSON, structure,
+  version, source or serialization are invalid-data. Do not propagate or log storage details.
+- Validate exact own fields, dense arrays, unpadded nonempty string IDs, positive safe
+  integer quantities, and no duplicates within cart or wishlist. Reject extra fields,
+  never silently clamp or normalize. Preserve caller objects and serialize detached data.
+  Reads never rewrite malformed/future-version data or cache commerce results.
+- Product membership, stock, restoration policy and commerce commands belong to App State
+  in a subsequent gate. This service performs structural persistence validation only.
+  App State, comparison, navigation, Listing and PDP blocks are not changed by Gate 2.
+- Run test/commerce-persistence-service.test.mjs, the unchanged strict checker and added
+  test/product-contracts.ts assertions, standalone strict service check, scoped lint and
+  diff hygiene. Cover both sources, corrupt payloads, storage failures and no mutation/cache.
+
+### Product Detail Context and Listing Navigation (PDP Gate 4)
+
+- `scripts/utils/product-detail-context.js` exports createProductDetailContext({ store,
+  pricing, readSource, url }), implementing the existing ProductDetailContext/Snapshot contracts.
+  Require supplied existing services, including store.getProductSourceSelection(),
+  store.resolveProductSourceSelection(), and
+  synchronous readSource returning existing ProductSourceMetadata. The discovery owner
+  supplies readProductSource(doc); read selected-route metadata and URL once. Never
+  create a catalogue, resolver, adapter, commerce store or price calculation here.
+- The existing discovery owner exports getProductDetailContext(doc = document), caching
+  one context per document, and getDiscoveryPricing(section = document, group = 'default'),
+  exposing its existing scoped pricing coordinator. All PDP consumers share the document
+  context/default pricing group; never instantiate a context/service separately per block.
+  PDP document/default pricing is independent from Listing section/group coordinators and
+  does not automatically inherit a Listing instance's authored default or identity.
+- getSnapshot returns frozen derived snapshots with existing State/pricing references.
+  Missing/invalid routes yield missing-id/invalid-id without loading. Selected routes yield
+  loading for idle/loading State, loading-error with State ServiceFailure after failure,
+  and ready/not-found from exact normalized catalogue lookup. Reuse product references.
+  Product readiness and the embedded pricing status remain independent.
+  Selected routes require exactly one explicit supported metadata value matching the URL
+  token and the locked explicit resolver source, rechecked before normalized lookup.
+  Missing/invalid/duplicate/mismatched metadata, implicit local fallback or ready State with
+  no source record yields loading-error / ServiceFailure INVALID_DATA with no product.
+  Known-invalid metadata blocks subscriptions/initialization; reader exceptions fail safely.
+  Before selected-route connection or explicit retry, resolveProductSourceSelection() locks
+  the actual State resolver source without loading; require an explicit match before any
+  subscriptions, initialize() or product request. A metadata change between construction and
+  first subscription cannot cause a mismatched catalogue request. Failed source preparation
+  is a context loading-error even while State remains idle, with no independent metadata
+  reread treated as selection proof. Later initialize() uses the same locked service.
+  Source tokens never override selection or cause fallback/alternate catalogue loading.
+  Configuration is captured once and correction requires a fresh page lifecycle, not retry.
+- subscribe validates/isolates listeners and returns unsubscribe. First consumer connects
+  to State/pricing once and initializes only an idle selected catalogue with valid source.
+  Additional consumers
+  share subscriptions; last unsubscribe releases both. Ignore late callbacks, suppress
+  unchanged snapshot references and preserve reentrant publication semantics. Pricing
+  retains its established internal shared State subscription while active.
+- retry validates/resolves the same source before initialize, returning the detail snapshot after success or
+  failure. Do not auto-retry errors, add a State retry API or refetch a ready catalogue.
+  Inactive getSnapshot refreshes current references without subscribing or loading.
+- Listing headings use normal anchors from buildProductUrl(product.id,
+  getProductSourceSelection().source), using the recorded resolver identity rather than
+  rereading metadata; preserve separate
+  comparison controls and focus styling. No related-product cards or PDP bootstrap were added.
+  Blank pages can consume the lazy context without blocks; no eager bootstrap was added.
+  Obtain getProductDetailContext() and subscribe to initialize existing State; no consumer
+  means no initialization. Full-page navigation resets State/source locks. Generated links
+  fail closed against a different PDP source even with overlapping IDs. The source token
+  is not authenticated provenance; manually edited tokens assert the configured catalogue,
+  not historical origin. Never infer/switch sources from IDs or tokens.
+- Run test/product-detail-context.test.mjs, navigation tests, all native suites, strict
+  fixture/standalone context checks, scoped JS/CSS lint, diagnostics and diff hygiene.
+  Verify Listing/Filter/Comparison for both sources and click/direct/reload resolution.
+  Clearly distinguish mocked blank-document checks from published DA.live verification.
+
+### PDP Block Consumers and Lifecycle
+
+- PDP blocks use `getProductDetailContext(block.ownerDocument)` and the existing
+  document/default pricing coordinator, never a separate context, catalogue, State,
+  resolver, source selector or price calculation. Consumers remain lazy; no block-free
+  page bootstrap is introduced. Preserve the approved route/source and retry contracts.
+- `scripts/utils/product-detail-block.js` exports `watchProductDetail(block, render, onDisconnect?)`.
+  Creation obtains the existing context without loading. The returned idempotent
+  `connect()` subscribes; `disconnect()` unsubscribes; `retry()` delegates to the context
+  and returns its snapshot promise. One shared removal observer per document releases
+  detached blocks and stops at the last registration. Explicit redecoration reconnects
+  reattached blocks without refetching ready products. Consumers guard repeated
+  decoration locally. `productDetailMessage(snapshot)` returns safe non-ready messages.
+  The optional cleanup callback runs once after subscription/removal-observer cleanup
+  for each active disconnect. Existing two-argument callers remain unchanged. Consumers
+  using it rebind aborted node listeners before reconnecting; repeated disconnects are no-ops.
+- Current consumers are `product-image-gallery`, `product-information`, `product-actions`
+  `product-tabs` and `related-products`.
+  All preserve
+  optional authored introduction nodes and need no authored product/configuration rows.
+  Render only the ready normalized product reference. Announce the other five statuses;
+  delegate explicit loading-error retry without bypassing source validation.
+- Media consumers use actual normalized `image`/`images`, not specifications or invented
+  views. Keep selection local and stable across unrelated shared updates, handle missing
+  and failed media without refetching, and provide accessible keyboard controls only
+  when multiple images exist. Do not extend normalization from a display block.
+- Information uses `getDiscoveryPricing(document).formatPrice(id, locale)` and the detail
+  snapshot's independent pricing status. Truthfully label quote fallback currency;
+  never infer conversion, original prices, discounts or inventory. Optional normalized
+  fields can be displayed without manufacturing missing values or purchase rules.
+- Actions owns only local quantity drafts and feedback. Use existing addToCart merge
+  semantics and setWishlistSelected; derive count/membership/remaining capacity from
+  every shared State snapshot, even when the selected product reference is unchanged.
+  Validate positive safe integers and merged capacity before commands; unknown stock
+  is not zero. Never clamp drafts, invent variants or calculate/store prices. Unavailable
+  stock disables cart controls, not wishlist. Stage A alone owns storage writes.
+- Actions preserves controls/drafts during shared updates and follows the existing
+  removal/redecoration lifecycle. Provide numeric input, named steppers, native keyboard
+  activation, visible focus, pressed wishlist state, atomic status/alert feedback and
+  truthful session-only save notices. Successful memory updates remain successful even
+  when persistence fails; do not expose storage codes or change product-loading errors.
+- Product Tabs renders five manually activated, instance-local tabs using the existing
+  snapshot: Overview, Specifications, Reviews, Q&A and Support. Preserve arbitrary
+  specification keys/values and safe text rendering. Missing content uses explicitly
+  labelled demonstration/example content, never verified specifications, customer
+  activity or seller commitments. Do not merge illustrative highlights into specs.
+  API specifications retain the existing allowlisted
+  mapping and minimum-order text remains descriptive. Preserve nodes across unrelated
+  State/pricing updates; out-of-stock does not hide information. Unique heading IDs,
+  abortable retry listeners and the shared disconnect hook support independent instances
+  and explicit reconnection without another catalogue request.
+- Related Products reads ready `snapshot.product` and `snapshot.appState.products`.
+  Use `selectRelatedProducts`, not the Listing's filtered/sorted selector. Render up
+  to three original catalogue products in order, including unavailable matches. Missing
+  categories/no matches have an unobtrusive empty state. Normal anchors use
+  `buildProductUrl(candidate.id, getProductSourceSelection().source)`; no routing alias,
+  comparison or commerce controls are added. The shared document pricing coordinator
+  covers every catalogue ID. Update prices/fallback notices without replacing cards.
+  Product/catalogue reference guards preserve nodes and focus across unrelated State
+  updates. Use the existing optional disconnect callback for retry/media listener
+  abortion; rebind once and reconcile already-completed images on explicit reconnect.
+- Focused browser coverage is `test/pdp-blocks.html` with `.browser.js`, using isolated
+  documents, actual foundation modules and mocked network/storage boundaries. Verify
+  each consumer alone and together, both sources, statuses, normalized identity,
+  one product request, pricing/fallback, media, keyboard/focus, repeat decoration,
+  removal and late catalogue completion. Visible fixtures are needed for native focus.
+  Check actual media/layout over local HTTP; keep mock/preview evidence distinct from
+  published DA.live verification. Actions tests also cover merge/stock validation,
+  unavailable wishlist, source-isolated restoration/writes, multiple instances and
+  both removal orders. Native Enter/Space tests explicitly skip without the existing
+  Playwright binding; verify them in standalone Edge. Product Tabs coverage extends this
+  runner using raw API fields through real normalization, both sources, blank/safe/long
+  details, native retry keys, retained nodes, lifecycle cleanup, responsive sizes and
+  2x CSS zoom. Focus with `?only=product-tabs&source=local` or `source=dummyjson`.
+  `product-review-storage.js` is independent browser persistence, not a second store:
+  version/source/productId/reviews envelope, source and encoded-ID-scoped localStorage
+  keys `product-discovery.reviews.v1.<source>.<encodedId>`, validated name/rating/text.
+  Read statuses are success/empty/invalid-data/unavailable; append also reports full.
+  Invalid/unavailable storage retains drafts; only persisted reviews enter the local list.
+  Never mutate Product ratings/counts. `product-review-navigation.js` registers connected
+  callbacks scoped by document/source/product ID; Information opens the same-section
+  matching Tabs instance or first match, with form scroll/focus. Registrations clean up
+  on disconnect. Success refreshes matching instances; storage events refresh other pages.
+  Related Products extends the same harness with both-source normalized card, source
+  navigation, media, currency, lifecycle, retained focus and native-key checks. Focus
+  with `?only=related-products&source=local` or `source=dummyjson`. Stage A
+  persistence/commands and Gate 4 snapshot/subscription foundations are unchanged.
 
 ### Application State
 
@@ -374,6 +650,55 @@ and consumer tests. Missing sample media may depend on separately published cont
   `rating-desc`; the initial sort is `price-asc`.
 - `setComparisonSelected(id, selected)` validates known IDs and readiness and enforces
   selection rules. `clearComparison()` removes all comparison IDs.
+- PDP Gate 3 extends this same snapshot with initially empty readonly `cart` and
+  `wishlistIds`, reusing CommerceState/CartEntry. Freeze both collections and every
+  cart entry; never introduce independent commerce state or subscriptions.
+- `addToCart(productId, quantity)` adds or merges a line; `setCartQuantity(productId,
+  quantity)` updates existing lines only. `removeFromCart(productId)` explicitly
+  removes a line; quantity zero rejects. `clearCart()` empties only the cart.
+  `setWishlistSelected(productId, selected)` adds/removes IDs idempotently;
+  `clearWishlist()` empties only the wishlist. All return frozen App State snapshots.
+- Product commands validate readiness, exact known unpadded string IDs, boolean
+  wishlist flags and positive safe-integer quantities, including safe merged totals.
+  Reuse synchronous TypeError/RangeError/Error conventions; rejected commands never
+  publish partial mutations. No-ops retain snapshot identity and suppress notifications.
+  Clears do not require readiness, matching clearComparison.
+- Enforce normalized numeric stock and explicit unavailability for cart additions
+  and quantity changes. Undefined stock allows positive safe-integer quantities and
+  safe merged totals unless explicitly unavailable: no numeric constraint is available
+  to enforce, not confirmed unlimited inventory. Wishlist and removal/clearing need
+  no stock. Do not clamp or parse descriptive minimum-order
+  specifications as purchase rules. Do not fabricate inventory or change normalization.
+- Preserve commerce through unrelated updates. The locked source and ready no-reload
+  initialize behavior prevent runtime cross-catalogue carryover. Gate 6 Stage A wires
+  one existing persistence-service instance into State, using only the actual locked
+  resolver source's version-1 key. No independent store/cache/subscriptions are added.
+- Hydrate only after the complete normalized catalogue loads. Structurally invalid,
+  unsupported or wrong-source payloads restore neither collection. Reconcile valid
+  payloads against exact catalogue IDs; drop unknown and stock-invalid/unavailable
+  cart lines without clamping. Preserve valid quantities, unknown-stock cart lines
+  and known unavailable wishlist products. Publish readiness and commerce atomically.
+  Reads/reconciliation alone do not repair stored data; initialize never rehydrates
+  ready State or mixes sources. Failed product loads defer reads until successful retry.
+- Clears before hydration record per-collection intent without replacing/notifying an
+  unchanged empty snapshot. Later restoration cannot undo clears, including during a
+  synchronous storage read or after catalogue failure/retry. Write the cleared result
+  once if it suppresses saved entries; preserve the other restored collection.
+- Persist changed successful commerce commands before notifying subscribers, so
+  reentrant changes cannot be followed by stale outer saves. Do not write for no-op,
+  invalid or unrelated commands. Preserve public command return values and validation.
+- State's frozen commercePersistence diagnostics expose separate readStatus/writeStatus,
+  initially idle. Read retains all existing result categories including empty; write
+  retains idle or the existing write result. Storage failures never roll back memory
+  or become product status/error. Retry saving only on a subsequent changed commerce
+  command; do not rehydrate or retry on no-ops. Older data can reappear after a failed
+  save and reload. No automatic repair, migration or cross-tab synchronization exists.
+  Persistence payload/service, comparison limit, Listing/PDP, navigation, normalized
+  products and source adapters/resolution are unchanged. Stage B Actions consumes these
+  existing APIs without changing their implementation or contracts.
+- Run focused commerce cases in test/app-state.test.mjs with --test-name-pattern=commerce,
+  the existing App State/full native suites, unchanged strict checker and snapshot
+  assertions in test/product-contracts.ts, scoped lint, diagnostics and diff hygiene.
 
 ### Product Selectors
 
@@ -427,6 +752,19 @@ Listing removal/replacement, and section moves. Groups control presentation and
 currency association, never independent catalogues or independent selection stores.
 
 ## Module-Specific Behavior
+
+`scripts/selectors/related-product-selectors.js` exports named/default
+`selectRelatedProducts(product, catalogue, limit = 3)`. It is pure and returns a fresh
+array of original product references, matching nonblank trimmed/case-insensitive exact
+categories and excluding the current exact ID. Preserve catalogue ordering; never
+use brand, price, availability or Listing filters as matching constraints. Fewer
+matches stay fewer; missing current categories return empty. Product/catalogue inputs
+must have valid opaque string IDs and dense array entries. Invalid structures and
+nonnumeric limits throw TypeError; invalid numeric limits throw RangeError. Limits
+are nonnegative safe integers, with zero returning empty; the block always uses three.
+Cover matching, exact IDs, missing fields, ordering, reference identity, immutability
+and validation in `test/related-product-selectors.test.mjs`. No State, model, adapter,
+route or persistence contracts change.
 
 - **Product Listing:** Render available catalogue fields, missing/broken-image and
   missing-price fallbacks, loading/error/retry, empty catalogue, and no-match states.

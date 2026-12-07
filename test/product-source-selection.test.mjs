@@ -12,9 +12,11 @@ const apiUrl = new URL('../scripts/services/dummyjson-product-service.js', impor
 const loaderUrl = new URL('../scripts/services/product-service.js', import.meta.url);
 const normalizerUrl = new URL('../scripts/services/product-normalizer.js', import.meta.url);
 const configUrl = new URL('../scripts/config/product-discovery.js', import.meta.url);
+const enrichmentUrl = new URL('../scripts/config/product-enrichment.js', import.meta.url);
 const metadataUrl = new URL('../scripts/utils/custom-metadata.js', import.meta.url);
 const moduleSources = new Map(await Promise.all(
-  [resolverUrl, readerUrl, localUrl, apiUrl, loaderUrl, normalizerUrl, configUrl, metadataUrl].map(
+  [resolverUrl, readerUrl, localUrl, apiUrl, loaderUrl, normalizerUrl,
+    configUrl, enrichmentUrl, metadataUrl].map(
     async (url) => [url.href, await readFile(url, 'utf8')],
   ),
 ));
@@ -33,7 +35,7 @@ function adapterDouble(source) {
 }
 
 async function createModules(context, actualAdapters = false) {
-  const fetchMock = context.mock.method(globalThis, 'fetch', async (url) => ({
+  const fetchMock = context.mock.fn(async (url) => ({
     ok: true,
     json: async () => (url.hostname === 'dummyjson.com'
       ? {
@@ -41,6 +43,13 @@ async function createModules(context, actualAdapters = false) {
       }
       : [{ id: 'P001', name: 'Local product' }]),
   }));
+  const enrichmentDataUrl = new URL('../data/product-enrichment.json', import.meta.url);
+  const enrichmentFetchMock = context.mock.fn(async () => ({
+    ok: true, json: async () => ({ local: {}, dummyjson: {} }),
+  }));
+  context.mock.method(globalThis, 'fetch', (...args) => (
+    args[0].href === enrichmentDataUrl.href ? enrichmentFetchMock(...args) : fetchMock(...args)
+  ));
   const sources = new Map(moduleSources);
   if (!actualAdapters) {
     sources.set(localUrl.href, adapterDouble('local'));
@@ -70,6 +79,7 @@ async function createModules(context, actualAdapters = false) {
     local: modules.get(localUrl.href).namespace,
     api: modules.get(apiUrl.href).namespace,
     ProductServiceError: modules.get(loaderUrl.href).namespace.ProductServiceError,
+    enrichmentFetchMock,
     fetchMock,
   };
 }
@@ -80,6 +90,99 @@ function runCases(context, values, callback) {
     (nestedContext) => callback(nestedContext, value),
   )), Promise.resolve());
 }
+
+test('real source selection loads enrichment only for DummyJSON and retains Local output', async (context) => {
+  await runCases(context, ['local', 'dummyjson'], async (nestedContext, source) => {
+    const {
+      createResolver, fetchMock, enrichmentFetchMock,
+    } = await createModules(nestedContext, true);
+    assert.equal(enrichmentFetchMock.mock.callCount(), 0);
+    const reader = nestedContext.mock.fn(() => ({ count: 1, value: source }));
+    const resolver = createResolver(reader);
+    const service = resolver.getService();
+    assert.equal(enrichmentFetchMock.mock.callCount(), 0);
+    const products = await service.loadProducts();
+    assert.equal(await service.loadProducts(), products);
+    assert.equal(enrichmentFetchMock.mock.callCount(), source === 'dummyjson' ? 1 : 0);
+    assert.equal(fetchMock.mock.callCount(), 1);
+    assert.equal(reader.mock.callCount(), 1);
+    if (source === 'local') {
+      assert.deepEqual(products, [{ id: 'P001', name: 'Local product', sourceCurrency: 'USD' }]);
+    } else {
+      assert.equal(products[0].id, '1');
+      assert.equal(
+        enrichmentFetchMock.mock.calls[0].arguments[0].href,
+        new URL('../data/product-enrichment.json', import.meta.url).href,
+      );
+    }
+  });
+});
+
+test('source identity inspection is lazy, immutable and records the locked metadata provenance', async (context) => {
+  await runCases(context, [
+    {
+      count: 0, value: '', source: 'local', explicit: false,
+    },
+    {
+      count: 1, value: 'local', source: 'local', explicit: true,
+    },
+    {
+      count: 1, value: 'dummyjson', source: 'dummyjson', explicit: true,
+    },
+  ], async (nestedContext, input) => {
+    const { createResolver, fetchMock } = await createModules(nestedContext);
+    let metadata = { count: input.count, value: input.value };
+    const reader = nestedContext.mock.fn(() => metadata);
+    const resolver = createResolver(reader);
+    assert.equal(resolver.getSourceSelection(), null);
+    assert.equal(reader.mock.callCount(), 0);
+    const service = resolver.getService();
+    const selection = resolver.getSourceSelection();
+    assert.deepEqual(selection, { source: input.source, explicit: input.explicit });
+    assert(Object.isFrozen(selection));
+    metadata = { count: 1, value: input.source === 'local' ? 'dummyjson' : 'local' };
+    assert.equal(resolver.getService(), service);
+    assert.equal(resolver.getSourceSelection(), selection);
+    assert.equal(reader.mock.callCount(), 1);
+    assert.equal(fetchMock.mock.callCount(), 0);
+  });
+});
+
+test('explicit source resolution locks inspection without loading and reuses the selected service', async (context) => {
+  await runCases(context, [
+    {
+      count: 0, value: '', source: 'local', explicit: false,
+    },
+    {
+      count: 1, value: 'local', source: 'local', explicit: true,
+    },
+    {
+      count: 1, value: 'dummyjson', source: 'dummyjson', explicit: true,
+    },
+  ], async (nestedContext, input) => {
+    const { createResolver, fetchMock } = await createModules(nestedContext);
+    const reader = nestedContext.mock.fn(() => ({ count: input.count, value: input.value }));
+    const resolver = createResolver(reader);
+    assert.equal(resolver.getSourceSelection(), null);
+    assert.equal(reader.mock.callCount(), 0);
+    const selection = resolver.resolveSourceSelection();
+    const service = resolver.getService();
+    assert.deepEqual(selection, { source: input.source, explicit: input.explicit });
+    assert(Object.isFrozen(selection));
+    assert.equal(resolver.getSourceSelection(), selection);
+    assert.equal(fetchMock.mock.callCount(), 0);
+    reader.mock.mockImplementation(() => ({
+      count: 1, value: input.source === 'local' ? 'dummyjson' : 'local',
+    }));
+    assert.equal(resolver.resolveSourceSelection(), selection);
+    assert.equal(resolver.getService(), service);
+    assert.equal(reader.mock.callCount(), 1);
+    assert.equal(fetchMock.mock.callCount(), 0);
+    await service.loadProducts();
+    assert.equal(fetchMock.mock.callCount(), 1);
+    assert.equal(fetchMock.mock.calls[0].arguments[0], `/${input.source}`);
+  });
+});
 
 test('generic metadata reader preserves positions, exact keys, blanks, and duplicate counts', () => {
   const cases = [
@@ -166,7 +269,9 @@ test('resolver construction neither reads metadata nor constructs adapters nor f
   } = await createModules(context);
   const readSource = context.mock.fn(() => ({ count: 0, value: '' }));
   const resolver = createResolver(readSource);
-  assert.deepEqual(Object.keys(resolver), ['getService']);
+  assert.deepEqual(Object.keys(resolver), [
+    'getService', 'resolveSourceSelection', 'getSourceSelection',
+  ]);
   assert.equal(readSource.mock.callCount(), 0);
   assert.equal(local.constructions, 0);
   assert.equal(api.constructions, 0);
@@ -226,6 +331,7 @@ test('invalid metadata retains INVALID_DATA errors without constructing either a
     });
     readSource.mock.mockImplementation(() => ({ count: 1, value: 'local' }));
     assert.throws(() => resolver.getService(), (error) => error === retainedError);
+    assert.throws(() => resolver.resolveSourceSelection(), (error) => error === retainedError);
     assert.throws(() => resolver.getService(), (error) => error === retainedError);
     assert.equal(readSource.mock.callCount(), 1);
     assert.equal(local.constructions, 0);

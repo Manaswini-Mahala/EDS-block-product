@@ -3,15 +3,20 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { SourceTextModule } from 'node:vm';
+import babelParser from '@babel/eslint-parser';
 
 const localUrl = new URL('../scripts/services/local-product-adapter.js', import.meta.url);
 const apiUrl = new URL('../scripts/services/dummyjson-product-service.js', import.meta.url);
 const loaderUrl = new URL('../scripts/services/product-service.js', import.meta.url);
 const normalizerUrl = new URL('../scripts/services/product-normalizer.js', import.meta.url);
 const configUrl = new URL('../scripts/config/product-discovery.js', import.meta.url);
+const enrichmentUrl = new URL('../scripts/config/product-enrichment.js', import.meta.url);
 const catalogueUrl = new URL('../data/products.json', import.meta.url);
+const enrichmentDataUrl = new URL('../data/product-enrichment.json', import.meta.url);
+const enrichmentText = await readFile(enrichmentDataUrl, 'utf8');
+const enrichmentRecords = JSON.parse(enrichmentText);
 const moduleSources = new Map(await Promise.all(
-  [localUrl, apiUrl, loaderUrl, normalizerUrl, configUrl].map(async (url) => [
+  [localUrl, apiUrl, loaderUrl, normalizerUrl, configUrl, enrichmentUrl].map(async (url) => [
     url.href, await readFile(url, 'utf8'),
   ]),
 ));
@@ -57,7 +62,13 @@ async function createAdapters(context, implementation = async (url) => (
     ? { ok: true, json: async () => structuredClone(localRecords) }
     : responseFor()
 )) {
-  const fetchMock = context.mock.method(globalThis, 'fetch', implementation);
+  const fetchMock = context.mock.fn(implementation);
+  const enrichmentFetchMock = context.mock.fn(async () => ({
+    ok: true, json: async () => structuredClone(enrichmentRecords),
+  }));
+  context.mock.method(globalThis, 'fetch', (...args) => (
+    args[0].href === enrichmentDataUrl.href ? enrichmentFetchMock(...args) : fetchMock(...args)
+  ));
   const modules = new Map([...moduleSources].map(([identifier, source]) => [
     identifier,
     new SourceTextModule(source, {
@@ -81,9 +92,529 @@ async function createAdapters(context, implementation = async (url) => (
     createAPI: apiModule.namespace.default,
     loader: modules.get(loaderUrl.href).namespace,
     normalizer: modules.get(normalizerUrl.href).namespace,
+    enrichment: enrichmentRecords,
+    loadEnrichment: modules.get(enrichmentUrl.href).namespace.default,
+    invalidateEnrichment: modules.get(enrichmentUrl.href).namespace.invalidateProductEnrichment,
+    enrichmentFetchMock,
     fetchMock,
   };
 }
+
+function validateAuthoredJson(text) {
+  JSON.parse(text);
+  const { ast } = babelParser.parseForESLint(`(${text})`, {
+    requireConfigFile: false,
+    babelOptions: { babelrc: false, configFile: false },
+  });
+  function visit(node) {
+    if (node.type === 'ObjectExpression') {
+      const keys = new Set();
+      node.properties.forEach((property) => {
+        const key = property.key.value;
+        assert(!keys.has(key), `Duplicate authored JSON key: ${key}`);
+        keys.add(key);
+        visit(property.value);
+      });
+    } else if (node.type === 'ArrayExpression') {
+      node.elements.forEach(visit);
+    }
+  }
+  visit(ast.body[0].expression);
+}
+
+test('authored enrichment JSON has unique decoded keys and only the approved demonstration content', () => {
+  validateAuthoredJson(enrichmentText);
+  assert.deepEqual(Object.keys(enrichmentRecords), ['local', 'dummyjson']);
+  assert.deepEqual(enrichmentRecords.local, {});
+  assert.deepEqual(Object.keys(enrichmentRecords.dummyjson), ['1', '78', '79', '80', '81', '82']);
+  assert.deepEqual(enrichmentRecords.dummyjson['1'], {
+    subtitle: 'Demonstration merchandising content',
+    badge: 'Demo selection',
+    highlights: ['Sample presentation content; not a verified product claim.'],
+    pdpContentProvenance: { kind: 'demonstration', source: 'Storefront example configuration' },
+  });
+  [
+    ['78', { processor: 'M1 Pro', display: 'Retina display' },
+      ['M1 Pro', '16 GB', '512 GB SSD', 'Retina display'],
+      ['Powerful and sleek design', 'Space Grey finish', 'Sample feature: creative workflows']],
+    ['79', { display: 'Dual screens' }, ['Intel Core i7', '16 GB', '1 TB SSD', 'Dual screens'],
+      ['Productivity for creative professionals', 'Versatile creative workflows',
+        'Sample feature: a dedicated creative workspace']],
+    ['80', { display: 'High-resolution touchscreen' },
+      ['Intel Core i7', '16 GB', '512 GB SSD', 'Touchscreen'],
+      ['Slim and stylish design', 'For users on the go', 'Sample feature: mobile productivity']],
+    ['81', { 'form factor': '2-in-1 convertible', hinge: 'Flexible hinge' },
+      ['Intel Core i7', '16 GB', '512 GB SSD', '13.9-inch FHD'],
+      ['Laptop and tablet modes', 'Versatile and portable design',
+        'Sample feature: adaptable everyday workflows']],
+    ['82', { display: 'InfinityEdge' }, ['Intel Core i7', '16 GB', '512 GB SSD', 'InfinityEdge'],
+      ['Compact design', 'Performance for varied tasks', 'Sample feature: a portable work setup']],
+  ].forEach(([id, specifications, values, highlights]) => {
+    assert.deepEqual(enrichmentRecords.dummyjson[id], {
+      specifications,
+      specificationHighlightKeys: Object.keys(specifications),
+      specificationHighlights: [
+        ['processor', 'cpu', 'Processor'], ['ram', 'memory', 'RAM'],
+        ['storage', 'hard-drive', 'Storage'], ['display', 'monitor', 'Display'],
+      ].map(([key, icon, label], index) => ({
+        key, icon, label, value: values[index],
+      })),
+      highlights,
+      pdpContentProvenance: {
+        kind: 'demonstration',
+        source: `DummyJSON product ${id} description and illustrative sample hardware/features, reviewed 2026-12-07`,
+      },
+    });
+  });
+  [
+    '{"1": {}, "1": {}}',
+    '{"dummyjson": {"1": {}, "\\u0031": {}}}',
+    '{"nested": [{"badge": "first", "badge": "second"}]}',
+  ].forEach((text) => assert.throws(() => validateAuthoredJson(text), /Duplicate authored JSON key/));
+  assert.throws(() => validateAuthoredJson('{invalid}'), SyntaxError);
+});
+
+test('approved laptop enrichment resolves exact IDs without changing provider fields', async (context) => {
+  const records = [
+    { id: 78, title: 'Apple MacBook Pro 14 Inch Space Grey' },
+    { id: 79, title: 'Asus Zenbook Pro Dual Screen Laptop' },
+    { id: 80, title: 'Huawei Matebook X Pro' },
+    { id: 81, title: 'Lenovo Yoga 920' },
+    { id: 82, title: 'New DELL XPS 13 9300 Laptop' },
+    { id: 178, title: 'Unconfigured test fixture' },
+  ].map((record) => ({
+    ...record,
+    sku: `Provider SKU ${record.id}`,
+    warrantyInformation: 'Provider warranty fixture',
+    shippingInformation: 'Provider shipping fixture',
+    returnPolicy: 'Provider return fixture',
+  }));
+  const {
+    createAPI, fetchMock, enrichmentFetchMock,
+  } = await createAdapters(context, async (url) => {
+    assert.equal(url.href, 'https://dummyjson.com/products?limit=0&skip=0');
+    return responseFor(records);
+  });
+  const service = createAPI();
+  const products = await service.loadProducts();
+  products.slice(0, 5).forEach((product, index) => {
+    const entry = enrichmentRecords.dummyjson[product.id];
+    assert.equal(product.name, records[index].title);
+    assert.deepEqual(product.specificationHighlightKeys, entry.specificationHighlightKeys);
+    assert.deepEqual(product.highlights, entry.highlights);
+    assert.deepEqual(product.specificationHighlights, entry.specificationHighlights);
+    assert(Object.isFrozen(product.specificationHighlights)
+      && product.specificationHighlights.every(Object.isFrozen));
+    Object.entries(entry.specifications).forEach(([key, value]) => {
+      assert.equal(product.specifications[key], value);
+    });
+    assert.equal(product.specifications.SKU, records[index].sku);
+    assert.equal(product.warranty, records[index].warrantyInformation);
+    assert.equal(product.delivery.text, records[index].shippingInformation);
+    assert.equal(product.returnPolicy, records[index].returnPolicy);
+    assert.equal(product.pdpContentProvenance.kind, 'demonstration');
+    assert.equal(product.price, undefined);
+    assert.equal(product.reviewCount, undefined);
+    assert(Object.isFrozen(product.specifications) && Object.isFrozen(product.highlights));
+  });
+  assert.equal(products[5].specificationHighlightKeys, undefined);
+  assert.equal(products[5].highlights, undefined);
+  assert.equal(await service.loadProducts(), products);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+});
+
+test('enrichment loading is lazy, module-relative, cached, detached and deeply frozen', async (context) => {
+  const {
+    createLocal, createAPI, loadEnrichment, enrichmentFetchMock,
+  } = await createAdapters(context);
+  createAPI();
+  await createLocal().loadProducts();
+  assert.equal(enrichmentFetchMock.mock.callCount(), 0);
+  const pending = loadEnrichment();
+  assert.equal(loadEnrichment(), pending);
+  const configuration = await pending;
+  assert.deepEqual(configuration, enrichmentRecords);
+  assert.notEqual(configuration, enrichmentRecords);
+  assert.equal(await loadEnrichment(), configuration);
+  assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+  const [url, options] = enrichmentFetchMock.mock.calls[0].arguments;
+  assert.equal(url.href, new URL('../../data/product-enrichment.json', enrichmentUrl).href);
+  assert.ok(options.signal instanceof AbortSignal);
+  assert(Object.isFrozen(configuration));
+  assert(Object.isFrozen(configuration.dummyjson['1'].highlights));
+  assert(Object.isFrozen(configuration.dummyjson['1'].pdpContentProvenance));
+  assert.throws(() => configuration.dummyjson['1'].highlights.push('Mutation'), TypeError);
+});
+
+test('concurrent adapter factories share one enrichment read but retain independent catalogue requests', async (context) => {
+  const {
+    createAPI, loadEnrichment, fetchMock, enrichmentFetchMock,
+  } = await createAdapters(context);
+  let finish;
+  enrichmentFetchMock.mock.mockImplementation(() => new Promise((resolve) => {
+    finish = resolve;
+  }));
+  const firstService = createAPI();
+  const first = firstService.loadProducts();
+  assert.equal(firstService.loadProducts(), first);
+  const lookup = firstService.getProductById('1');
+  const second = createAPI().loadProducts();
+  assert.equal(fetchMock.mock.callCount(), 2);
+  assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+  finish({ ok: true, json: async () => structuredClone(enrichmentRecords) });
+  const [firstProducts, secondProducts] = await Promise.all([first, second]);
+  assert.deepEqual(firstProducts, secondProducts);
+  assert.notEqual(firstProducts, secondProducts);
+  assert.equal(await lookup, firstProducts[0]);
+  assert.equal(await firstService.loadProducts(), firstProducts);
+  await loadEnrichment();
+  assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+});
+
+test('late invalidation cannot discard a newer enrichment configuration', async (context) => {
+  const {
+    loadEnrichment, invalidateEnrichment, enrichmentFetchMock,
+  } = await createAdapters(context);
+  const previous = await loadEnrichment();
+  invalidateEnrichment(previous);
+  const current = await loadEnrichment();
+  assert.notEqual(previous, current);
+  invalidateEnrichment(previous);
+  assert.equal(await loadEnrichment(), current);
+  assert.equal(enrichmentFetchMock.mock.callCount(), 2);
+});
+
+test('unavailable enrichment caches API-only fallback with one safe warning', async (context) => {
+  await runCases(context, [404, 503, 'network'], async (nestedContext, failure) => {
+    const {
+      createAPI, normalizer, loadEnrichment, enrichmentFetchMock,
+    } = await createAdapters(nestedContext);
+    const warning = nestedContext.mock.method(console, 'warn', () => {});
+    enrichmentFetchMock.mock.mockImplementation(async () => {
+      if (failure === 'network') throw new Error('Private transport detail');
+      return { ok: false, status: failure };
+    });
+    const canonical = normalizer.normalizeDummyJSONCatalogue({
+      products: apiRecords, total: apiRecords.length, skip: 0, limit: 0,
+    });
+    assert.deepEqual(await createAPI().loadProducts(), canonical);
+    assert.deepEqual(await createAPI().loadProducts(), canonical);
+    assert.deepEqual(await loadEnrichment(), { local: {}, dummyjson: {} });
+    assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+    assert.equal(warning.mock.callCount(), 1);
+    assert.match(warning.mock.calls[0].arguments[0], /API-only product data/);
+    assert.doesNotMatch(warning.mock.calls[0].arguments[0], /Private|file:|https?:/);
+  });
+});
+
+test('enrichment body transport failure caches API-only data with one safe warning', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const {
+    createAPI, normalizer, loadEnrichment, enrichmentFetchMock,
+  } = await createAdapters(context);
+  const warning = context.mock.method(console, 'warn', () => {});
+  let bodyController;
+  const response = new Response(new ReadableStream({
+    start(controller) { bodyController = controller; },
+  }));
+  enrichmentFetchMock.mock.mockImplementation(async () => response);
+  const service = createAPI();
+  const pending = service.loadProducts();
+  bodyController.error(new TypeError('Private body transport detail'));
+  const products = await pending;
+  const canonical = normalizer.normalizeDummyJSONCatalogue({
+    products: apiRecords, total: apiRecords.length, skip: 0, limit: 0,
+  });
+  assert.deepEqual(products, canonical);
+  assert.equal(products[0].price, 0);
+  assert.equal('subtitle' in products[0], false);
+  assert.equal('badge' in products[0], false);
+  assert.equal(await service.loadProducts(), products);
+  assert.deepEqual(await createAPI().loadProducts(), canonical);
+  assert.deepEqual(await loadEnrichment(), { local: {}, dummyjson: {} });
+  context.mock.timers.tick(10000);
+  assert.equal(enrichmentFetchMock.mock.calls[0].arguments[1].signal.aborted, false);
+  assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.equal(
+    warning.mock.calls[0].arguments[0],
+    'Product enrichment unavailable (network failure); using API-only product data.',
+  );
+});
+
+test('consumed or locked enrichment responses reject without fallback and allow explicit retry', async (context) => {
+  await runCases(context, ['consumed', 'locked'], async (nestedContext, usage) => {
+    nestedContext.mock.timers.enable({ apis: ['setTimeout'] });
+    const { createAPI, enrichmentFetchMock } = await createAdapters(nestedContext);
+    const warning = nestedContext.mock.method(console, 'warn', () => {});
+    const response = Response.json(enrichmentRecords);
+    let reader;
+    if (usage === 'consumed') {
+      await response.text();
+      assert.equal(response.bodyUsed, true);
+    } else {
+      reader = response.body.getReader();
+      assert.equal(response.bodyUsed, false);
+      assert.equal(response.body.locked, true);
+    }
+    const json = nestedContext.mock.method(response, 'json');
+    enrichmentFetchMock.mock.mockImplementation(async () => response);
+    try {
+      const service = createAPI();
+      await assert.rejects(service.loadProducts(), {
+        name: 'TypeError',
+        message: 'Product enrichment response body is already consumed or locked.',
+      });
+      assert.equal(json.mock.callCount(), 0);
+      assert.equal(warning.mock.callCount(), 0);
+      nestedContext.mock.timers.tick(10000);
+      assert.equal(enrichmentFetchMock.mock.calls[0].arguments[1].signal.aborted, false);
+      enrichmentFetchMock.mock.mockImplementation(async () => Response.json(enrichmentRecords));
+      assert.equal((await service.loadProducts())[0].badge, 'Demo selection');
+      assert.equal(enrichmentFetchMock.mock.callCount(), 2);
+      assert.equal(warning.mock.callCount(), 0);
+    } finally {
+      reader?.releaseLock();
+    }
+  });
+});
+
+test('unexpected enrichment body errors propagate without fallback and allow explicit retry', async (context) => {
+  const { createAPI, enrichmentFetchMock } = await createAdapters(context);
+  const warning = context.mock.method(console, 'warn', () => {});
+  const failure = new Error('Unexpected body reader failure');
+  enrichmentFetchMock.mock.mockImplementation(async () => ({
+    ok: true, json: async () => { throw failure; },
+  }));
+  const service = createAPI();
+  await assert.rejects(service.loadProducts(), (error) => error === failure);
+  assert.equal(warning.mock.callCount(), 0);
+  enrichmentFetchMock.mock.mockImplementation(async () => ({
+    ok: true, json: async () => structuredClone(enrichmentRecords),
+  }));
+  assert.equal((await service.loadProducts())[0].badge, 'Demo selection');
+  assert.equal(enrichmentFetchMock.mock.callCount(), 2);
+});
+
+test('enrichment clears timers after HTTP, malformed JSON and invalid-envelope failures', async (context) => {
+  await runCases(context, ['http', 'json', 'envelope'], async (nestedContext, failure) => {
+    nestedContext.mock.timers.enable({ apis: ['setTimeout'] });
+    const { loadEnrichment, enrichmentFetchMock } = await createAdapters(nestedContext);
+    const warning = nestedContext.mock.method(console, 'warn', () => {});
+    enrichmentFetchMock.mock.mockImplementation(async () => {
+      if (failure === 'http') return new Response(null, { status: 503 });
+      return new Response(failure === 'json' ? '{invalid}' : '{}');
+    });
+    if (failure === 'http') {
+      assert.deepEqual(await loadEnrichment(), { local: {}, dummyjson: {} });
+    } else {
+      await assert.rejects(loadEnrichment(), {
+        code: failure === 'json' ? 'INVALID_JSON' : 'INVALID_DATA',
+      });
+    }
+    nestedContext.mock.timers.tick(10000);
+    assert.equal(enrichmentFetchMock.mock.calls[0].arguments[1].signal.aborted, false);
+    assert.equal(warning.mock.callCount(), failure === 'http' ? 1 : 0);
+  });
+});
+
+test('malformed JSON and invalid envelopes reject and permit explicit loader retry', async (context) => {
+  await runCases(context, [
+    'json', null, [], {}, { local: {}, dummyjson: [] },
+    { local: { P001: {} }, dummyjson: {} },
+    { local: {}, dummyjson: { ' 1': {} } },
+    { local: {}, dummyjson: {}, other: {} },
+  ], async (nestedContext, payload) => {
+    const {
+      createAPI, loadEnrichment, enrichmentFetchMock,
+    } = await createAdapters(nestedContext);
+    const warning = nestedContext.mock.method(console, 'warn', () => {});
+    enrichmentFetchMock.mock.mockImplementation(async () => (
+      payload === 'json' ? new Response('{invalid}') : { ok: true, json: async () => payload }
+    ));
+    const service = createAPI();
+    await assert.rejects(service.loadProducts(), {
+      code: payload === 'json' ? 'INVALID_JSON' : 'INVALID_DATA',
+    });
+    assert.equal(warning.mock.callCount(), 0);
+    enrichmentFetchMock.mock.mockImplementation(async () => ({
+      ok: true, json: async () => structuredClone(enrichmentRecords),
+    }));
+    assert.equal((await service.loadProducts())[0].subtitle, enrichmentRecords.dummyjson['1'].subtitle);
+    assert.equal(await loadEnrichment(), await loadEnrichment());
+    assert.equal(enrichmentFetchMock.mock.callCount(), 2);
+  });
+});
+
+test('invalid matched fields and provenance invalidate authored cache for explicit retry', async (context) => {
+  await runCases(context, [
+    { brand: 'Forbidden' }, { discountPercentage: 5 }, { highlights: [''] },
+    { warranty: '' }, { support: {} }, { media360: { frames: [] } },
+    { pdpContentProvenance: { kind: 'verified' } },
+    { pdpContentProvenance: { kind: ['provider'] } },
+  ], async (nestedContext, entry) => {
+    const { createAPI, enrichmentFetchMock } = await createAdapters(nestedContext);
+    enrichmentFetchMock.mock.mockImplementation(async () => ({
+      ok: true, json: async () => ({ local: {}, dummyjson: { 1: entry } }),
+    }));
+    const service = createAPI();
+    await assert.rejects(service.loadProducts(), { code: 'INVALID_DATA' });
+    enrichmentFetchMock.mock.mockImplementation(async () => ({
+      ok: true, json: async () => structuredClone(enrichmentRecords),
+    }));
+    assert.equal((await service.loadProducts())[0].badge, 'Demo selection');
+    assert.equal(enrichmentFetchMock.mock.callCount(), 2);
+  });
+});
+
+test('loaded enrichment matches exact IDs, ignores unknown entries and preserves provider values and order', async (context) => {
+  const records = [{
+    id: 1,
+    title: 'Provider',
+    brand: '',
+    description: '',
+    price: 0,
+    rating: 0,
+    stock: 0,
+    images: [],
+    reviews: [],
+    reviewCount: 0,
+    originalPrice: 0,
+    discountPercentage: 0,
+    sku: 'API SKU',
+    warrantyInformation: 'Provider warranty',
+  }, { id: 2, title: 'Unconfigured' }];
+  const {
+    createAPI, normalizer, enrichmentFetchMock,
+  } = await createAdapters(context, async () => responseFor(records));
+  enrichmentFetchMock.mock.mockImplementation(async () => ({
+    ok: true,
+    json: async () => ({
+      local: {},
+      dummyjson: {
+        1: {
+          subtitle: '',
+          badge: '',
+          highlights: [],
+          originalPrice: 100,
+          reviewCount: 5,
+          images: ['https://example.com/authored.png'],
+          reviews: [{ rating: 5, comment: 'Demonstration', demonstration: true }],
+          warranty: 'Authored demonstration warranty',
+          specifications: {
+            Added: 'Supplementary', SKU: 'Other', Warranty: 'Other', Last: 'Last',
+          },
+          specificationHighlightKeys: ['Added', 'SKU', 'missing'],
+        },
+        '01': { subtitle: 'Must not match' },
+        P001: { subtitle: 'Must not match' },
+        unknown: { forbidden: 'Ignored unknown ID' },
+      },
+    }),
+  }));
+  const products = await createAPI().loadProducts();
+  const canonical = normalizer.normalizeDummyJSONCatalogue({
+    products: records, total: records.length, skip: 0, limit: 0,
+  });
+  Object.entries(canonical[0]).filter(([field]) => field !== 'specifications')
+    .forEach(([field, value]) => assert.deepEqual(products[0][field], value));
+  assert.equal(products[0].subtitle, '');
+  assert.deepEqual(products[0].highlights, []);
+  assert.deepEqual(Object.entries(products[0].specifications), [
+    ['SKU', 'API SKU'], ['Warranty', 'Provider warranty'], ['Added', 'Supplementary'], ['Last', 'Last'],
+  ]);
+  assert.deepEqual(products[0].specificationHighlightKeys, ['Added', 'SKU']);
+  assert.deepEqual(products[1], canonical[1]);
+  assert.equal(products.length, 2);
+  assert(Object.isFrozen(products[0].specifications));
+  assert.throws(() => { products[0].specifications.Added = 'Mutation'; }, TypeError);
+});
+
+test('API failures reject promptly while a shared enrichment read remains pending', async (context) => {
+  const {
+    createAPI, loadEnrichment, fetchMock, enrichmentFetchMock,
+  } = await createAdapters(context, async () => ({ ok: false, status: 503 }));
+  let finish;
+  enrichmentFetchMock.mock.mockImplementation(() => new Promise((resolve) => {
+    finish = resolve;
+  }));
+  const service = createAPI();
+  await assert.rejects(service.loadProducts(), { code: 'HTTP_ERROR', status: 503 });
+  assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+  fetchMock.mock.mockImplementation(async () => responseFor());
+  const retry = service.loadProducts();
+  assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+  finish({ ok: true, json: async () => structuredClone(enrichmentRecords) });
+  assert.equal((await retry).length, 45);
+  await loadEnrichment();
+  assert.equal(fetchMock.mock.callCount(), 2);
+});
+
+test('enrichment timeout is independent of the completed API request and caches fallback', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const { createAPI, fetchMock, enrichmentFetchMock } = await createAdapters(context);
+  const warning = context.mock.method(console, 'warn', () => {});
+  let enrichmentSignal;
+  enrichmentFetchMock.mock.mockImplementation((url, { signal }) => {
+    enrichmentSignal = signal;
+    return new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    });
+  });
+  const service = createAPI();
+  const pending = service.loadProducts();
+  const apiSignal = fetchMock.mock.calls[0].arguments[1].signal;
+  await Promise.resolve();
+  await Promise.resolve();
+  context.mock.timers.tick(9999);
+  assert.equal(apiSignal.aborted, false);
+  assert.equal(enrichmentSignal.aborted, false);
+  context.mock.timers.tick(1);
+  const products = await pending;
+  assert.equal(apiSignal.aborted, false);
+  assert.equal(enrichmentSignal.aborted, true);
+  assert.equal('subtitle' in products[0], false);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.match(warning.mock.calls[0].arguments[0], /timeout/);
+  await createAPI().loadProducts();
+  assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+});
+
+test('enrichment body timeout falls back and successful reads clear their timer', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const { loadEnrichment, enrichmentFetchMock } = await createAdapters(context);
+  const warning = context.mock.method(console, 'warn', () => {});
+  let signal;
+  enrichmentFetchMock.mock.mockImplementation(async (url, options) => {
+    signal = options.signal;
+    return {
+      ok: true,
+      json: () => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      }),
+    };
+  });
+  const pending = loadEnrichment();
+  await Promise.resolve();
+  context.mock.timers.tick(10000);
+  assert.deepEqual(await pending, { local: {}, dummyjson: {} });
+  assert.equal(warning.mock.callCount(), 1);
+});
+
+test('successful enrichment and API normalization failures do not abort or discard the valid configuration', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const { createAPI, fetchMock, enrichmentFetchMock } = await createAdapters(context, async () => ({
+    ok: true, json: async () => ({}),
+  }));
+  const service = createAPI();
+  await assert.rejects(service.loadProducts(), { code: 'INVALID_DATA' });
+  context.mock.timers.tick(10000);
+  assert.equal(enrichmentFetchMock.mock.calls[0].arguments[1].signal.aborted, false);
+  fetchMock.mock.mockImplementation(async () => responseFor());
+  await service.loadProducts();
+  assert.equal(enrichmentFetchMock.mock.callCount(), 1);
+});
 
 test('imports and factory construction are request-free and expose only contract operations', async (context) => {
   const { createLocal, createAPI, fetchMock } = await createAdapters(context);
@@ -170,6 +701,45 @@ test('API requests the complete catalogue and normalizes every product including
   assert.equal(products[0].image, 'https://dummyjson.com/a.png');
   assert.equal(Object.isFrozen(products[0].specifications), true);
   assert.equal(Object.isFrozen(products), true);
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test('API enriches only configured IDs before caching without changing canonical fields or configuration', async (context) => {
+  const {
+    createAPI, normalizer, enrichment, fetchMock,
+  } = await createAdapters(context);
+  const originalConfiguration = structuredClone(enrichment);
+  const originalRecords = structuredClone(apiRecords);
+  const service = createAPI();
+  const products = await service.loadProducts();
+  const canonical = normalizer.normalizeDummyJSONCatalogue({
+    products: apiRecords, total: apiRecords.length, skip: 0, limit: 0,
+  });
+  assert.deepEqual(products[0], { ...canonical[0], ...enrichment.dummyjson['1'] });
+  assert.deepEqual(products.slice(1), canonical.slice(1));
+  Object.entries(canonical[0]).forEach(([field, value]) => {
+    assert.deepEqual(products[0][field], value);
+  });
+  assert.equal(await service.getProductById('1'), products[0]);
+  assert.equal(await service.loadProducts(), products);
+  assert.equal(Object.isFrozen(products[0].highlights), true);
+  assert.equal(Object.isFrozen(products[0].pdpContentProvenance), true);
+  assert.notEqual(products[0].highlights, enrichment.dummyjson['1'].highlights);
+  assert.deepEqual(enrichment, originalConfiguration);
+  assert.deepEqual(apiRecords, originalRecords);
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test('Local products with overlapping configured API IDs remain unenriched', async (context) => {
+  const records = [{
+    id: '1', name: 'Local overlap', price: 0, availability: false,
+  }];
+  const { createLocal, loader, fetchMock } = await createAdapters(context, async () => ({
+    ok: true, json: async () => structuredClone(records),
+  }));
+  const [product] = await createLocal().loadProducts();
+  assert.deepEqual(product, { ...records[0], sourceCurrency: 'USD' });
+  assert.deepEqual(await loader.loadProducts(), records);
   assert.equal(fetchMock.mock.callCount(), 1);
 });
 

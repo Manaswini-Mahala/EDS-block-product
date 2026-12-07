@@ -3,6 +3,7 @@
   --comparison-accent: var(--product-accent);
 
   min-width: 0;
+  padding-top: var(--product-space-l);
   color: var(--product-ink);
   font-size: var(--product-font-size);
   line-height: 1.4;
@@ -30,13 +31,18 @@
   white-space: nowrap;
 }
 
-.product-comparison :is(button, [tabindex]):focus-visible {
+.product-comparison [tabindex]:focus-visible {
   outline: var(--product-focus-ring);
   outline-offset: 3px;
 }
 
+.product-comparison .product-comparison-heading {
+  margin: 0;
+}
+
 .product-comparison .product-comparison-status {
-  margin-block: 16px;
+  margin: var(--product-space-xs) 0 var(--product-space-m);
+  color: var(--product-muted);
 }
 
 .product-comparison .product-comparison-feedback:empty {
@@ -45,6 +51,9 @@
 
 .product-comparison .product-comparison-content {
   min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
 }
 
 .product-comparison .product-comparison-identity {
@@ -96,91 +105,52 @@
 
 .product-comparison .product-comparison-remove {
   justify-self: start;
-  box-sizing: border-box;
-  min-height: var(--product-control-height);
-  max-width: 100%;
-  border: 1px solid var(--product-border);
-  border-radius: var(--product-control-radius);
-  padding: var(--product-space-xs) var(--product-space-s);
-  background: var(--product-surface);
-  color: var(--comparison-accent);
-  font: inherit;
-  white-space: normal;
-  cursor: pointer;
 }
 
-.product-comparison button:disabled {
-  border-color: var(--comparison-border);
-  background: var(--product-surface-soft);
-  color: var(--product-muted);
-  cursor: not-allowed;
-}
-
-.product-comparison button:not(:disabled):hover {
-  background: var(--product-surface-soft);
-}
-
-.product-comparison button:not(:disabled):active {
-  background: var(--product-accent-hover);
-  color: var(--product-surface);
-}
-
-.product-comparison .product-comparison-product {
-  margin-bottom: 32px;
-  border-top: 1px solid var(--comparison-border);
-  padding-top: 20px;
-}
-
-.product-comparison .product-comparison-attributes {
-  margin: 20px 0 0;
-}
-
-.product-comparison .product-comparison-attributes > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
-  gap: var(--product-space-m);
-  border-top: 1px solid var(--comparison-border);
-  padding-block: 12px;
-}
-
-.product-comparison .product-comparison-attributes dt {
-  font-weight: 600;
-}
-
-.product-comparison .product-comparison-attributes dd {
-  min-width: 0;
+.product-comparison .product-comparison-price {
   margin: 0;
-}
-
-.product-comparison [data-attribute='price'] :is(td, dd) {
   color: var(--comparison-accent);
-  font-size: 22px;
-  font-weight: 700;
+  font-size: var(--ds-font-size-price-card);
+  font-weight: var(--ds-font-weight-bold);
 }
 
-@media (width >= 900px) {
-  .product-comparison .product-comparison-table {
-    width: 100%;
-    border-collapse: collapse;
-    table-layout: fixed;
-  }
+.product-comparison .product-comparison-table {
+  width: 100%;
+  min-width: calc(var(--comparison-products, 1) * 220px);
+  border-collapse: collapse;
+  table-layout: fixed;
+}
 
-  .product-comparison .product-comparison-table :is(th, td) {
-    border-bottom: 1px solid var(--comparison-border);
-    padding: var(--product-space-m);
-    text-align: left;
-    vertical-align: top;
-  }
+.product-comparison .product-comparison-table :is(th, td) {
+  border-bottom: 1px solid var(--comparison-border);
+  padding: var(--product-space-m);
+  text-align: left;
+  vertical-align: top;
+}
 
-  .product-comparison .product-comparison-table tbody th {
-    font-weight: 600;
-  }
+.product-comparison .product-comparison-table tbody th {
+  font-weight: var(--ds-font-weight-semibold);
+}
 
-  .product-comparison .product-comparison-table thead th:first-child {
-    width: 18%;
-  }
+.product-comparison .product-comparison-table .product-comparison-section th {
+  background: var(--product-surface-selected);
+  font-size: var(--ds-font-size-product-description);
+  font-weight: var(--ds-font-weight-bold);
+}
 
-  .product-comparison .product-comparison-table tbody tr:nth-child(even) {
-    background: var(--product-surface-soft);
-  }
+.product-comparison .product-comparison-table .product-comparison-label th {
+  background: var(--ds-color-surface-subtle);
+  color: var(--product-muted);
+  padding-block: var(--product-space-xs);
+}
+
+.product-comparison .product-comparison-sticky-label {
+  position: sticky;
+  left: var(--product-space-m);
+  display: inline-block;
+  max-width: min(100%, calc(100vw - 2 * var(--ds-gutter-mobile) - 2 * var(--product-space-m)));
+}
+
+.product-comparison .product-comparison-content:empty {
+  display: none;
 }

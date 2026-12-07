@@ -1,5 +1,6 @@
 import type { ExchangeRate, Money, CurrencyCode, ProductPricingSnapshot } from './currency';
 import type { CatalogueProduct, Product } from './product';
+import type { PersistedCommerce } from './commerce';
 
 export interface ServiceFailure {
   readonly code: string;
@@ -27,4 +28,17 @@ export interface ProductPricingServiceContract {
   getSnapshot(): ProductPricingSnapshot;
   formatPrice(id: string, locale?: string): string | null;
   formatUsd(amount: number, locale?: string): string | null;
+}
+
+export type CommercePersistenceFailure = 'invalid-data' | 'storage-unavailable' | 'storage-error';
+
+export type CommerceReadResult =
+  | { readonly status: 'success'; readonly data: PersistedCommerce }
+  | { readonly status: 'empty' | CommercePersistenceFailure; readonly data: null };
+
+export type CommerceWriteResult = { readonly status: 'success' | CommercePersistenceFailure };
+
+export interface CommercePersistenceServiceContract {
+  read(source: PersistedCommerce['source']): CommerceReadResult;
+  write(source: PersistedCommerce['source'], data: PersistedCommerce): CommerceWriteResult;
 }

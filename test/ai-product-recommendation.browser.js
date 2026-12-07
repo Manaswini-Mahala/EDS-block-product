@@ -143,6 +143,13 @@ const tests = [
     equal(button.type, 'button');
     equal(button.getAttribute('aria-disabled'), 'true');
     assert(!button.disabled);
+    const style = getComputedStyle(button);
+    equal(style.fontSize, '14px');
+    equal(style.fontWeight, '600');
+    equal(style.paddingTop, '8px');
+    equal(style.paddingRight, '12px');
+    equal(style.borderRadius, '6px');
+    equal(style.cursor, 'not-allowed');
     input.focus();
     assert(document.activeElement === input);
     button.focus();

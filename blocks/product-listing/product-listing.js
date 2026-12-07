@@ -1,8 +1,9 @@
 import {
-  getState, initialize, setComparisonSelected, setSort, subscribe,
+  getState, getProductSourceSelection, initialize, setComparisonSelected, setSort, subscribe,
 } from '../../scripts/state/app-state.js';
 import { selectProducts } from '../../scripts/selectors/product-selectors.js';
 import { createPriceFormatter, registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
+import { buildProductUrl } from '../../scripts/utils/product-navigation.js';
 
 const instances = new WeakMap();
 const catalogueUrl = new URL('../../data/products.json', import.meta.url);
@@ -24,7 +25,7 @@ function element(tag, className, text) {
 function priceFormatter(block) {
   let currency = '';
   let group = 'default';
-  let pageSize = 3;
+  let pageSize = 6;
   let headingText = '';
   let descriptionText = '';
   [...block.children].forEach((row) => {
@@ -42,7 +43,7 @@ function priceFormatter(block) {
       && row.children[0].textContent.trim().toLowerCase() === 'products per page') {
       const value = row.children[1].textContent.trim();
       const parsed = Number(value);
-      pageSize = /^\d+$/.test(value) && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 3;
+      pageSize = /^\d+$/.test(value) && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 6;
       row.remove();
       return;
     }
@@ -86,7 +87,11 @@ function productRow(product, headingTag, onComparison) {
   const content = element('div', 'product-listing-content');
   const details = [product.brand, product.category].filter((value) => value?.trim());
   if (details.length) content.append(element('p', 'product-listing-meta', details.join(' / ')));
-  content.append(element(headingTag, 'product-listing-name', product.name));
+  const name = element(headingTag, 'product-listing-name');
+  const link = element('a', 'product-listing-link', product.name);
+  link.href = buildProductUrl(product.id, getProductSourceSelection().source);
+  name.append(link);
+  content.append(name);
   const price = element('p', 'product-listing-price', Number.isFinite(product.price)
     ? 'Loading price...' : 'Price unavailable');
   content.append(price);
@@ -155,7 +160,9 @@ export default function decorate(block) {
     option.value = value;
     sort.append(option);
   });
-  sortLabel.append(sort);
+  const sortControl = element('span', 'product-listing-sort-control');
+  sortControl.append(sort);
+  sortLabel.append(sortControl);
   const views = element('div', 'product-listing-views');
   views.setAttribute('role', 'group');
   views.setAttribute('aria-label', 'Product display');
@@ -173,6 +180,37 @@ export default function decorate(block) {
     return button;
   });
   toolbar.append(count, sortLabel, views);
+  const mobileActions = element('div', 'product-listing-mobile-actions');
+  mobileActions.hidden = true;
+  const filterAction = element('button', 'product-listing-filter-action', 'Filter');
+  filterAction.type = 'button';
+  filterAction.disabled = true;
+  filterAction.setAttribute('aria-haspopup', 'dialog');
+  mobileActions.append(filterAction);
+  const desktop = window.matchMedia('(min-width: 900px)');
+  let pairedFilter = null;
+
+  function responsiveActions() {
+    const mobile = !desktop.matches && Boolean(pairedFilter);
+    mobileActions.hidden = !mobile;
+    if (mobile) mobileActions.prepend(sortLabel);
+    else toolbar.insertBefore(sortLabel, views);
+    sortLabel.firstChild.textContent = mobile ? 'Sort' : 'Sort by';
+  }
+
+  function filterStatus(event) {
+    const { count: selected, available, dialogId } = event.detail;
+    filterAction.textContent = selected ? `Filter (${selected})` : 'Filter';
+    filterAction.disabled = !available;
+    filterAction.setAttribute('aria-controls', dialogId);
+  }
+
+  function requestFilter(action) {
+    pairedFilter?.dispatchEvent(new CustomEvent('discovery-filter-request', {
+      detail: { listing: block, trigger: filterAction, action },
+    }));
+  }
+  filterAction.addEventListener('click', () => requestFilter('open'));
   const status = element('p', 'product-listing-status');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
@@ -189,7 +227,9 @@ export default function decorate(block) {
   pagination.setAttribute('aria-label', 'Product pages');
   pagination.hidden = true;
   block.dataset.view = 'grid';
-  block.replaceChildren(authored, toolbar, status, feedback, retry, list, pagination);
+  block.replaceChildren(...[
+    authored, toolbar, status, feedback, retry, list, pagination, mobileActions,
+  ]);
   let previousIds = [];
   let currentPage = 1;
   let previousCriteria = '';
@@ -286,7 +326,7 @@ export default function decorate(block) {
       list.replaceChildren(...ids.map((id) => rows.get(id).row));
       list.scrollLeft = 0;
       if (focusedId) {
-        if (ids.includes(focusedId)) rows.get(focusedId).checkbox.focus();
+        if (ids.includes(focusedId)) active.focus();
         else sort.focus();
       }
       previousIds = ids;
@@ -330,6 +370,13 @@ export default function decorate(block) {
       group,
       formatter,
       onContext: (context) => {
+        if (pairedFilter !== context.filter) {
+          pairedFilter?.removeEventListener('discovery-filter-status', filterStatus);
+          pairedFilter = context.filter;
+          pairedFilter?.addEventListener('discovery-filter-status', filterStatus);
+        }
+        responsiveActions();
+        requestFilter('status');
         feedback.textContent = context.warning;
         if (pricing === context.pricing) return;
         unsubscribePricing?.();
@@ -337,6 +384,10 @@ export default function decorate(block) {
         unsubscribePricing = pricing.subscribe(updatePrices);
       },
       onDisconnect: () => {
+        pairedFilter?.removeEventListener('discovery-filter-status', filterStatus);
+        pairedFilter = null;
+        responsiveActions();
+        desktop.removeEventListener('change', responsiveActions);
         unsubscribe?.();
         unsubscribe = null;
         unsubscribePricing?.();
@@ -344,6 +395,7 @@ export default function decorate(block) {
         pricing = null;
       },
     });
+    desktop.addEventListener('change', responsiveActions);
     start();
   }
   instances.set(block, {

@@ -1,0 +1,91 @@
+{
+  "local": {},
+  "dummyjson": {
+    "1": {
+      "subtitle": "Demonstration merchandising content",
+      "badge": "Demo selection",
+      "highlights": [
+        "Sample presentation content; not a verified product claim."
+      ],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "Storefront example configuration"
+      }
+    },
+    "78": {
+      "specifications": { "processor": "M1 Pro", "display": "Retina display" },
+      "specificationHighlightKeys": ["processor", "display"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "M1 Pro" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "Retina display" }
+      ],
+      "highlights": ["Powerful and sleek design", "Space Grey finish", "Sample feature: creative workflows"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 78 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      }
+    },
+    "79": {
+      "specifications": { "display": "Dual screens" },
+      "specificationHighlightKeys": ["display"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "1 TB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "Dual screens" }
+      ],
+      "highlights": ["Productivity for creative professionals", "Versatile creative workflows", "Sample feature: a dedicated creative workspace"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 79 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      }
+    },
+    "80": {
+      "specifications": { "display": "High-resolution touchscreen" },
+      "specificationHighlightKeys": ["display"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "Touchscreen" }
+      ],
+      "highlights": ["Slim and stylish design", "For users on the go", "Sample feature: mobile productivity"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 80 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      }
+    },
+    "81": {
+      "specifications": { "form factor": "2-in-1 convertible", "hinge": "Flexible hinge" },
+      "specificationHighlightKeys": ["form factor", "hinge"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "13.9-inch FHD" }
+      ],
+      "highlights": ["Laptop and tablet modes", "Versatile and portable design", "Sample feature: adaptable everyday workflows"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 81 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      }
+    },
+    "82": {
+      "specifications": { "display": "InfinityEdge" },
+      "specificationHighlightKeys": ["display"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "InfinityEdge" }
+      ],
+      "highlights": ["Compact design", "Performance for varied tasks", "Sample feature: a portable work setup"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 82 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      }
+    }
+  }
+}

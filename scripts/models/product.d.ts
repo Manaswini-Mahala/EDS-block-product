@@ -1,6 +1,72 @@
 import type { CurrencyCode } from './currency';
 
-export interface CatalogueProduct {
+export interface ProductReview {
+  readonly rating: number;
+  readonly comment: string;
+  readonly author?: string;
+  readonly date?: string;
+  readonly demonstration?: boolean;
+}
+
+export interface ProductQuestion {
+  readonly question: string;
+  readonly answer?: string;
+  readonly demonstration?: boolean;
+}
+
+export interface ProductSupportLink {
+  readonly label: string;
+  readonly url: string;
+}
+
+export interface ProductSpecificationHighlight {
+  readonly key: string;
+  readonly icon: 'cpu' | 'memory' | 'hard-drive' | 'monitor' | 'laptop'
+    | 'battery' | 'shield-check' | 'information';
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface ProductPdpFields {
+  readonly subtitle?: string;
+  readonly badge?: string;
+  readonly highlights?: readonly string[];
+  readonly images?: readonly string[];
+  readonly media360?: { readonly frames: readonly string[] };
+  readonly reviewCount?: number;
+  readonly originalPrice?: number;
+  readonly discountPercentage?: number;
+  readonly specificationHighlightKeys?: readonly string[];
+  readonly specificationHighlights?: readonly ProductSpecificationHighlight[];
+  readonly delivery?: { readonly text: string };
+  readonly warranty?: string;
+  readonly returnPolicy?: string;
+  readonly reviews?: readonly ProductReview[];
+  readonly qAndA?: readonly ProductQuestion[];
+  readonly support?: {
+    readonly text?: string;
+    readonly links?: readonly ProductSupportLink[];
+  };
+  readonly relatedProductIds?: readonly string[];
+  readonly pdpContentProvenance?: {
+    readonly kind: 'demonstration' | 'provider';
+    readonly source?: string;
+  };
+}
+
+type NullablePdpFields = {
+  readonly [Key in keyof ProductPdpFields]?: ProductPdpFields[Key] | null;
+};
+
+export type ProductEnrichment = Omit<ProductPdpFields, 'discountPercentage'> & {
+  readonly specifications?: Readonly<Record<string, string>>;
+};
+
+export type ProductEnrichmentConfiguration = Readonly<Record<
+  'local' | 'dummyjson', Readonly<Record<string, ProductEnrichment>>
+>>;
+
+export interface CatalogueProduct extends NullablePdpFields {
   readonly id: string;
   readonly name: string;
   readonly brand?: string | null;
@@ -13,7 +79,7 @@ export interface CatalogueProduct {
   readonly specifications?: Readonly<Record<string, string>> | null;
 }
 
-export interface Product {
+export interface Product extends ProductPdpFields {
   readonly id: string;
   readonly name: string;
   readonly sourceCurrency: CurrencyCode;
@@ -21,11 +87,9 @@ export interface Product {
   readonly category?: string;
   readonly description?: string;
   readonly image?: string;
-  readonly images?: readonly string[];
   readonly price?: number;
   readonly rating?: number;
   readonly stock?: number;
-  readonly discountPercentage?: number;
   readonly availability?: boolean;
   readonly specifications?: Readonly<Record<string, string>>;
 }
@@ -47,6 +111,15 @@ export interface DummyJSONProduct {
   readonly shippingInformation?: string | null;
   readonly returnPolicy?: string | null;
   readonly minimumOrderQuantity?: number | null;
+  readonly reviewCount?: number | null;
+  readonly originalPrice?: number | null;
+  readonly specificationHighlights?: readonly ProductSpecificationHighlight[] | null;
+  readonly reviews?: readonly {
+    readonly rating?: number | null;
+    readonly comment?: string | null;
+    readonly reviewerName?: string | null;
+    readonly date?: string | null;
+  }[] | null;
 }
 
 export interface DummyJSONResponse {

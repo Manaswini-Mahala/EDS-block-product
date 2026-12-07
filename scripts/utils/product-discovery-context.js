@@ -1,7 +1,10 @@
 import * as store from '../state/app-state.js';
 import createProductPricingService from '../services/product-pricing-service.js';
+import createProductDetailContext from './product-detail-context.js';
+import readProductSource from '../config/product-source.js';
 
 const sections = new WeakMap();
+const detailContexts = new WeakMap();
 const registrations = new Set();
 const blocks = new WeakMap();
 let observer;
@@ -24,6 +27,22 @@ function contextFor(section, group) {
     });
   }
   return groups.get(group);
+}
+
+export function getDiscoveryPricing(section = document, group = 'default') {
+  return contextFor(section, group.trim() || 'default').pricing;
+}
+
+export function getProductDetailContext(doc = document) {
+  if (!detailContexts.has(doc)) {
+    detailContexts.set(doc, createProductDetailContext({
+      store,
+      pricing: getDiscoveryPricing(doc),
+      url: doc.location.href,
+      readSource: () => readProductSource(doc),
+    }));
+  }
+  return detailContexts.get(doc);
 }
 
 function restoreLayout(context) {
