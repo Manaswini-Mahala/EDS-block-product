@@ -2,8 +2,10 @@ import * as store from '../state/app-state.js';
 import createProductPricingService from '../services/product-pricing-service.js';
 import createProductDetailContext from './product-detail-context.js';
 import readProductSource from '../config/product-source.js';
+import createProductCurrencyLoader, { parseHomepageCurrency } from '../config/product-currency.js';
 
 const sections = new WeakMap();
+const documentPricing = new WeakMap();
 const detailContexts = new WeakMap();
 const registrations = new Set();
 const blocks = new WeakMap();
@@ -18,19 +20,31 @@ export function createPriceFormatter(currency = '') {
   }
 }
 
+export function getDiscoveryPricing(section = document) {
+  const doc = section.ownerDocument || section;
+  if (!documentPricing.has(doc)) {
+    documentPricing.set(doc, createProductPricingService({
+      store,
+      lifecycle: doc,
+      loadCurrency: createProductCurrencyLoader({
+        origin: () => doc.location.origin,
+        fetchImpl: (...args) => doc.defaultView.fetch(...args),
+        parse: (html) => parseHomepageCurrency(html, doc),
+      }),
+    }));
+  }
+  return documentPricing.get(doc);
+}
+
 function contextFor(section, group) {
   if (!sections.has(section)) sections.set(section, new Map());
   const groups = sections.get(section);
   if (!groups.has(group)) {
     groups.set(group, {
-      entries: new Set(), section, pricing: createProductPricingService({ store }),
+      entries: new Set(), section, pricing: getDiscoveryPricing(section),
     });
   }
   return groups.get(group);
-}
-
-export function getDiscoveryPricing(section = document, group = 'default') {
-  return contextFor(section, group.trim() || 'default').pricing;
 }
 
 export function getProductDetailContext(doc = document) {
@@ -97,8 +111,6 @@ function notify(context) {
   const filters = entries.filter((entry) => entry.options.role === 'filter');
   const ambiguous = listings.length > 1 || filters.length > 1;
   const paired = listings.length === 1 && filters.length === 1;
-  context.pricing.setAuthoredCurrency(listings.length === 1
-    ? listings[0].options.formatter?.resolvedOptions().currency ?? null : null);
   const snapshot = {
     pricing: context.pricing,
     listingFormatter: listings.length === 1 ? listings[0].options.formatter : null,

@@ -85,6 +85,9 @@ async function setup(options = {}) {
     unexpected: [],
     mode: options.mode || 'success',
     rateMode: options.rateMode || 'success',
+    configurationCalls: 0,
+    currency: options.homeCurrency ?? options.currency ?? 'USD',
+    configurationMode: options.configurationMode || 'success',
     active: 0,
     publications: 0,
     observes: 0,
@@ -116,6 +119,16 @@ async function setup(options = {}) {
   if (!options.live) {
     window.fetch = async (input) => {
       const url = new URL(input, window.location.href);
+      if (url.pathname === '/index.plain.html' && url.origin === window.location.origin) {
+        control.configurationCalls += 1;
+        if (control.configurationMode === 'error') throw new Error('Configuration unavailable');
+        const row = `<div><div>Currency</div><div>${control.currency}</div></div>`;
+        return {
+          ok: true,
+          headers: new Headers({ 'content-type': 'text/html', 'cache-control': 'max-age=3600' }),
+          text: async () => options.homeMarkup ?? `<div class="product-listing">${row}</div>`,
+        };
+      }
       if (url.href === enrichmentUrl && source === 'dummyjson') {
         control.enrichmentCalls += 1;
         assert(control.enrichmentCalls === 1, 'Only one enrichment read per fixture');
@@ -167,6 +180,10 @@ async function setup(options = {}) {
   };
   const store = await import('../scripts/state/app-state.js');
   const owner = await import('../scripts/utils/product-discovery-context.js');
+  control.setHomepageCurrency = (currency) => {
+    control.currency = currency;
+    owner.getDiscoveryPricing().refresh();
+  };
   const context = owner.getProductDetailContext();
   if (options.live) window.history.replaceState(null, '', fixtureUrl);
   const { subscribe } = context;
@@ -537,7 +554,7 @@ async function run() {
         assert([...features.querySelectorAll('svg')].every((icon) => icon.dataset.icon === 'check'));
         const summaries = fixture.information.querySelector('.product-information-summaries');
         assert(summaries.nextElementSibling === features);
-        assert(summaries.previousElementSibling.className === 'product-information-discount');
+        assert(summaries.previousElementSibling.className === 'product-information-price-notice');
       },
     );
     await test(
@@ -562,17 +579,29 @@ async function run() {
     );
     await test(
       `Information: ${source} supplied identity, zero rating/count and limited highlights`,
-      informationOptions(merchandising, { rating: 0, reviewCount: 0, originalPrice: 20 }),
+      informationOptions(merchandising, {
+        rating: 0, reviewCount: 0, originalPrice: 20, discountPercentage: 50,
+      }),
       async (fixture) => {
         await priced(fixture);
         const find = (name) => fixture.information.querySelector(`.product-information-${name}`);
         assert(find('badge').textContent === merchandising.badge && !find('badge').hidden);
         assert(find('subtitle').textContent === merchandising.subtitle && !find('subtitle').hidden);
-        assert(find('rating').textContent === 'Rating 0 out of 5' && !find('rating').hidden);
+        assert(find('rating').textContent === '0' && !find('rating').hidden);
+        assert(find('rating').getAttribute('aria-label') === 'Rating 0 out of 5');
+        assert(find('rating').getAttribute('role') === 'img');
+        assert(find('rating-separator').getAttribute('aria-hidden') === 'true');
+        assert(find('rating').nextElementSibling === find('rating-separator'));
+        assert(find('rating-separator').nextElementSibling === find('review-action'));
+        const win = fixture.information.ownerDocument.defaultView;
+        assert(win.getComputedStyle(find('rating')).color === 'rgb(133, 0, 223)');
+        assert(win.getComputedStyle(find('rating'), '::before').backgroundColor === 'rgb(133, 0, 223)');
         assert(find('review-count').textContent === 'Review count: 0');
         assert(!find('review-count').hidden && find('demonstration').hidden);
         assert(!find('comparison').hidden && find('original-price').textContent === '$20.00');
-        assert(find('original-price').tagName === 'DEL' && find('savings').textContent === 'Save $10.00');
+        assert(find('original-price').tagName === 'DEL' && find('savings').textContent === 'You save $10.00');
+        assert(find('discount').textContent === '50% OFF');
+        assert(win.getComputedStyle(find('discount')).color === 'rgb(147, 54, 44)');
         assert([...find('summaries').querySelectorAll('dt')].map((node) => node.textContent)
           .join(',') === 'Second,First,Third,Fourth');
         assert(find('features').children.length === 3);
@@ -607,14 +636,56 @@ async function run() {
       informationOptions({}, { discountPercentage: 15 }),
       async (fixture) => {
         await priced(fixture);
-        for (const name of ['badge', 'subtitle', 'rating', 'review-count', 'comparison',
+        for (const name of ['badge', 'subtitle', 'rating', 'rating-separator', 'review-count', 'comparison',
           'summaries', 'features', 'demonstration']) {
           assert(fixture.information.querySelector(`.product-information-${name}`).hidden, name);
         }
         assert(fixture.information.querySelector('.product-information-original-price')
           .textContent === '', 'Discount percentage must not reconstruct an original price');
+        const discount = fixture.information.querySelector('.product-information-discount');
+        assert(!discount.hidden && discount.textContent === '15% OFF');
       },
     );
+    await test(`Information: ${source} supplied percentage sits beside price without an original`, {
+      ...informationOptions({}, { discountPercentage: 12.06 }), visible: true,
+    }, async (fixture, win) => {
+      await priced(fixture);
+      const price = fixture.information.querySelector('.product-information-price');
+      const discount = fixture.information.querySelector('.product-information-discount');
+      assert(price.nextElementSibling === discount && price.parentElement.className
+        === 'product-information-price-row');
+      assert(!discount.hidden && discount.textContent === '12.06% OFF');
+      assert(win.getComputedStyle(discount).color === 'rgb(147, 54, 44)');
+      assert(fixture.store.getState().products[0].discountPercentage === 12.06);
+      assert(fixture.store.getState().products[0].originalPrice === undefined);
+      assert(fixture.owner.getDiscoveryPricing().formatComparison(id) === null);
+      assert(fixture.information.querySelector('.product-information-comparison').hidden);
+      for (const width of [320, 768, 1280]) {
+        win.frameElement.style.width = `${width}px`;
+        await waitFor(() => win.innerWidth === width);
+        const priceBox = price.getBoundingClientRect();
+        const discountBox = discount.getBoundingClientRect();
+        assert(discountBox.left >= priceBox.right, 'Discount follows the price on the same row');
+        assert(discountBox.top < priceBox.bottom && discountBox.bottom > priceBox.top);
+        assert(win.document.documentElement.scrollWidth <= win.innerWidth);
+      }
+    });
+    for (const [label, discountPercentage, rejectedLocal] of [
+      ['missing', undefined, false], ['null', null, false], ['zero', 0, false],
+      ['negative', -1, true], ['string', '12.06', true], ['NaN', NaN, true],
+      ['infinite', Infinity, true], ['100', 100, false], ['above 100', 101, true],
+    ]) {
+      await test(
+        `Information: ${source} hides ${label} supplied percentage`,
+        informationOptions({}, { discountPercentage }),
+        async (fixture) => {
+          const expected = source === 'local' && rejectedLocal ? 'loading-error' : 'ready';
+          await waitFor(() => fixture.information.dataset.productStatus === expected);
+          const discount = fixture.information.querySelector('.product-information-discount');
+          assert(discount.hidden && discount.textContent === '');
+        },
+      );
+    }
     await test(
       `Information: ${source} demonstration claims are disclosed, never genuine comparisons`,
       informationOptions({
@@ -630,6 +701,59 @@ async function run() {
         assert(fixture.information.querySelector('.product-information-comparison').hidden);
       },
     );
+    for (const [currency, current, previous] of [
+      ['INR', '\u20b9900.00', '\u20b91,800.00'],
+      ['EUR', '\u20ac9.00', '\u20ac18.00'],
+      ['GBP', '\u00a37.50', '\u00a315.00'],
+    ]) {
+      await test(`Information: ${source} homepage ${currency} comparison ignores saved preference`, {
+        ...informationOptions({}, { rating: 4.5, originalPrice: 20, discountPercentage: 50 }),
+        homeCurrency: currency,
+        savedCommerce: [['product-discovery.currency', 'USD']],
+      }, async (fixture) => {
+        await priced(fixture);
+        const find = (name) => fixture.information.querySelector(`.product-information-${name}`);
+        assert(priceText(fixture) === current);
+        assert(find('original-price').textContent === previous);
+        assert(find('savings').textContent === `You save ${current}`);
+        assert(find('discount').textContent === '50% OFF');
+        assert(find('rating').textContent === '4.5');
+        assert(find('rating').getAttribute('aria-label') === 'Rating 4.5 out of 5');
+        assert(fixture.store.getState().selectedCurrency === 'USD');
+        assert(fixture.store.getState().products[0].price === 10);
+        assert(fixture.control.calls === 1 && fixture.control.configurationCalls === 1);
+      });
+    }
+    for (const providerOriginal of (source === 'local' ? [20] : [undefined, 20])) {
+      await test(`Information: ${source} trusted original ${providerOriginal === undefined ? 'from enrichment' : 'from catalogue'} reaches shared INR pricing`, {
+        source,
+        blocks: ['product-information'],
+        homeCurrency: 'INR',
+        products: [sample(source, { originalPrice: providerOriginal, discountPercentage: 50 })],
+        enrichment: {
+          [id]: {
+            originalPrice: providerOriginal === undefined ? 20 : 30,
+            pdpContentProvenance: { kind: 'provider', source: 'Curated pricing test fixture' },
+          },
+        },
+      }, async (fixture) => {
+        await priced(fixture);
+        const normalized = fixture.store.getState().products[0];
+        const pricing = fixture.owner.getDiscoveryPricing();
+        const find = (name) => fixture.information.querySelector(`.product-information-${name}`);
+        assert(normalized.id === id && normalized.sourceCurrency === 'USD');
+        assert(normalized.price === 10 && normalized.originalPrice === 20);
+        assert(normalized.discountPercentage === 50);
+        assert(pricing.getSnapshot().comparisons[id].percentage === 50);
+        assert(priceText(fixture) === '\u20b9900.00');
+        assert(!find('comparison').hidden && find('original-price').tagName === 'DEL');
+        assert(find('original-price').textContent === '\u20b91,800.00');
+        assert(find('savings').textContent === 'You save \u20b9900.00');
+        assert(!find('discount').hidden && find('discount').textContent === '50% OFF');
+        assert(fixture.control.calls === 1 && fixture.control.configurationCalls === 1);
+        assert(fixture.control.enrichmentCalls === (source === 'dummyjson' ? 1 : 0));
+      });
+    }
     for (const scenario of ['equal', 'zero', 'pending', 'failure', 'fallback', 'unavailable']) {
       await test(`Information: ${source} ${scenario} original-price comparison`, {
         ...informationOptions({}, {
@@ -651,16 +775,18 @@ async function run() {
           fixture.control.finishRates();
         }
         await priced(fixture);
-        assert(comparison.hidden === ['equal', 'pending', 'failure', 'unavailable'].includes(scenario));
+        assert(comparison.hidden === ['equal', 'failure', 'fallback', 'unavailable'].includes(scenario));
         if (scenario === 'zero') {
           assert(priceText(fixture) === '$0.00');
           assert(fixture.information.querySelector('.product-information-savings')
-            .textContent === 'Save $20.00');
+            .textContent === 'You save $20.00');
+          assert(fixture.information.querySelector('.product-information-discount').hidden);
         }
         if (scenario === 'fallback') {
-          assert(!fixture.information.querySelector('.product-information-price-notice').hidden);
+          assert(fixture.information.querySelector('.product-information-price-notice').hidden);
           assert(fixture.information.querySelector('.product-information-original-price')
-            .textContent === '$20.00');
+            .textContent === '');
+          assert(priceText(fixture) === 'Price unavailable');
         }
       });
     }
@@ -687,11 +813,16 @@ async function run() {
       observer.disconnect();
       fixture.store.setCurrency('EUR');
       const pricing = fixture.owner.getDiscoveryPricing();
+      assert(pricing.getSnapshot().targetCurrency === 'USD');
+      fixture.control.setHomepageCurrency('EUR');
+      assert(original.textContent === '');
+      assert(first.querySelector('.product-information-discount').hidden);
       await waitFor(() => pricing.getSnapshot().status === 'ready'
         && pricing.getSnapshot().targetCurrency === 'EUR');
-      assert(first.querySelector('.product-information-comparison').hidden);
-      assert(original.textContent === '' && win.document.activeElement === review);
-      fixture.store.setCurrency('USD');
+      assert(!first.querySelector('.product-information-comparison').hidden);
+      assert(original.textContent === '\u20ac18.00' && win.document.activeElement === review);
+      assert(first.querySelector('.product-information-savings').textContent === 'You save \u20ac9.00');
+      fixture.control.setHomepageCurrency('USD');
       await waitFor(() => original.textContent === '$20.00');
       assert(nodes.every((node) => first.contains(node)) && win.document.activeElement === review);
       fixture.redecorate(first);
@@ -700,13 +831,14 @@ async function run() {
       first.remove();
       await waitFor(() => fixture.control.active === 1);
       const markup = first.innerHTML;
-      fixture.store.setCurrency('GBP');
+      fixture.control.setHomepageCurrency('GBP');
       await waitFor(() => pricing.getSnapshot().status === 'ready'
         && pricing.getSnapshot().targetCurrency === 'GBP');
       assert(first.innerHTML === markup);
       win.document.getElementById('fixture').append(first);
       fixture.redecorate(first);
-      assert(fixture.control.active === 2 && first.querySelector('.product-information-comparison').hidden);
+      assert(fixture.control.active === 2 && !first.querySelector('.product-information-comparison').hidden);
+      assert(original.textContent === '\u00a315.00');
       assert(fixture.control.calls === 1);
     });
     await test(`Information: ${source} supplied long text is safe and responsive`, {
@@ -805,6 +937,16 @@ async function run() {
           win.frameElement.style.width = `${width}px`;
           await waitFor(() => win.innerWidth === width);
           await win.document.fonts.ready;
+          if (fixture.related) {
+            await waitFor(() => {
+              const rows = [...fixture.related.querySelectorAll('li')];
+              const visible = rows.filter((row) => !row.inert);
+              const list = fixture.related.querySelector('ul').getBoundingClientRect();
+              return visible.length === Math.min(rows.length, width < 600 ? 1 : 2)
+                && (!visible.length || Math.abs(visible[0].getBoundingClientRect().left
+                  - list.left) < 2);
+            });
+          }
           assert(
             win.document.documentElement.scrollWidth <= win.innerWidth,
             `${width}px: no page overflow`,
@@ -859,7 +1001,8 @@ async function run() {
             }
           }
           const controls = [...root.querySelectorAll('button, input, a')]
-            .filter((node) => node.getClientRects().length && !node.disabled);
+            .filter((node) => node.getClientRects().length && !node.disabled
+              && !node.closest('[inert]'));
           controls.forEach((control) => {
             assert(bounds(control).left >= 0 && bounds(control).right <= width + 1);
           });
@@ -963,18 +1106,17 @@ async function run() {
           fixture.control.finishRates();
           await priced(fixture);
           assert(drain().some((mutation) => mutation.target === price));
-          assert(price.textContent === fixture.owner.getDiscoveryPricing().formatPrice(id, 'en'));
-          assert(notice.textContent === (rateMode === 'error'
-            ? 'Prices shown in USD instead of EUR.' : ''));
+          assert(price.textContent === (rateMode === 'error' ? 'Price unavailable'
+            : fixture.owner.getDiscoveryPricing().formatPrice(id, 'en')));
+          assert(notice.textContent === '');
           const noticeNode = notice.firstChild;
           commerceStable(false);
-          fixture.store.setCurrency('USD');
+          fixture.control.setHomepageCurrency('USD');
           await priced(fixture);
           const changes = drain();
           assert(changes.some((mutation) => mutation.target === price));
           if (rateMode === 'error') {
-            assert(changes.some((mutation) => mutation.target === notice));
-            assert(notice.firstChild !== noticeNode);
+            assert(notice.firstChild === noticeNode);
           }
           assert(notice.hidden && notice.textContent === '');
           assert(price.textContent === fixture.owner.getDiscoveryPricing().formatPrice(id, 'en'));
@@ -1089,11 +1231,12 @@ async function run() {
       assert(fixture.control.rateCalls === 1);
     });
     // eslint-disable-next-line no-await-in-loop
-    await test(`${source}: truthful USD fallback`, { source, currency: 'EUR', rateMode: 'error' }, async (fixture) => {
+    await test(`${source}: rate failure never substitutes USD prices`, { source, currency: 'EUR', rateMode: 'error' }, async (fixture) => {
       await priced(fixture);
-      assert(priceText(fixture) === fixture.owner.getDiscoveryPricing().formatPrice(id, 'en'));
+      assert(priceText(fixture) === 'Price unavailable');
+      assert(fixture.owner.getDiscoveryPricing().formatPrice(id, 'en') === null);
       assert(fixture.information.querySelector('.product-information-price-notice').textContent
-            === 'Prices shown in USD instead of EUR.');
+            === '');
       assert(fixture.store.getState().selectedCurrency === 'EUR');
     });
     // eslint-disable-next-line no-await-in-loop
@@ -1139,8 +1282,9 @@ async function run() {
     assert(product.reviews.length === 2 && product.reviews.every((review) => review.demonstration));
     assert(product.reviewCount === undefined);
     assert(fixture.information.querySelector('.product-information-review-count').hidden);
-    assert(fixture.information.querySelector('.product-information-rating').textContent
-      === 'Rating 2.56 out of 5');
+    const rating = fixture.information.querySelector('.product-information-rating');
+    assert(rating.textContent === '2.56');
+    assert(rating.getAttribute('aria-label') === 'Rating 2.56 out of 5');
   });
 
   await test('API: normalized multiple images, keyboard, stable focus and independent instances', {
@@ -1183,14 +1327,15 @@ async function run() {
     const image = selectedImage(fixture);
     const second = fixture.mount('product-image-gallery');
     assert(second.querySelector('.product-image-gallery-main-image').src.endsWith('/icons/search.svg'));
-    fixture.store.setCurrency('GBP');
+    fixture.control.setHomepageCurrency('GBP');
     await waitFor(() => fixture.owner.getDiscoveryPricing().getSnapshot().targetCurrency === 'GBP'
           && fixture.owner.getDiscoveryPricing().getSnapshot().status === 'ready');
     assert(selectedImage(fixture) === image, 'Do not rebuild media on pricing updates');
     assert(win.document.activeElement === buttons[2], 'Do not lose focus on shared updates');
     assert(fixture.store.getState().products[0].stock === 7);
     assert(!fixture.information.querySelector('.product-information-availability'));
-    assert(fixture.information.textContent.includes('15% discount'));
+    const discount = fixture.information.querySelector('.product-information-discount');
+    assert(!discount.hidden && discount.textContent === '15% OFF');
     const previous = fixture.gallery.querySelector('.product-image-gallery-previous');
     const next = fixture.gallery.querySelector('.product-image-gallery-next');
     function checkSelection(index, focused) {
@@ -1519,7 +1664,7 @@ async function run() {
     const removedMarkup = removed.innerHTML;
     const publicationsBefore = fixture.control.publications;
     const pricingBefore = context.getSnapshot().pricing;
-    fixture.store.setCurrency('GBP');
+    fixture.control.setHomepageCurrency('GBP');
     const pricing = fixture.owner.getDiscoveryPricing();
     await waitFor(() => pricing.getSnapshot().status === 'ready'
       && pricing.getSnapshot().targetCurrency === 'GBP');
@@ -2286,6 +2431,130 @@ async function run() {
 
   for (const source of ['local', 'dummyjson']) {
     const productId = source === 'local' ? 'P001' : '1';
+    await test(`${source}: Details native star radios and unchanged aggregate rating`, {
+      source,
+      visible: true,
+      blocks: ['product-tabs', 'product-tabs'],
+      products: [sample(source, { rating: 3.53, reviewCount: 9 })],
+    }, async (fixture, win) => {
+      await ready(fixture);
+      const [first, second] = fixture.blocks;
+      first.querySelectorAll('[role="tab"]')[2].click();
+      const panel = first.querySelector('[role="tabpanel"]:not([hidden])');
+      const form = panel.querySelector('form');
+      const radios = [...form.querySelectorAll('[type="radio"]')];
+      assert(panel.children[0].getAttribute('aria-label') === 'Product rating: 3.53 out of 5');
+      assert(panel.children[1] === form && panel.children[2].className === 'product-tabs-review-list');
+      assert(panel.children[2].textContent === 'No reviews yet.');
+      assert(!/Provider|Supplied|Demonstration|Locally submitted|review count/.test(panel.textContent));
+      assert(radios.length === 5 && radios.every((radio) => radio.required && !radio.checked));
+      assert(form.querySelector('legend').textContent === 'Your rating');
+      assert(new Set([...fixture.blocks.flatMap((block) => [...block.querySelectorAll('[type="radio"]')])]
+        .map((radio) => radio.id)).size === 10);
+      radios.forEach((radio, index) => {
+        assert(radio.value === String(index + 1));
+        assert(radio.getAttribute('aria-label') === `${index + 1} ${index === 0 ? 'star' : 'stars'}`);
+        const box = radio.getBoundingClientRect();
+        assert(box.width >= 44 && box.height >= 44);
+        radio.click();
+        assert(form.elements.rating.value === String(index + 1));
+        assert(!second.querySelector('[type="radio"]:checked'));
+      });
+      form.reset();
+      if (typeof window.pressPDPKey === 'function') {
+        form.elements.name.focus();
+        await window.pressPDPKey('Tab');
+        assert(win.document.activeElement === radios[0]);
+        const style = win.getComputedStyle(radios[0].parentElement);
+        assert(style.outlineStyle === 'solid' && style.outlineWidth === '3px');
+        await window.pressPDPKey('Space');
+        assert(radios[0].checked);
+        await window.pressPDPKey('ArrowRight');
+        assert(radios[1].checked && win.document.activeElement === radios[1]);
+        await window.pressPDPKey('ArrowLeft');
+        assert(radios[0].checked);
+        await window.pressPDPKey('Tab');
+        assert(win.document.activeElement === form.elements.text);
+      } else results.skipped.push(`${source}: Details native radio keys require pressPDPKey.`);
+      assert(fixture.store.getState().products[0].rating === 3.53);
+      assert(fixture.store.getState().products[0].reviewCount === 9);
+    });
+    for (const count of [199, 200, 201]) {
+      const key = `product-discovery.reviews.v1.${source}.${productId}`;
+      const raw = JSON.stringify({
+        version: 1,
+        source,
+        productId,
+        reviews: Array.from({ length: count }, () => ({ name: 'Saved', rating: 4, text: 'Saved text' })),
+      });
+      await test(`${source}: Details saved review cap ${count} and draft retention`, {
+        source, blocks: ['product-tabs'], savedCommerce: [[key, raw]],
+      }, async (fixture) => {
+        await ready(fixture);
+        const form = fixture.tabs.querySelector('form');
+        form.elements.name.value = 'Draft name';
+        form.querySelector('[name="rating"][value="2"]').click();
+        form.elements.text.value = 'Draft text';
+        form.requestSubmit();
+        if (count === 199) {
+          assert(fixture.tabs.querySelectorAll('[data-local-review]').length === 200);
+          assert(form.elements.name.value === '' && form.elements.rating.value === '');
+          assert(form.textContent.includes('Review saved on this device.'));
+        } else {
+          assert(form.textContent.includes(count === 200 ? 'limit of 200' : 'invalid and has not been overwritten'));
+          assert(form.elements.name.value === 'Draft name' && form.elements.text.value === 'Draft text');
+          assert(form.elements.rating.value === '2');
+          assert(fixture.storage.values.get(key) === raw);
+          assert(!fixture.storage.writes.some(([written]) => written === key));
+        }
+      });
+    }
+    await test(`${source}: Details DOM order, same-section preference and restored reconnect`, {
+      source,
+      visible: true,
+      blocks: ['product-information', 'product-tabs', 'product-tabs', 'product-tabs'],
+    }, async (fixture, win) => {
+      await ready(fixture);
+      const [, first, second, third] = fixture.blocks;
+      const root = first.parentElement;
+      const near = win.document.createElement('div');
+      const far = win.document.createElement('div');
+      const alone = win.document.createElement('div');
+      [near, far, alone].forEach((section) => { section.className = 'section'; root.append(section); });
+      near.append(fixture.information, second, first);
+      far.append(third);
+      const choose = (expected) => {
+        const connected = [first, second, third].filter((block) => block.isConnected);
+        connected.forEach((block) => block.querySelector('[role="tab"]').click());
+        fixture.information.querySelector('.product-information-write-review').click();
+        connected.forEach((block) => {
+          assert(block.querySelectorAll('[role="tab"]')[2].getAttribute('aria-selected')
+            === String(block === expected));
+        });
+        assert(win.document.activeElement === expected.querySelector('form').firstElementChild);
+      };
+      choose(second);
+      far.prepend(fixture.information);
+      choose(third);
+      alone.append(fixture.information);
+      choose(second);
+      near.prepend(fixture.information);
+      const { active } = fixture.control;
+      second.remove();
+      await waitFor(() => fixture.control.active === active - 1);
+      choose(first);
+      near.insertBefore(second, first);
+      fixture.redecorate(second);
+      fixture.redecorate(second);
+      await waitFor(() => fixture.control.active === active);
+      choose(second);
+      const form = second.querySelector('form');
+      form.elements.name.value = 'One save';
+      form.querySelector('[name="rating"][value="4"]').click();
+      form.elements.text.value = 'No duplicate handlers';
+      form.requestSubmit();
+      [first, second, third].forEach((block) => assert(block.querySelectorAll('[data-local-review]').length === 1));
+    });
     await test(`${source}: Details five panels, manual keys, local review integration and isolation`, {
       source,
       visible: true,
@@ -2316,17 +2585,18 @@ async function run() {
       form.requestSubmit();
       assert(form.querySelector('[aria-invalid="true"]') === form.elements.name);
       form.elements.name.value = '<b>Local author</b>';
-      form.elements.rating.value = '6';
       form.elements.text.value = '<img src=x onerror=alert(1)>';
       form.requestSubmit();
-      assert(form.querySelector('[aria-invalid="true"]') === form.elements.rating);
-      form.elements.rating.value = '5';
+      assert(form.querySelector('[aria-invalid="true"]') === form.elements.rating[0]);
+      form.querySelector('[name="rating"][value="5"]').click();
       form.requestSubmit();
       assert(form.elements.text.value === '');
       for (const block of [first, second]) {
         assert(block.querySelectorAll('[data-local-review]').length === 1);
         assert(!block.querySelector('[data-local-review] img, [data-local-review] b'));
-        assert(block.textContent.includes('Demonstration reviews'));
+        assert(!block.querySelector('.product-tabs-review-list .product-tabs-disclosure'));
+        assert(block.querySelector('[data-local-review] strong').textContent === '<b>Local author</b>');
+        assert(!block.querySelector('.product-tabs-review-list .product-tabs-empty'));
       }
       const key = `product-discovery.reviews.v1.${source}.${encodeURIComponent(productId)}`;
       const payload = JSON.parse(fixture.storage.values.get(key));
@@ -2354,11 +2624,18 @@ async function run() {
         await ready(fixture);
         const form = fixture.tabs.querySelector('form');
         form.elements.name.value = 'Name';
-        form.elements.rating.value = '3';
+        form.querySelector('[name="rating"][value="3"]').click();
         form.elements.text.value = 'Draft';
         form.requestSubmit();
         assert(form.elements.text.value === 'Draft');
-        assert(form.textContent.includes('could not be saved'));
+        assert(form.textContent.includes(failure === 'malformed'
+          ? 'invalid and has not been overwritten' : 'storage is unavailable'));
+        assert(form.elements.rating.value === '3');
+        if (failure === 'malformed') {
+          const key = `product-discovery.reviews.v1.${source}.${productId}`;
+          assert(fixture.storage.values.get(key) === '{bad');
+          assert(!fixture.storage.writes.some(([written]) => written === key));
+        }
         assert(!fixture.tabs.querySelector('[data-local-review]'));
       });
     }
@@ -2389,6 +2666,10 @@ async function run() {
         const box = form.firstElementChild.getBoundingClientRect();
         const region = viewport.getBoundingClientRect();
         assert(box.top >= region.top - 1 && box.bottom <= region.bottom + 1);
+        form.querySelectorAll('[type="radio"]').forEach((radio) => {
+          const target = radio.getBoundingClientRect();
+          assert(target.width >= 44 && target.height >= 44 && target.right <= region.right);
+        });
       }
     });
     await test(`${source}: Details supplied reviews questions support remain distinct`, {
@@ -2408,12 +2689,42 @@ async function run() {
       } : {},
     }, async (fixture) => {
       await ready(fixture);
-      assert(fixture.tabs.textContent.includes(source === 'local'
-        ? 'Supplied review' : 'Demonstration reviews - supplied sample'));
-      assert(fixture.tabs.textContent.includes('<b>Supplied</b>') && !fixture.tabs.querySelector('b'));
+      const list = fixture.tabs.querySelector('.product-tabs-review-list');
+      assert(list.textContent.includes(source === 'local' ? '<b>Supplied</b>' : 'No reviews yet.'));
+      assert(!list.querySelector('b, .product-tabs-disclosure'));
+      if (source === 'dummyjson') assert(list.children.length === 1 && list.textContent === 'No reviews yet.');
+      else assert(list.querySelector('strong').textContent === 'Anonymous');
       assert(fixture.tabs.textContent.includes('Supplied question'));
       assert(fixture.tabs.textContent.includes('Supplied answer'));
       assert(fixture.tabs.querySelector('a').href === 'https://example.com/help');
+    });
+  }
+
+  for (const aggregate of [false, true]) {
+    await test(`local: Details excludes ${aggregate ? 'aggregate' : 'entry'} demonstration reviews`, {
+      source: 'local',
+      blocks: ['product-tabs'],
+      products: [sample('local', {
+        reviews: [
+          { author: 'Eligible author', rating: 3, comment: 'Eligible text' },
+          {
+            author: 'Sample author', rating: 5, comment: 'Hidden sample', demonstration: true,
+          },
+        ],
+        ...(aggregate ? { pdpContentProvenance: { kind: 'demonstration' } } : {}),
+      })],
+    }, async (fixture) => {
+      await ready(fixture);
+      const list = fixture.tabs.querySelector('.product-tabs-review-list');
+      assert(!list.textContent.includes('Hidden sample'));
+      if (aggregate) assert(list.textContent === 'No reviews yet.');
+      else {
+        assert(list.querySelectorAll('article').length === 1);
+        assert(list.querySelector('strong').textContent === 'Eligible author');
+        assert(list.querySelector('[role="img"]').getAttribute('aria-label') === 'Rating: 3 out of 5');
+        assert(list.textContent.includes('Eligible text'));
+      }
+      assert(fixture.store.getState().products[0].reviews.length === 2);
     });
   }
 
@@ -2424,38 +2735,71 @@ async function run() {
       id, name: `Related model ${index}`, category: index === 4 ? 'Phone' : ' LAPTOP ',
     }));
     products[1] = {
-      ...products[1], brand: '', description: '', availability: false, stock: 0,
+      ...products[1],
+      brand: '',
+      description: '',
+      availability: false,
+      stock: 0,
+      rating: 0,
+      reviewCount: 123,
     };
-    products[2] = { ...products[2], image: '/missing-related-image.svg' };
+    products[2] = { ...products[2], image: '/missing-related-image.svg', rating: 4.25 };
     products[3] = {
       ...products[3], image: undefined, availability: undefined, price: 0,
     };
     const options = { source, products, blocks: ['related-products'] };
     const cards = (fixture) => [...fixture.related.querySelectorAll('.related-products-card')];
+    const carouselProducts = Array.from({ length: 8 }, (_, index) => sample(source, {
+      id: source === 'local' ? `P${index + 1}` : String(index + 1),
+      name: `Carousel model ${index + 1}`,
+      rating: 4.5,
+    }));
+    const carouselOptions = {
+      source,
+      productId: carouselProducts[0].id,
+      products: carouselProducts,
+      blocks: ['related-products'],
+      visible: true,
+    };
+    const rangeText = (fixture) => fixture.related.querySelector('.related-products-range').textContent;
+    const nextButton = (fixture) => fixture.related.querySelector('.related-products-next');
+    const previousButton = (fixture) => fixture.related.querySelector('.related-products-previous');
+    const settled = async (fixture) => {
+      const list = fixture.related.querySelector('ul');
+      await waitFor(() => {
+        const row = cards(fixture).find((node) => !node.inert);
+        return row && Math.abs(row.getBoundingClientRect().left
+          - list.getBoundingClientRect().left) < 2;
+      });
+    };
     // eslint-disable-next-line no-await-in-loop
     await test(`${source}: Related normalized cards, exact links, optional fields and availability`, {
       ...options, visible: true,
     }, async (fixture, win) => {
       await priced(fixture);
       const rows = cards(fixture);
-      assert(rows.length === 3);
-      assert(rows.every((row, index) => row.dataset.productId === ids[index + 1]));
-      assert(fixture.related.querySelector('h2').textContent === 'Related Products');
+      assert(rows.length === 4);
+      assert(rows.map((row) => row.dataset.productId).join('|')
+        === [ids[1], ids[2], ids[3], ids[5]].join('|'));
+      assert(fixture.related.querySelector('h2').textContent === 'You May Also Like');
       assert(fixture.related.querySelector('section').getAttribute('aria-labelledby')
         === fixture.related.querySelector('h2').id);
       assert(rows.every((row) => row.tagName === 'LI' && row.parentElement.tagName === 'UL'));
       for (const [index, row] of rows.entries()) {
+        const expectedId = [ids[1], ids[2], ids[3], ids[5]][index];
         const url = new win.URL(row.querySelector('a').href);
         assert(url.pathname === '/product');
-        assert(url.searchParams.get('productId') === ids[index + 1]);
+        assert(url.searchParams.get('productId') === expectedId);
         assert(url.searchParams.get('source') === source && [...url.searchParams].length === 2);
         assert(row.querySelector('.related-products-price').textContent
-          === fixture.owner.getDiscoveryPricing().formatPrice(ids[index + 1], 'en'));
+          === fixture.owner.getDiscoveryPricing().formatPrice(expectedId, 'en'));
       }
-      assert(!rows[0].querySelector('.related-products-brand, .related-products-description'));
-      assert(rows[0].querySelector('.related-products-availability').textContent === 'Out of stock');
-      assert(rows[1].querySelector('.related-products-brand').textContent === products[2].brand);
-      assert(!rows[2].querySelector('.related-products-availability'));
+      assert(!fixture.related.querySelector('.related-products-brand, .related-products-description, .related-products-availability, .related-products-review-count'));
+      assert(rows[0].querySelector('.related-products-rating').getAttribute('aria-label')
+        === 'Rating: 0 out of 5');
+      assert(rows[1].querySelector('.related-products-rating').textContent.includes('4.25'));
+      assert(!rows[2].querySelector('.related-products-rating'));
+      assert(!fixture.related.textContent.includes('123'));
       assert(!fixture.related.querySelector('input, select, nav'));
       await waitFor(() => rows[0].querySelector('img').complete
         && rows[0].querySelector('.related-products-image-fallback').hidden);
@@ -2507,10 +2851,10 @@ async function run() {
       await waitFor(() => fixture.related.dataset.productStatus === 'loading-error');
       assert(!fixture.related.textContent.includes('Private'));
       fixture.control.mode = 'success';
-      fixture.related.querySelector('button').click();
+      fixture.related.querySelector('.related-products-retry').click();
       fixture.information.querySelector('button').click();
       await priced(fixture);
-      assert(cards(fixture).length === 3 && fixture.control.calls === 2);
+      assert(cards(fixture).length === 4 && fixture.control.calls === 2);
     });
     for (const category of [undefined, ' ', 'No matching category']) {
       // eslint-disable-next-line no-await-in-loop
@@ -2531,7 +2875,7 @@ async function run() {
       assert(cards(fixture).length === 1 && cards(fixture)[0].dataset.productId === ids[1]);
     });
     // eslint-disable-next-line no-await-in-loop
-    await test(`${source}: Related missing prices and currency fallback`, {
+    await test(`${source}: Related missing prices and fail-closed conversion`, {
       ...options,
       currency: 'EUR',
       rateMode: 'error',
@@ -2540,9 +2884,9 @@ async function run() {
       await priced(fixture);
       assert(cards(fixture)[0].querySelector('.related-products-price').textContent === 'Price unavailable');
       assert(cards(fixture)[1].querySelector('.related-products-price').textContent
-        === fixture.owner.getDiscoveryPricing().formatPrice(ids[2], 'en'));
+        === 'Price unavailable');
       assert(fixture.related.querySelector('.related-products-price-notice').textContent
-        === 'Prices shown in USD instead of EUR.');
+        === '');
       assert(fixture.store.getState().selectedCurrency === 'EUR');
       assert(fixture.control.calls === 1);
     });
@@ -2559,11 +2903,14 @@ async function run() {
       await ready(fixture);
       await waitFor(() => fixture.control.finishRates);
       const before = cards(fixture);
-      const link = before[0].querySelector('a');
+      nextButton(fixture).click();
+      await settled(fixture);
+      const link = before[2].querySelector('a');
       link.focus();
       const stable = () => {
         assert(cards(fixture).every((row, index) => row === before[index]));
         assert(win.document.activeElement === link);
+        assert(rangeText(fixture) === 'Products 3\u20134 of 4');
       };
       assert(before[0].querySelector('.related-products-price').textContent === 'Loading price...');
       fixture.store.addToCart(ids[0], 1);
@@ -2581,6 +2928,8 @@ async function run() {
       stable();
       const converted = before[0].querySelector('.related-products-price').textContent;
       fixture.store.setCurrency('USD');
+      assert(before[0].querySelector('.related-products-price').textContent === converted);
+      fixture.control.setHomepageCurrency('USD');
       await priced(fixture);
       stable();
       assert(before[0].querySelector('.related-products-price').textContent !== converted);
@@ -2605,13 +2954,13 @@ async function run() {
         // eslint-disable-next-line no-await-in-loop
         await waitFor(() => fixture.control.active === 1);
         root.append(block);
-        block.querySelector('button').click();
+        block.querySelector('.related-products-retry').click();
         assert(attempts === 0);
         fixture.redecorate(block);
         fixture.redecorate(block);
         assert(fixture.control.active === 2);
       }
-      first.querySelector('button').click();
+      first.querySelector('.related-products-retry').click();
       assert(attempts === 1 && first.querySelector('li') === firstCard);
       first.remove();
       second.remove();
@@ -2665,10 +3014,10 @@ async function run() {
       win.document.getElementById('fixture').append(fixture.related);
       fixture.redecorate(fixture.related);
       await ready(fixture);
-      assert(cards(fixture).length === 3 && fixture.control.calls === 1);
+      assert(cards(fixture).length === 4 && fixture.control.calls === 1);
     });
     // eslint-disable-next-line no-await-in-loop
-    await test(`${source}: Related safe and long content, responsive columns and 2x zoom`, {
+    await test(`${source}: Related safe and long content, responsive cards and 2x zoom`, {
       ...options,
       visible: true,
       products: products.map((product, index) => (index === 0 ? product : {
@@ -2681,12 +3030,20 @@ async function run() {
       await priced(fixture);
       assert(!fixture.related.querySelector('script, img'));
       assert(cards(fixture)[0].querySelector('a').textContent.includes('<script>'));
-      for (const [width, columns] of [[320, 1], [768, 2], [1280, 3]]) {
+      for (const [width, columns] of [
+        [320, 1], [599, 1], [600, 2], [768, 2], [900, 2], [1280, 2],
+      ]) {
         win.frameElement.style.width = `${width}px`;
         // eslint-disable-next-line no-await-in-loop
         await waitFor(() => win.innerWidth === width);
         const list = fixture.related.querySelector('ul');
-        assert(win.getComputedStyle(list).gridTemplateColumns.split(' ').length === columns);
+        await waitFor(() => cards(fixture).filter((row) => !row.inert).length === columns);
+        assert(win.getComputedStyle(list).scrollSnapType === 'x mandatory');
+        assert(win.getComputedStyle(list).scrollBehavior
+          === (win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'));
+        const gap = parseFloat(win.getComputedStyle(list).columnGap);
+        assert(Math.abs(cards(fixture)[0].getBoundingClientRect().width
+          - (list.clientWidth - gap * (columns - 1)) / columns) < 2);
         const root = win.document.documentElement;
         assert(root.scrollWidth <= root.clientWidth);
         for (const row of cards(fixture)) {
@@ -2699,7 +3056,176 @@ async function run() {
         root.style.zoom = '';
       }
     });
+    // eslint-disable-next-line no-await-in-loop
+    await test(`${source}: Related six-card paging, boundaries and desktop focus isolation`, carouselOptions, async (fixture, win) => {
+      await priced(fixture);
+      const rows = cards(fixture);
+      assert(rows.length === 6);
+      assert(rows.every((row, index) => row.dataset.productId === carouselProducts[index + 1].id));
+      assert(rangeText(fixture) === 'Products 1\u20132 of 6');
+      assert(previousButton(fixture).disabled && !nextButton(fixture).disabled);
+      assert(nextButton(fixture).getAttribute('aria-label') === 'Next products');
+      assert(previousButton(fixture).getAttribute('aria-label') === 'Previous products');
+      assert(nextButton(fixture).getAttribute('aria-controls') === fixture.related.querySelector('ul').id);
+      rows[2].querySelector('a').focus();
+      assert(win.document.activeElement !== rows[2].querySelector('a'));
+      for (const [start, end] of [[3, 4], [5, 6]]) {
+        nextButton(fixture).click();
+        await settled(fixture);
+        assert(rangeText(fixture) === `Products ${start}\u2013${end} of 6`);
+        assert(rows.filter((row) => !row.inert).length === 2);
+      }
+      assert(nextButton(fixture).disabled && !previousButton(fixture).disabled);
+      nextButton(fixture).click();
+      assert(rangeText(fixture) === 'Products 5\u20136 of 6');
+      previousButton(fixture).click();
+      await settled(fixture);
+      assert(rangeText(fixture) === 'Products 3\u20134 of 6');
+      assert(cards(fixture).every((row, index) => row === rows[index]));
+      for (const button of [previousButton(fixture), nextButton(fixture)]) {
+        const bounds = button.getBoundingClientRect();
+        assert(bounds.width >= 43.9 && bounds.height >= 43.9);
+      }
+      assert(fixture.control.calls === 1);
+    });
+    for (const count of [0, 1, 2, 3, 5]) {
+      // eslint-disable-next-line no-await-in-loop
+      await test(`${source}: Related ${count} matches, hidden controls and odd final pages`, {
+        ...carouselOptions, products: carouselProducts.slice(0, count + 1),
+      }, async (fixture) => {
+        await priced(fixture);
+        assert(cards(fixture).length === count);
+        assert(fixture.related.querySelector('.related-products-controls').hidden === (count <= 2));
+        if (!count) {
+          assert(rangeText(fixture) === '');
+          assert(!fixture.related.querySelector('.related-products-empty').hidden);
+          return;
+        }
+        for (let index = 2; index < count; index += 2) {
+          nextButton(fixture).click();
+          await settled(fixture);
+        }
+        assert(nextButton(fixture).disabled);
+        assert(rangeText(fixture) === `Products ${count % 2 ? count : count - 1}\u2013${count} of ${count}`);
+        assert(cards(fixture).filter((row) => !row.inert).length === (count % 2 || 2));
+      });
+    }
+    // eslint-disable-next-line no-await-in-loop
+    await test(`${source}: Related resize preserves the focused product and reconciles paging`, carouselOptions, async (fixture, win) => {
+      await priced(fixture);
+      nextButton(fixture).click();
+      await settled(fixture);
+      const rows = cards(fixture);
+      rows[3].querySelector('a').focus();
+      win.frameElement.style.width = '320px';
+      await waitFor(() => rangeText(fixture) === 'Products 4\u20134 of 6');
+      await settled(fixture);
+      assert(win.document.activeElement === rows[3].querySelector('a'));
+      assert(rows.filter((row) => !row.inert).length === 1);
+      win.frameElement.style.width = '768px';
+      await waitFor(() => rangeText(fixture) === 'Products 3\u20134 of 6');
+      await settled(fixture);
+      assert(win.document.activeElement === rows[3].querySelector('a'));
+      assert(cards(fixture).every((row, index) => row === rows[index]));
+    });
+    // eslint-disable-next-line no-await-in-loop
+    await test(`${source}: Related independent carousel instances, disconnect and once-bound arrows`, {
+      ...carouselOptions, blocks: ['related-products', 'related-products'],
+    }, async (fixture, win) => {
+      await priced(fixture);
+      const [first, second] = fixture.blocks;
+      const firstNext = first.querySelector('.related-products-next');
+      const firstRange = first.querySelector('.related-products-range');
+      assert(firstNext.getAttribute('aria-controls') !== second.querySelector('ul').id);
+      const root = first.parentElement;
+      const row = first.querySelector('li');
+      first.remove();
+      await waitFor(() => fixture.control.active === 1);
+      firstNext.click();
+      assert(firstRange.textContent === 'Products 1\u20132 of 6');
+      root.append(first);
+      fixture.redecorate(first);
+      fixture.redecorate(first);
+      firstNext.click();
+      await settled(fixture);
+      assert(firstRange.textContent === 'Products 3\u20134 of 6');
+      assert(second.querySelector('.related-products-range').textContent === 'Products 1\u20132 of 6');
+      first.remove();
+      await waitFor(() => fixture.control.active === 1);
+      win.dispatchEvent(new win.Event('resize'));
+      root.append(first);
+      fixture.redecorate(first);
+      await settled(fixture);
+      assert(firstRange.textContent === 'Products 3\u20134 of 6');
+      assert(first.querySelector('li') === row && fixture.control.calls === 1);
+    });
+    for (const layout of [false, true]) {
+      // eslint-disable-next-line no-await-in-loop
+      await test(`${source}: Related ${layout ? 'combined PDP' : 'standalone'} layout has two desktop cards`, {
+        ...carouselOptions,
+        layout,
+        ...(layout ? {
+          blocks: ['product-image-gallery', 'product-information', 'product-actions',
+            'product-tabs', 'related-products'],
+        } : {}),
+      }, async (fixture, win) => {
+        await priced(fixture);
+        const list = fixture.related.querySelector('ul');
+        const rows = cards(fixture);
+        const gap = parseFloat(win.getComputedStyle(list).columnGap);
+        assert(Math.abs(rows[0].getBoundingClientRect().width * 2 + gap - list.clientWidth) < 2);
+        nextButton(fixture).click();
+        await settled(fixture);
+        assert(rangeText(fixture) === 'Products 3\u20134 of 6');
+        assert(win.document.documentElement.scrollWidth
+          <= win.document.documentElement.clientWidth);
+      });
+    }
+    if (typeof window.swipePDPCarousel === 'function') {
+      // eslint-disable-next-line no-await-in-loop
+      await test(`${source}: Related native mobile touch swipe snaps and updates focusability`, carouselOptions, async (fixture, win) => {
+        await priced(fixture);
+        win.frameElement.style.width = '320px';
+        await waitFor(() => rangeText(fixture) === 'Products 1\u20131 of 6');
+        assert(!nextButton(fixture).disabled && previousButton(fixture).disabled);
+        nextButton(fixture).click();
+        await settled(fixture);
+        assert(rangeText(fixture) === 'Products 2\u20132 of 6');
+        await window.swipePDPCarousel();
+        await waitFor(() => !['Products 1\u20131 of 6', 'Products 2\u20132 of 6']
+          .includes(rangeText(fixture)));
+        await settled(fixture);
+        const visible = cards(fixture).filter((row) => !row.inert);
+        assert(visible.length === 1 && visible[0].querySelector('a').tabIndex === 0);
+        assert(cards(fixture).filter((row) => row.inert)
+          .every((row) => row.querySelector('a').tabIndex === -1));
+      });
+    } else {
+      results.skipped.push(`${source}: Related native touch requires swipePDPCarousel.`);
+    }
     if (typeof window.pressPDPKey === 'function') {
+      // eslint-disable-next-line no-await-in-loop
+      await test(`${source}: Related native arrow activation and offscreen links skipped by Tab`, carouselOptions, async (fixture, win) => {
+        await priced(fixture);
+        nextButton(fixture).focus();
+        await window.pressPDPKey('Enter');
+        await settled(fixture);
+        assert(rangeText(fixture) === 'Products 3\u20134 of 6');
+        await window.pressPDPKey('Space');
+        await settled(fixture);
+        assert(rangeText(fixture) === 'Products 5\u20136 of 6');
+        previousButton(fixture).focus();
+        await window.pressPDPKey('Space');
+        await settled(fixture);
+        assert(rangeText(fixture) === 'Products 3\u20134 of 6');
+        nextButton(fixture).focus();
+        await window.pressPDPKey('Tab');
+        assert(win.document.activeElement === cards(fixture)[2].querySelector('a'));
+        await window.pressPDPKey('Tab');
+        assert(win.document.activeElement === cards(fixture)[3].querySelector('a'));
+        const focus = win.getComputedStyle(win.document.activeElement);
+        assert(focus.outlineStyle === 'solid' && parseFloat(focus.outlineWidth) >= 3);
+      });
       // eslint-disable-next-line no-await-in-loop
       await test(`${source}: Related native link activation preserves opaque ID and source`, {
         ...options, visible: true,
@@ -2726,7 +3252,7 @@ async function run() {
           await waitFor(() => fixture.related.dataset.productStatus === 'loading-error');
           fixture.related.querySelector('a').focus();
           await window.pressPDPKey('Tab');
-          assert(win.document.activeElement === fixture.related.querySelector('button'));
+          assert(win.document.activeElement === fixture.related.querySelector('.related-products-retry'));
           fixture.control.mode = 'success';
           await window.pressPDPKey(key);
           await priced(fixture);

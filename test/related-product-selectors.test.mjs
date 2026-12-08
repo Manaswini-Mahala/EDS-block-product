@@ -63,6 +63,19 @@ test('explicit limits support zero, one and more than the available count', () =
   assert.deepEqual(selectRelatedProducts(current, matches, 10), matches);
 });
 
+test('six-item selection preserves order, exact ID exclusion and original references', () => {
+  const selected = product('001');
+  const matches = ['1', 'CURRENT', 'z', 'a', 'm', 'b', 'last'].map((id) => product(id));
+  const catalogue = Object.freeze([
+    product('001'), matches[0], product('phone', 'Phone'), ...matches.slice(1),
+  ]);
+  const result = selectRelatedProducts(selected, catalogue, 6);
+  assert.deepEqual(result, matches.slice(0, 6));
+  result.forEach((value, index) => assert.equal(value, matches[index]));
+  assert.equal(selectRelatedProducts(selected, catalogue).length, 3);
+  assert.deepEqual(selectRelatedProducts(selected, [selected, matches[0]], 6), [matches[0]]);
+});
+
 test('results are deterministic fresh arrays containing original references', () => {
   const catalogue = Object.freeze([current, product('z'), product('a')]);
   const first = selectRelatedProducts(current, catalogue);

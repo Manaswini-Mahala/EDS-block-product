@@ -347,9 +347,6 @@ main > .section.product-image-gallery-container.product-information-container.pr
     grid-column: 9 / -1;
   }
 
-  main > .section.product-image-gallery-container.product-information-container.product-actions-container:has(> .product-tabs-wrapper) > .related-products-wrapper .related-products-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 main .section.light,

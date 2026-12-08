@@ -68,6 +68,7 @@ async function fixture(options = {}) {
   document.body.append(frame);
   await loaded;
   try {
+    if (options.now) frame.contentWindow.Date.now = options.now;
     const result = await frame.contentWindow.setupListing(options.records || records, options);
     const comparison = await result.mountComparison(options.config);
     if (!['error', 'pending'].includes(options.mode)) {
@@ -200,14 +201,14 @@ const tests = [
     }, Promise.resolve());
     equal(result.control.calls, 1);
   }],
-  ['group and section association isolates currency, not shared comparison selection', async (use) => {
+  ['groups and sections share homepage currency and comparison selection', async (use) => {
     const result = await use({ currency: 'EUR', config: { 'Discovery group': 'special' } });
     result.store.setComparisonSelected(one, true);
     const price = () => result.comparison.querySelector('.product-comparison-price').textContent;
-    equal(price(), '$1,200.00');
+    equal(price(), new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080));
     result.mount('USD', 'special');
     await result.waitForPrices();
-    equal(price(), new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).format(1200));
+    equal(price(), new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080));
     const other = await result.mountComparison();
     equal(ids(other), [one]);
     equal(
@@ -220,7 +221,7 @@ const tests = [
     section.append(result.comparison.parentElement);
     await tick();
     await result.waitForPrices();
-    equal(price(), '$1,200.00');
+    equal(price(), new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080));
     equal(ids(result.comparison), [one]);
     equal(result.control.calls, 1);
   }],
@@ -447,14 +448,15 @@ const tests = [
     assert(!table.querySelector('[data-label="spec:screen"]'));
     equal(result.control.calls, 1);
   }],
-  ['authored defaults follow the unique listing and ambiguity falls back to actual USD', async (use) => {
+  ['listing registration, ambiguity and removal never replace homepage currency', async (use) => {
     const result = await use({ currency: 'EUR' });
     result.store.setComparisonSelected(one, true);
     const price = () => result.comparison.querySelector('.product-comparison-price').textContent;
-    equal(price(), new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080));
+    const expected = new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080);
+    equal(price(), expected);
     const second = result.mount('USD');
     await result.waitForPrices();
-    equal(price(), '$1,200.00');
+    equal(price(), expected);
     assert(result.comparison.querySelector('.product-comparison-feedback').textContent.includes('Discovery group'));
     second.remove();
     await tick();
@@ -463,20 +465,22 @@ const tests = [
     result.block.remove();
     await tick();
     await result.waitForPrices();
-    equal(price(), '$1,200.00');
+    equal(price(), expected);
     const invalid = result.mount('invalid-currency');
     await result.waitForPrices();
-    equal(price(), '$1,200.00');
+    equal(price(), expected);
     invalid.remove();
     await tick();
     result.mount();
     await result.waitForPrices();
-    equal(price(), '$1,200.00');
+    equal(price(), expected);
   }],
-  ['comparison-first decoration shares the catalogue and receives later listing currency', async (use) => {
-    const result = await use({ noListing: true });
+  ['comparison-first decoration resolves homepage currency without a listing', async (use) => {
+    const result = await use({ noListing: true, homeCurrency: 'INR' });
     result.store.setComparisonSelected(one, true);
-    equal(result.comparison.querySelector('.product-comparison-price').textContent, '$1,200.00');
+    await result.waitForPrices();
+    const expected = new Intl.NumberFormat('en', { style: 'currency', currency: 'INR' }).format(108000);
+    equal(result.comparison.querySelector('.product-comparison-price').textContent, expected);
     result.mount('INR');
     await result.waitForPrices();
     equal(
@@ -484,6 +488,59 @@ const tests = [
       new Intl.NumberFormat('en', { style: 'currency', currency: 'INR' }).format(108000),
     );
     equal(result.control.calls, 1);
+    equal(result.control.configurationCalls, 1);
+  }],
+  ['expiry between price reads discards obsolete tables through failure and recovery', async (use) => {
+    let clock = Date.now();
+    const result = await use({ noListing: true, homeCurrency: 'EUR', now: () => clock });
+    const {
+      comparison, frame, store, control,
+    } = result;
+    const win = frame.contentWindow;
+    const pricing = result.context.getDiscoveryPricing(comparison.ownerDocument);
+    const prices = () => [...comparison.querySelectorAll('.product-comparison-price')]
+      .map((node) => node.textContent);
+    store.setComparisonSelected(one, true);
+    store.setComparisonSelected(two, true);
+    await result.waitForPrices();
+    equal(prices(), ['\u20ac1,080.00', '\u20ac270.00']);
+    const { fetch } = win;
+    let rejectConfiguration;
+    win.fetch = (input, ...args) => {
+      if (new URL(input, win.location.href).pathname === '/index.plain.html') {
+        return new Promise((resolve, reject) => { rejectConfiguration = reject; });
+      }
+      return fetch(input, ...args);
+    };
+    const format = pricing.formatPrice;
+    let reads = 0;
+    pricing.formatPrice = (...args) => {
+      reads += 1;
+      if (reads === 2) clock += 86400001;
+      return format(...args);
+    };
+    try {
+      store.setComparisonSelected(three, true);
+    } finally {
+      pricing.formatPrice = format;
+    }
+    equal(pricing.getSnapshot().status, 'loading');
+    equal(comparison.querySelectorAll('table').length, 1);
+    equal(prices(), Array(3).fill('Loading price...'));
+    await tick();
+    rejectConfiguration(new Error('Configuration unavailable'));
+    await tick();
+    equal(pricing.getSnapshot().status, 'error');
+    equal(comparison.querySelectorAll('table').length, 1);
+    equal(prices(), Array(3).fill('Price unavailable'));
+    win.fetch = fetch;
+    control.currency = 'GBP';
+    pricing.refresh();
+    await result.waitForPrices();
+    equal(pricing.getSnapshot().targetCurrency, 'GBP');
+    equal(comparison.querySelectorAll('table').length, 1);
+    equal(prices(), ['\u00a3900.00', '\u00a3225.00', '\u00a30.00']);
+    equal(control.calls, 1);
   }],
   ['removal unsubscribes and redecoration reconnects without duplicating controls', async (use) => {
     const result = await use();

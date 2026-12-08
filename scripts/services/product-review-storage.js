@@ -13,9 +13,15 @@ export default function createReviewStorage(getStorage = () => window.localStora
     return `product-discovery.reviews.v1.${source}.${encodeURIComponent(productId)}`;
   }
   function read(source, productId) {
+    let raw;
     try {
-      const raw = getStorage().getItem(key(source, productId));
-      if (raw === null) return { status: 'empty', reviews: [] };
+      raw = getStorage().getItem(key(source, productId));
+    } catch {
+      return { status: 'unavailable', reviews: [] };
+    }
+    if (raw === null) return { status: 'empty', reviews: [] };
+    try {
+      if (typeof raw !== 'string') return { status: 'invalid-data', reviews: [] };
       const data = JSON.parse(raw);
       if (!data || Object.keys(data).length !== 4 || data.version !== 1 || data.source !== source
         || data.productId !== productId || !Array.isArray(data.reviews)
@@ -24,7 +30,7 @@ export default function createReviewStorage(getStorage = () => window.localStora
       }
       return { status: 'success', reviews: data.reviews };
     } catch {
-      return { status: 'unavailable', reviews: [] };
+      return { status: 'invalid-data', reviews: [] };
     }
   }
   function append(source, productId, review) {
@@ -39,9 +45,8 @@ export default function createReviewStorage(getStorage = () => window.localStora
       }));
       return { status: 'success', reviews };
     } catch {
-      return { status: 'unavailable' 
-};
+      return { status: 'unavailable' };
     }
   }
   return { read, append };
- }
+}

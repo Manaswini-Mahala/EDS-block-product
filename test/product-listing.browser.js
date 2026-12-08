@@ -105,6 +105,9 @@ async function setup(products, options = {}) {
     expectedUrl,
     rateCalls: 0,
     rateMode: options.rateMode || 'success',
+    configurationCalls: 0,
+    currency: options.homeCurrency ?? options.currency ?? 'USD',
+    configurationMode: options.configurationMode || 'success',
   };
   const apiProducts = products.map((product) => ({
     id: Number(product.id),
@@ -125,6 +128,16 @@ async function setup(products, options = {}) {
   }));
   window.fetch = async (input) => {
     const url = new URL(input, window.location.href).href;
+    if (url === new URL('/index.plain.html', window.location.href).href) {
+      control.configurationCalls += 1;
+      if (control.configurationMode === 'error') throw new Error('Configuration unavailable');
+      const row = `<div><div>Currency</div><div>${control.currency}</div></div>`;
+      return {
+        ok: true,
+        headers: new Headers({ 'content-type': 'text/html', 'cache-control': 'max-age=3600' }),
+        text: async () => options.homeMarkup ?? `<div class="product-listing">${row}</div>`,
+      };
+    }
     if (url === enrichmentUrl && selectedSource === 'dummyjson') {
       control.enrichmentCalls += 1;
       assert(control.enrichmentCalls === 1, 'Only one enrichment read per fixture');
@@ -589,7 +602,7 @@ const tests = [
     }, Promise.resolve());
   }],
   ['keyed heading and description render above cards without affecting listing behavior', async (use) => {
-    const result = await ready(await use());
+    const result = await ready(await use(products, { homeCurrency: 'INR' }));
     const block = authorFields(result, [
       ['Currency', 'INR'], ['Heading', 'Featured Products'],
       ['Description', 'Explore our collection of products'], ['Products per page', '1'],
@@ -1144,21 +1157,21 @@ const tests = [
     equal(result.store.getState().comparisonIds, [beta, gamma]);
     equal(result.control.calls, 1);
   }],
-  ['authored currency defaults convert values in their discovery groups', async (use) => {
-    const result = await ready(await use());
+  ['homepage currency is shared across every authored discovery group', async (use) => {
+    const result = await ready(await use(products, { homeCurrency: 'INR' }));
     await [undefined, 'INR', 'usd', 'EUR', 'not-a-currency'].reduce(async (previous, currency) => {
       await previous;
       const block = currency === undefined ? result.block : result.mount(currency, currency);
       await result.waitForPrices();
-      const target = ['INR', 'usd', 'EUR'].includes(currency) ? currency.toUpperCase() : 'USD';
-      const amount = { INR: 108000, EUR: 1080, USD: 1200 }[target];
+      const target = 'INR';
+      const amount = 108000;
       const text = block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`);
       equal(text.textContent, new Intl.NumberFormat('en', { style: 'currency', currency: target }).format(amount));
       equal(block.querySelectorAll('.product-listing-authored > div').length, 1);
     }, Promise.resolve());
     equal(result.store.getState().products[0].price, 1200);
   }],
-  ['visitor currencies share converted prices across listing and comparison with USD filters',
+  ['visitor currency changes cannot override shared homepage prices or canonical USD filters',
     async (use) => {
       const result = await ready(await use(products, { currency: 'EUR' }));
       const sourceProducts = result.store.getState().products;
@@ -1171,6 +1184,7 @@ const tests = [
         await result.waitForPrices();
         const price = result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`);
         equal(comparison.querySelector('.product-comparison-price').textContent, price.textContent);
+        equal(price.textContent, new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR' }).format(1080));
         result.store.setSort('price-desc');
         equal(ids(result.block), [alpha, beta, gamma, delta]);
         result.store.applyFilters({ minPrice: 300, maxPrice: 1200 });
@@ -1184,29 +1198,47 @@ const tests = [
       equal(result.control.calls, 1);
       equal(result.control.rateCalls, 1);
     }],
-  ['saved explicit USD overrides authored currency and clearing restores the authored default',
+  ['saved USD and preference clearing cannot override homepage INR',
     async (use) => {
       const result = await ready(await use(products, { currency: 'INR', savedCurrency: 'USD' }));
       const price = () => result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`).textContent;
-      equal(price(), '$1,200.00');
+      equal(price(), new Intl.NumberFormat('en', { style: 'currency', currency: 'INR' }).format(108000));
       result.store.clearCurrencyPreference();
       await result.waitForPrices();
       equal(price(), new Intl.NumberFormat('en', { style: 'currency', currency: 'INR' }).format(108000));
     }],
-  ['missing rates use actual USD consistently in listing, comparison, and threshold labels',
+  ['missing rates clear display prices while canonical USD thresholds remain usable',
     async (use) => {
-      const result = await ready(await use(products, { savedCurrency: 'INR', rateMode: 'error' }));
+      const result = await ready(await use(products, {
+        savedCurrency: 'INR', homeCurrency: 'INR', rateMode: 'error',
+      }));
       const comparison = await result.mountComparison();
       const filter = await result.mountFilter();
       result.store.setComparisonSelected(alpha, true);
       result.store.applyFilters({ minPrice: 300 });
       await result.waitForPrices();
-      equal(comparison.querySelector('.product-comparison-price').textContent, '$1,200.00');
-      equal(result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`).textContent, '$1,200.00');
+      equal(comparison.querySelector('.product-comparison-price').textContent, 'Price unavailable');
+      equal(result.block.querySelector(`[data-product-id="${alpha}"] .product-listing-price`).textContent, 'Price unavailable');
       assert(filter.textContent.includes('Price range (USD)'));
+      assert(filter.querySelector('[data-filter-key="minPrice"]').textContent.includes('$300.00'));
       equal(result.store.getState().selectedCurrency, 'INR');
       equal(result.control.rateCalls, 1);
     }],
+  ['missing, duplicate, malformed and unsupported homepage currency fail closed', async (use) => {
+    const row = '<div><div>Currency</div><div>INR</div></div>';
+    await ['', `<div class="product-listing">${row}${row}</div>`,
+      '<div class="product-listing"><div><div>Currency</div></div></div>',
+      '<div class="product-listing"><div><div>Currency</div><div>JPY</div></div></div>']
+      .reduce(async (previous, homeMarkup) => {
+        await previous;
+        const result = await ready(await use(products, { homeMarkup, savedCurrency: 'USD' }));
+        equal(result.context.getDiscoveryPricing(result.block.ownerDocument).getSnapshot().status, 'error');
+        equal(result.block.querySelector('.product-listing-price').textContent, 'Price unavailable');
+        equal(result.control.configurationCalls, 1);
+        equal(result.control.rateCalls, 0);
+        equal(result.control.calls, 1);
+      }, Promise.resolve());
+  }],
   ['grid/list controls preserve local state, focus, and shared selections', async (use) => {
     const result = await ready(await use());
     const second = result.mount();

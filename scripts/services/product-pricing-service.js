@@ -1,4 +1,5 @@
-import currencyConfig, { supportedCurrencies } from '../config/currency.js';
+import currencyConfig from '../config/currency.js';
+import createProductCurrencyLoader from '../config/product-currency.js';
 import createCurrencyService from './currency-service.js';
 
 /** @typedef {import('../models/currency').CurrencyCode} CurrencyCode */
@@ -12,40 +13,50 @@ const emptyAmounts = Object.freeze({});
  * @param {{ getState: () => ProductDiscoveryState,
  * subscribe: (listener: (state: ProductDiscoveryState) => void) => () => void }} options.store
  * @param {import('../models/services').CurrencyServiceContract} [options.currencyService]
+ * @param {() => Promise<Readonly<{
+ * currency: CurrencyCode, expiresAt: number, reusable?: boolean}>>} [options.loadCurrency]
+ * @param {Document} [options.lifecycle]
  * @param {() => number} [options.now]
  * @returns {import('../models/services').ProductPricingServiceContract}
  */
 export default function createProductPricingService({
-  store, currencyService = createCurrencyService(), now = Date.now,
+  store, currencyService = createCurrencyService(), loadCurrency = createProductCurrencyLoader(),
+  lifecycle = typeof document === 'undefined' ? undefined : document, now = Date.now,
 }) {
   /** @type {Set<(value: ProductPricingSnapshot) => void>} */
   const listeners = new Set();
-  /** @type {CurrencyCode | null} */
-  let authoredCurrency = null;
+  /** @type {Readonly<{currency: CurrencyCode, expiresAt: number, reusable?: boolean}> | null} */
+  let configuration = null;
   /** @type {ProductDiscoveryState['products'] | null} */
   let products = null;
+  /** @type {ProductDiscoveryState['status'] | null} */
+  let catalogueStatus = null;
   let revision = 0;
   /** @type {(() => void) | null} */
   let unsubscribe = null;
-  /** @type {import('../models/currency').ExchangeRate | null} */
-  let usdQuote = null;
+  let deadline = 0;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+  let connecting = false;
   /** @type {ProductPricingSnapshot} */
   let snapshot = Object.freeze({
     status: 'idle',
-    targetCurrency: currencyConfig.fallbackCurrency,
+    targetCurrency: null,
     revision,
     quote: null,
     error: null,
     amounts: emptyAmounts,
+    comparisons: emptyAmounts,
   });
 
   /** @param {ProductPricingSnapshot} value */
   function publish(value) {
-    snapshot = Object.freeze(value);
+    const published = Object.freeze(value);
+    snapshot = published;
     [...listeners].forEach((listener) => {
-      if (!listeners.has(listener)) return false;
+      if (snapshot !== published || !listeners.has(listener)) return false;
       try {
-        listener(snapshot);
+        listener(published);
         return true;
       } catch {
         return false;
@@ -53,121 +64,206 @@ export default function createProductPricingService({
     });
   }
 
-  /** @param {ProductDiscoveryState} state */
-  function update(state) {
-    const targetCurrency = state.currencySource === 'fallback' && authoredCurrency
-      ? authoredCurrency : state.selectedCurrency;
-    const sameInput = products === state.products && snapshot.targetCurrency === targetCurrency;
-    if (state.status !== 'ready') {
-      if (snapshot.status === 'idle' && sameInput) return;
-      products = state.products;
-      revision += 1;
-      publish({
-        status: 'idle',
-        targetCurrency,
-        revision,
-        quote: null,
-        error: null,
-        amounts: emptyAmounts,
-      });
-      return;
-    }
-    if (sameInput && (snapshot.status === 'loading'
-      || (snapshot.status === 'ready' && snapshot.quote.expiresAt > now()))) return;
+  /** @param {ProductDiscoveryState} state @param {boolean} [force] */
+  function update(state, force = false) {
+    const sameInput = products === state.products && catalogueStatus === state.status;
+    if (!force && sameInput && (snapshot.status === 'loading'
+      || (snapshot.status === 'ready' && deadline > now()) || snapshot.status === 'error'
+      || (snapshot.status === 'idle' && state.status !== 'ready'))) return;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
     products = state.products;
+    catalogueStatus = state.status;
     revision += 1;
     const requestRevision = revision;
-    usdQuote = null;
+    deadline = 0;
     publish({
-      status: 'loading',
-      targetCurrency,
+      status: state.status === 'ready' ? 'loading' : 'idle',
+      targetCurrency: null,
       revision,
       quote: null,
       error: null,
       amounts: emptyAmounts,
+      comparisons: emptyAmounts,
     });
-    Promise.resolve().then(() => currencyService.getRate(
-      currencyConfig.canonicalCurrency,
-      targetCurrency,
-    )).then(async (quote) => {
+    if (state.status !== 'ready' || requestRevision !== revision || !listeners.size) return;
+    Promise.resolve().then(async () => {
       if (requestRevision !== revision || !listeners.size) return;
-      const identity = quote.target === currencyConfig.canonicalCurrency ? quote
-        : await currencyService.getRate(
-          currencyConfig.canonicalCurrency,
-          currencyConfig.canonicalCurrency,
-        );
+      const authority = !force && configuration && configuration.reusable !== false
+        && configuration.expiresAt > now()
+        ? configuration : Object.freeze({ ...await loadCurrency() });
       if (requestRevision !== revision || !listeners.size) return;
+      if (!Number.isFinite(authority.expiresAt) || authority.expiresAt <= now()) {
+        throw new Error('Homepage configuration has expired.');
+      }
+      configuration = authority;
+      const quote = Object.freeze({ ...await currencyService.getRate('USD', authority.currency) });
+      if (requestRevision !== revision || !listeners.size || configuration !== authority) return;
+      if (quote.base !== 'USD' || quote.target !== authority.currency) {
+        throw new Error('The authoritative currency quote is unavailable.');
+      }
+      currencyService.convertAmount(0, quote);
+      /** @type {Map<string, import('../models/currency').PriceComparison>} */
+      const comparisons = new Map();
       const amounts = Object.fromEntries(state.products.filter(
         (product) => Number.isFinite(product.price),
       ).map((product) => {
         if (product.sourceCurrency !== currencyConfig.canonicalCurrency) {
           throw new TypeError('Product prices must retain their canonical USD currency.');
         }
-        const amount = currencyService.convertAmount(/** @type {number} */ (product.price), quote);
+        const canonicalPrice = /** @type {number} */ (product.price);
+        const amount = currencyService.convertAmount(canonicalPrice, quote);
+        const { originalPrice } = product;
+        if (product.pdpContentProvenance?.kind !== 'demonstration'
+          && typeof originalPrice === 'number' && Number.isFinite(originalPrice)
+          && originalPrice > canonicalPrice) {
+          try {
+            const comparison = currencyService.compareAmounts(canonicalPrice, originalPrice, quote);
+            if (comparison) {
+              comparisons.set(product.id, Object.freeze({ ...comparison, current: amount }));
+            }
+          } catch {
+            comparisons.delete(product.id);
+          }
+        }
         return [product.id, amount];
       }));
-      usdQuote = identity;
+      deadline = Math.min(authority.expiresAt, quote.expiresAt);
+      if (deadline <= now()) throw new Error('Pricing has expired.');
+      timer = setTimeout(() => {
+        configuration = null;
+        update(store.getState(), true);
+      }, Math.min(deadline - now(), 2147483647));
       publish({
         status: 'ready',
-        targetCurrency,
+        targetCurrency: authority.currency,
         revision: requestRevision,
         quote,
         error: null,
         amounts: Object.freeze(amounts),
+        comparisons: Object.freeze(Object.fromEntries(comparisons)),
       });
     }).catch(() => {
       if (requestRevision !== revision || !listeners.size) return;
       publish({
         status: 'error',
-        targetCurrency,
+        targetCurrency: configuration?.currency ?? null,
         revision: requestRevision,
         quote: null,
         error: Object.freeze({ code: 'INVALID_DATA', message: 'Prices are unavailable.', status: null }),
         amounts: emptyAmounts,
+        comparisons: emptyAmounts,
       });
     });
   }
 
+  function refresh() {
+    configuration = null;
+    if (listeners.size) update(store.getState(), true);
+  }
+
+  function onResume() {
+    if (lifecycle?.visibilityState === 'visible') refresh();
+  }
+
+  /** @param {PageTransitionEvent} event */
+  function onPageShow(event) {
+    if (event.persisted) refresh();
+  }
+
+  function getSnapshot() {
+    if (snapshot.status === 'ready' && deadline <= now()) refresh();
+    return snapshot;
+  }
+
   /** @param {(value: ProductPricingSnapshot) => void} listener */
   function subscribe(listener) {
+    const initial = getSnapshot();
     listeners.add(listener);
-    if (!unsubscribe) unsubscribe = store.subscribe(update);
-    listener(snapshot);
+    if (!unsubscribe && !connecting) {
+      lifecycle?.addEventListener('visibilitychange', onResume);
+      lifecycle?.defaultView?.addEventListener('pageshow', onPageShow);
+      connecting = true;
+      const off = store.subscribe(update);
+      connecting = false;
+      if (listeners.size) unsubscribe = off;
+      else off();
+    }
+    if (snapshot === initial) listener(snapshot);
     return () => {
       if (!listeners.delete(listener) || listeners.size) return;
       unsubscribe?.();
       unsubscribe = null;
+      lifecycle?.removeEventListener('visibilitychange', onResume);
+      lifecycle?.defaultView?.removeEventListener('pageshow', onPageShow);
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
       products = null;
+      configuration = null;
       revision += 1;
+      snapshot = Object.freeze({
+        status: 'idle',
+        targetCurrency: null,
+        revision,
+        quote: null,
+        error: null,
+        amounts: emptyAmounts,
+        comparisons: emptyAmounts,
+      });
     };
-  }
-
-  /** @param {string | null} currency */
-  function setAuthoredCurrency(currency) {
-    const next = supportedCurrencies.find(({ code }) => code === currency)?.code ?? null;
-    if (next === authoredCurrency) return;
-    authoredCurrency = next;
-    if (listeners.size) update(store.getState());
   }
 
   /** @param {string} id @param {string} [locale] @returns {string | null} */
   function formatPrice(id, locale) {
-    if (snapshot.status !== 'ready'
-      || !Object.prototype.hasOwnProperty.call(snapshot.amounts, id)) return null;
-    return currencyService.formatMoney(snapshot.amounts[id], locale);
+    const current = getSnapshot();
+    if (current.status !== 'ready'
+      || !Object.prototype.hasOwnProperty.call(current.amounts, id)) return null;
+    return currencyService.formatMoney(current.amounts[id], locale);
+  }
+
+  /** @param {string} id @param {string} [locale]
+   * @returns {import('../models/currency').FormattedPriceComparison | null} */
+  function formatComparison(id, locale) {
+    const current = getSnapshot();
+    if (current.status !== 'ready'
+      || !Object.prototype.hasOwnProperty.call(current.comparisons, id)) return null;
+    const comparison = current.comparisons[id];
+    return Object.freeze({
+      current: currencyService.formatMoney(comparison.current, locale),
+      original: currencyService.formatMoney(comparison.original, locale),
+      savings: currencyService.formatMoney(comparison.savings, locale),
+      percentage: comparison.percentage > 0
+        ? new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(comparison.percentage)
+        : '',
+    });
   }
 
   /** @param {number} amount @param {string} [locale] @returns {string | null} */
   function formatUsd(amount, locale) {
-    if (!usdQuote || usdQuote.expiresAt <= now()) return null;
     try {
-      return currencyService.formatMoney(currencyService.convertAmount(amount, usdQuote), locale);
+      const time = now();
+      const quote = Object.freeze({
+        base: /** @type {const} */ ('USD'),
+        target: /** @type {const} */ ('USD'),
+        rate: 1,
+        provider: 'identity',
+        asOf: new Date(time).toISOString().slice(0, 10),
+        fetchedAt: time,
+        expiresAt: time + currencyConfig.rateCacheDurationMs,
+      });
+      return currencyService.formatMoney(currencyService.convertAmount(amount, quote), locale);
     } catch {
       return null;
     }
   }
 
   return {
-    subscribe, setAuthoredCurrency, getSnapshot: () => snapshot, formatPrice, formatUsd,
+    subscribe,
+    setAuthoredCurrency: () => {},
+    getSnapshot,
+    formatPrice,
+    formatComparison,
+    formatUsd,
+    refresh,
   };
 }

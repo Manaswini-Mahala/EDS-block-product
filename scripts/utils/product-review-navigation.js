@@ -17,7 +17,13 @@ function matches(target, source, productId) {
 
 export function openProductReview(origin, source, productId) {
   const targets = [...(documents.get(origin.ownerDocument) || [])]
-    .filter((target) => matches(target, source, productId));
+    .filter((target) => matches(target, source, productId))
+    .sort((first, second) => {
+      const position = first.block.compareDocumentPosition(second.block);
+      if (position === 4 || position === 20) return -1;
+      if (position === 2 || position === 10) return 1;
+      return 0;
+    });
   const section = origin.closest('.section');
   const target = targets.find((entry) => section && entry.block.closest('.section') === section)
     || targets[0];

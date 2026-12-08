@@ -65,37 +65,99 @@ export default function decorate(block) {
   let selected = 0;
   const storage = createReviewStorage(() => doc.defaultView.localStorage);
   const reviewList = element('div', 'product-tabs-review-list');
-  const localCount = element('p', 'product-tabs-local-count');
+  const emptyReviews = element('p', 'product-tabs-empty', 'No reviews yet.');
+  function star() {
+    const icon = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    Object.entries({
+      viewBox: '0 0 24 24',
+      width: '24',
+      height: '24',
+      'aria-hidden': 'true',
+      focusable: 'false',
+    })
+      .forEach(([name, value]) => icon.setAttribute(name, value));
+    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z');
+    icon.append(path);
+    return icon;
+  }
+  function rating(value, label = 'Rating') {
+    const group = element('div', 'product-tabs-rating');
+    group.setAttribute('role', 'img');
+    group.setAttribute('aria-label', `${label}: ${value} out of 5`);
+    const stars = element('span', 'product-tabs-rating-stars');
+    stars.setAttribute('aria-hidden', 'true');
+    for (let index = 0; index < 5; index += 1) {
+      const outline = element('span', 'product-tabs-star');
+      const fill = element('span', 'product-tabs-star-fill');
+      fill.style.width = `${Math.max(0, Math.min(1, value - index)) * 100}%`;
+      fill.append(star());
+      outline.append(star(), fill);
+      stars.append(outline);
+    }
+    const number = element('span', '', `${value} out of 5`);
+    number.setAttribute('aria-hidden', 'true');
+    group.append(stars, number);
+    return group;
+  }
+  function reviewItem(name, value, text) {
+    const item = element('article', 'product-tabs-review');
+    const author = element('p');
+    author.append(element('strong', '', name));
+    item.append(author, rating(value), element('p', '', text));
+    return item;
+  }
+  function storageMessage(result) {
+    if (result === 'full') return 'This product has reached the limit of 200 saved reviews on this device. Your draft has been kept.';
+    if (result === 'invalid-data') return 'Saved review data is invalid and has not been overwritten. Your draft has been kept.';
+    return 'Browser storage is unavailable. Your review could not be saved; your draft has been kept.';
+  }
   const form = element('form', 'product-tabs-review-form');
   form.noValidate = true;
   const formHeading = element(headingTag, '', 'Write a Review');
   formHeading.tabIndex = -1;
   const inputs = {};
   form.append(formHeading);
-  [['name', 'Reviewer name', 'input'], ['rating', 'Rating (1-5)', 'input'],
+  [['name', 'Reviewer name', 'input'],
     ['text', 'Review text', 'textarea']].forEach(([name, label, tag]) => {
     const field = element(tag);
     field.name = name;
     field.id = `product-tabs-${sequence}-review-${name}`;
     field.required = true;
-    if (name === 'rating') {
-      field.type = 'number';
-      field.min = '1';
-      field.max = '5';
-      field.step = '1';
-    } else field.maxLength = name === 'name' ? 100 : 5000;
+    field.maxLength = name === 'name' ? 100 : 5000;
     const caption = element('label', '', label);
     caption.htmlFor = field.id;
     inputs[name] = field;
     form.append(caption, field);
   });
+  const ratingField = element('fieldset', 'product-tabs-rating-field');
+  const ratingOptions = element('div', 'product-tabs-rating-options');
+  const radios = Array.from({ length: 5 }, (_, index) => {
+    const option = element('label', 'product-tabs-rating-option');
+    const radio = element('input');
+    radio.type = 'radio';
+    radio.name = 'rating';
+    radio.value = String(index + 1);
+    radio.id = `product-tabs-${sequence}-review-rating-${index + 1}`;
+    radio.required = true;
+    const label = `${index + 1} ${index === 0 ? 'star' : 'stars'}`;
+    radio.setAttribute('aria-label', label);
+    option.title = label;
+    option.htmlFor = radio.id;
+    option.append(radio, star());
+    ratingOptions.append(option);
+    return radio;
+  });
+  ratingField.append(element('legend', '', 'Your rating'), ratingOptions);
+  [inputs.rating] = radios;
+  inputs.text.previousElementSibling.before(ratingField);
   const submit = element('button', '', 'Submit review');
   submit.type = 'submit';
   const feedback = element('p', 'product-tabs-review-feedback');
   feedback.id = `product-tabs-${sequence}-feedback`;
   feedback.setAttribute('role', 'status');
   feedback.setAttribute('aria-atomic', 'true');
-  Object.values(inputs).forEach((input) => input.setAttribute('aria-describedby', feedback.id));
+  [inputs.name, inputs.text, ...radios].forEach((input) => input.setAttribute('aria-describedby', feedback.id));
   form.append(submit, feedback);
 
   function activate(index) {
@@ -118,20 +180,16 @@ export default function decorate(block) {
   function refreshReviews() {
     if (!scope) return;
     const stored = storage.read(scope.source, scope.productId);
+    emptyReviews.remove();
     reviewList.querySelectorAll('[data-local-review]').forEach((node) => node.remove());
     stored.reviews.forEach((review) => {
-      const item = element('article', 'product-tabs-review');
+      const item = reviewItem(review.name, review.rating, review.text);
       item.dataset.localReview = 'true';
-      item.append(
-        element('p', 'product-tabs-disclosure', 'Locally submitted'),
-        element('p', '', `${review.name} - ${review.rating} out of 5`),
-        element('p', '', review.text),
-      );
       reviewList.append(item);
     });
-    localCount.textContent = `Locally submitted reviews: ${stored.reviews.length}`;
+    if (!reviewList.children.length) reviewList.append(emptyReviews);
     if (!['empty', 'success'].includes(stored.status)) {
-      feedback.textContent = 'Saved reviews could not be read. Browser storage may be unavailable or invalid; your draft will be kept.';
+      feedback.textContent = storageMessage(stored.status);
     }
   }
 
@@ -173,24 +231,15 @@ export default function decorate(block) {
     }
     const reviews = panels.get('Reviews');
     reviewList.replaceChildren();
-    const samples = currentProduct.reviews || [];
-    samples.forEach((review) => {
-      const item = element('article', 'product-tabs-review');
-      const demo = review.demonstration || currentProduct.pdpContentProvenance?.kind === 'demonstration';
-      item.append(
-        element('p', 'product-tabs-disclosure', demo
-          ? 'Demonstration reviews - supplied sample' : 'Supplied review'),
-        element('p', '', `${review.author || 'Author not supplied'} - ${review.rating} out of 5`),
-        element('p', '', review.comment),
-      );
-      if (review.date) item.append(element('p', '', review.date));
+    (currentProduct.reviews || []).filter((review) => !review.demonstration
+      && currentProduct.pdpContentProvenance?.kind !== 'demonstration').forEach((review) => {
+      const item = reviewItem(review.author || 'Anonymous', review.rating, review.comment);
+      item.dataset.reviewOrigin = 'supplied';
       reviewList.append(item);
     });
-    if (!samples.length) notice(reviewList, 'Demonstration reviews', 'Example review: this sample shows where a customer could describe their experience. It is not genuine customer activity or a verified rating.');
     reviews.replaceChildren();
-    if (currentProduct.rating !== undefined) reviews.append(element('p', '', `Supplied product rating: ${currentProduct.rating} out of 5`));
-    if (currentProduct.reviewCount !== undefined) reviews.append(element('p', '', `${currentProduct.pdpContentProvenance?.kind === 'demonstration' ? 'Demonstration' : 'Provider'} review count: ${currentProduct.reviewCount}`));
-    reviews.append(localCount, reviewList, form);
+    if (currentProduct.rating !== undefined) reviews.append(rating(currentProduct.rating, 'Product rating'));
+    reviews.append(form, reviewList);
     feedback.textContent = '';
     form.reset();
     refreshReviews();
@@ -256,28 +305,28 @@ export default function decorate(block) {
       });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
-        const invalid = Object.values(inputs).find(
+        const invalid = [inputs.name, inputs.rating, inputs.text].find(
           (input) => !input.value.trim() || !input.checkValidity(),
         );
         Object.values(inputs).forEach((input) => input.removeAttribute('aria-invalid'));
         if (invalid) {
           invalid.setAttribute('aria-invalid', 'true');
-          feedback.textContent = 'Enter your name, a whole-number rating from 1 to 5, and review text.';
+          feedback.textContent = 'Enter your name, choose a star rating, and enter review text.';
           invalid.focus();
           invalid.scrollIntoView({ block: 'nearest' });
           return;
         }
         const result = storage.append(scope.source, scope.productId, {
           name: inputs.name.value.trim(),
-          rating: Number(inputs.rating.value),
+          rating: Number(form.elements.namedItem('rating').value),
           text: inputs.text.value.trim(),
         });
         if (result.status !== 'success') {
-          feedback.textContent = 'Your review could not be saved in this browser. Your draft has been kept; check storage availability before trying again.';
+          feedback.textContent = storageMessage(result.status);
         } else {
           refreshProductReviews(doc, scope.source, scope.productId);
           form.reset();
-          feedback.textContent = 'Review saved in this browser. It is labelled Locally submitted and does not change the product rating or provider count.';
+          feedback.textContent = 'Review saved on this device.';
         }
         feedback.scrollIntoView({ block: 'nearest' });
       }, options);

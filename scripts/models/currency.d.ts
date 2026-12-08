@@ -29,17 +29,32 @@ export interface Money {
   readonly fractionDigits: number;
 }
 
+export interface PriceComparison {
+  readonly current: Money;
+  readonly original: Money;
+  readonly savings: Money;
+  readonly percentage: number;
+}
+
+export interface FormattedPriceComparison {
+  readonly current: string;
+  readonly original: string;
+  readonly savings: string;
+  readonly percentage: string;
+}
+
 interface PricingIdentity {
-  readonly targetCurrency: CurrencyCode;
+  readonly targetCurrency: CurrencyCode | null;
   readonly revision: number;
 }
 
 export type PricingSnapshot = PricingIdentity & (
   | { readonly status: 'idle' | 'loading'; readonly quote: null; readonly error: null }
-  | { readonly status: 'ready'; readonly quote: ExchangeRate; readonly error: null }
+  | { readonly status: 'ready'; readonly targetCurrency: CurrencyCode; readonly quote: ExchangeRate; readonly error: null }
   | { readonly status: 'error'; readonly quote: null; readonly error: ServiceFailure }
 );
 
 export type ProductPricingSnapshot = PricingSnapshot & {
   readonly amounts: Readonly<Record<string, Money>>;
+  readonly comparisons: Readonly<Record<string, PriceComparison>>;
 };

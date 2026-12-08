@@ -911,9 +911,13 @@ touch or keyboard input at scroll boundaries.
 
 Overview reuses description/brand/category. Specifications retains the supplied
 definition list, never merges the illustrative highlight band. Missing Overview or
-specifications use clearly labelled Demo data. Reviews distinguish supplied entries,
-Demonstration reviews and Locally submitted entries; missing entries show a labelled
-example, never a fabricated customer rating/count. Q&A uses supplied entries or
+specifications use clearly labelled Demo data. Reviews omit demonstration-marked entries
+and generated examples. Aggregate demonstration provenance also excludes supplied review
+entries conservatively. Eligible supplied and locally saved entries share a presentation:
+bold name, stars and review text, without provenance labels or separate counts. An empty
+list says exactly "No reviews yet." The unchanged product rating appears as stars and
+its numerical value, followed immediately by the form and then the review list.
+Q&A uses supplied entries or
 Example Q&A and marks unanswered questions honestly. Support reuses supplied policies,
 text and validated links; each missing text group has Example support information
 that explicitly is not a seller commitment. Aggregate demonstration provenance is
@@ -935,9 +939,12 @@ and detail nodes. Independent instances have unique heading IDs. The helper's op
 rebinds one listener and reconnects the shared subscription.
 
 The local review form requires a name (100 characters maximum), integer rating 1–5
-and review text (5000 characters maximum). Only successful browser persistence clears
-the draft and adds a Locally submitted review. Failures retain the draft and give
-feedback; malformed saved data is not overwritten. Up to 200 local reviews are retained
+and review text (5000 characters maximum). Five named native radio stars support click,
+tap, arrow keys and Space, with visible selection/focus and no initial rating selection.
+Only successful browser persistence clears the draft and adds a review. Failures retain
+all draft fields, including the selected star. Feedback distinguishes the 200-review limit,
+invalid saved data and unavailable/blocked storage; corrupt data is never overwritten.
+Up to 200 local reviews are retained
 per source/product, without changing normalized ratings, reviewCount or commerce.
 Storage is browser/origin-local, not authenticated, synchronized or sent to a backend.
 Concurrent writes from separate browser tabs are not transactional.
@@ -953,14 +960,15 @@ Reads/submissions validate the exact envelope and entry shapes, scope, lengths a
 Stored/submitted text always uses textContent. Reviews are separate from cart/wishlist.
 `scripts/utils/product-review-navigation.js` registers connected instance callbacks, not
 product/review state. Write a Review matches source and product ID, preferring the same
-EDS section and then the first registered match. It activates Reviews, scrolls the form
+EDS section and choosing the first match in DOM order, including for the outside-section
+fallback. Removal/reconnection/redecoration does not change this ordering. It activates Reviews, scrolls the form
 into view and focuses its heading. Successful submissions refresh matching instances;
 storage events refresh other open documents. Teardown unregisters callbacks/listeners.
 
 The existing PDP runner includes both-source Details coverage and passes representative
 raw DummyJSON fields through the real adapter/normalizer. Focused runs use
 `/test/pdp-blocks.html?only=product-tabs&source=local` or `source=dummyjson`. Native retry
-Enter/Space tests require the existing `pressPDPKey` binding. Responsive checks cover
+Enter/Space and native radio-key tests require the existing `pressPDPKey` binding. Responsive checks cover
 320/360/768/900/1100/1280/1440px, long text, and 2x CSS zoom; browser-toolbar zoom remains a
 separate manual check. Local fixtures and API previews do not verify DA.live publishing.
 Run `node --test test/product-review-storage.test.mjs` for review persistence and navigation
@@ -978,8 +986,9 @@ Author an independently placeable one-column block; a blank row is sufficient:
 ```
 
 Optional headings, rich introduction text and links retain their nodes. Without an
-authored heading the block supplies "Related Products". No count, currency, product
-ID or data rows are configured. The initial maximum is three. Standard EDS loading
+authored heading the block supplies "You May Also Like". No count, currency, product
+ID or data rows are configured. The block explicitly requests up to six products;
+the shared selector's default remains three. Standard EDS loading
 requires no bootstrap changes and no DA.live document has been modified.
 
 The pure `selectRelatedProducts(product, catalogue, limit = 3)` helper in
@@ -991,11 +1000,19 @@ Invalid product/catalogue arguments or nonnumeric limits throw TypeError; negati
 fractional or unsafe limits throw RangeError. A zero limit returns an empty array.
 
 Cards display supplied images with missing/broken-media fallbacks, linked names,
-optional brands/descriptions, formatted prices and actual availability. Unavailable
-products remain visible, including when the current product is out of stock. Text is
-never interpreted as HTML; descriptions display up to three lines. The responsive
-grid has one mobile, two tablet and three desktop columns, with stable 4:3 media.
-There are no comparison controls, filters, pagination, sorting or carousel.
+supplied numeric ratings (including zero), and shared formatted prices. Missing
+ratings are omitted; review counts are not displayed or inferred from sample reviews.
+Unavailable products remain eligible, including when the current product is out of
+stock. Text is never interpreted as HTML. Media retains its stable 4:3 aspect ratio.
+
+The scroll-snap carousel shows two cards at tablet/desktop widths (600px and above)
+and one below 600px. Labelled previous/next buttons beside the heading advance by
+two or one respectively, disable at the ends, and hide when all matches fit. Mobile
+supports native touch scrolling. There is no autoplay, wrapping or unrelated backfill.
+Odd final pages retain the normal card width. Offscreen cards are inert and their
+links leave the tab order; a polite status announces the visible product range.
+Native buttons support Enter/Space and visible focus, have 44px touch targets, and
+respect reduced-motion preferences. There are no comparison controls, filters or sorting.
 
 Links use only `buildProductUrl(candidate.id, source)` and the locked source identity:
 `/product?productId=<encoded-id>&source=local|dummyjson`. Opaque IDs, including internal
@@ -1005,18 +1022,24 @@ or navigation interception is introduced.
 The existing PDP snapshot provides both current product and full catalogue. Matching
 only recomputes when either reference changes, independently of Listing filters.
 Prices use the existing document/default coordinator; currency updates change price
-text and truthful fallback notices without replacing cards or focused links. Shared
+text and truthful fallback notices without replacing cards, focused links or carousel
+position. Product/catalogue changes reset the carousel; resizing reconciles its page
+and keeps a focused product visible. Shared
 messages handle non-ready states with delegated explicit retry. Empty matches show
 "No related products found." The existing disconnect hook aborts block-owned retry
-and media listeners. Explicit redecoration reconnects once and reconciles images that
+and media/scroll/resize listeners, its resize observer and pending scroll timer.
+Explicit redecoration reconnects once and reconciles images that
 finished loading while detached, without another catalogue request.
 
 Run `node --test test/related-product-selectors.test.mjs` for pure selector coverage.
 The existing PDP browser runner covers both actual normalization paths, optional/safe
 content, correct source-specific links, pricing, media, statuses, multiple instances,
-cleanup, native keys and retained nodes/focus. Focused URLs use
+cleanup, native keys, paging, odd/fewer matches, standalone/combined layouts,
+responsive sizes, reduced motion, native touch and retained nodes/focus. Focused URLs use
 `/test/pdp-blocks.html?only=related-products&source=local` or `source=dummyjson`.
-Native tests require the existing `pressPDPKey` binding. Verify 320/768/1280px screenshots,
+Native keyboard tests require the existing `pressPDPKey` binding; native touch tests
+require `swipePDPCarousel`, which dispatches a real touch drag over the visible fixture
+track. The runner reports explicit skips when either binding is absent. Verify 320/768/1280px screenshots,
 long text and zoom alongside the existing native, contract, lint and browser regressions.
 The API preview now shows all five PDP blocks; mock/preview evidence does not establish
 DA.live publishing or live page metadata.

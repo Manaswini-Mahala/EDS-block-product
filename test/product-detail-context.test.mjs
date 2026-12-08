@@ -210,11 +210,14 @@ test('document owner reuses existing pricing and one detail context without PDP 
   const fetch = context.mock.method(globalThis, 'fetch', async () => ({
     ok: true, json: async () => [{ id: '001', name: 'First', price: 10 }],
   }));
-  const doc = { head, location: new URL('https://example.com/product?productId=001&source=local') };
+  const doc = Object.assign(new EventTarget(), {
+    head, location: new URL('https://example.com/product?productId=001&source=local'),
+  });
   const detail = getProductDetailContext(doc);
   const pricing = getDiscoveryPricing(doc);
   assert.equal(getProductDetailContext(doc), detail);
   assert.equal(getDiscoveryPricing(doc), pricing);
+  assert.equal(getDiscoveryPricing({ ownerDocument: doc }, 'special'), pricing);
   assert.equal(detail.getSnapshot().pricing, pricing.getSnapshot());
   assert.equal(fetch.mock.callCount(), 0);
   const off = detail.subscribe(() => {});
@@ -369,7 +372,11 @@ test('real pricing service alone computes Money and shares its snapshot with eve
   const fixture = setup(context);
   const currencyService = createCurrencyService();
   const convert = context.mock.method(currencyService, 'convertAmount');
-  const pricing = createProductPricingService({ store: fixture.store, currencyService });
+  const pricing = createProductPricingService({
+    store: fixture.store,
+    currencyService,
+    loadCurrency: async () => ({ currency: 'USD', expiresAt: Date.now() + 60000 }),
+  });
   const detail = createProductDetailContext({
     store: fixture.store,
     pricing,
@@ -387,7 +394,7 @@ test('real pricing service alone computes Money and shares its snapshot with eve
   assert.equal(snapshot.pricing, pricing.getSnapshot());
   assert.equal(snapshot.pricing.amounts['001'].minorUnits, 1000);
   assert(Object.isFrozen(snapshot.pricing.amounts['001']));
-  assert.equal(convert.mock.callCount(), 1);
+  assert.equal(convert.mock.callCount(), 2);
   assert.equal(fixture.stateListeners.size, 2);
   first();
   assert.equal(fixture.stateListeners.size, 2);

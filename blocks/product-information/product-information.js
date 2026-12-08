@@ -108,6 +108,9 @@ export default function decorate(block) {
   const title = element(headingTag, 'product-information-name');
   const ratingRow = element('div', 'product-information-rating-row');
   const rating = element('p', 'product-information-rating');
+  rating.setAttribute('role', 'img');
+  const ratingSeparator = element('span', 'product-information-rating-separator');
+  ratingSeparator.setAttribute('aria-hidden', 'true');
   const reviewCount = element('p', 'product-information-review-count');
   const reviewAction = element('span', 'product-information-review-action');
   const writeReview = element('button', 'product-information-write-review', 'Write a Review');
@@ -117,11 +120,15 @@ export default function decorate(block) {
   comingLater.id = `product-information-review-later-${sequence}`;
   writeReview.setAttribute('aria-describedby', comingLater.id);
   reviewAction.append(writeReview, comingLater);
-  ratingRow.append(rating, reviewCount, reviewAction);
+  ratingRow.append(rating, ratingSeparator, reviewAction, reviewCount);
   const metadata = element('dl', 'product-information-metadata');
   const price = element('p', 'product-information-price');
   price.setAttribute('role', 'status');
   price.setAttribute('aria-atomic', 'true');
+  const priceRow = element('div', 'product-information-price-row');
+  const discount = element('p', 'product-information-discount');
+  discount.hidden = true;
+  priceRow.append(price, discount);
   const priceNotice = element('p', 'product-information-price-notice');
   const comparison = element('div', 'product-information-comparison');
   const originalLabel = element('span', '', 'Original price: ');
@@ -130,7 +137,6 @@ export default function decorate(block) {
   const original = element('p');
   original.append(originalLabel, originalPrice);
   comparison.append(original, savings);
-  const discount = element('p', 'product-information-discount');
   const description = element('p', 'product-information-description');
   const summaries = element('dl', 'product-information-summaries');
   summaries.setAttribute('aria-label', 'Product specification highlights');
@@ -142,10 +148,9 @@ export default function decorate(block) {
     subtitle,
     demonstration,
     ratingRow,
-    price,
+    priceRow,
     comparison,
     priceNotice,
-    discount,
     summaries,
     features,
     metadata,
@@ -174,9 +179,12 @@ export default function decorate(block) {
       subtitle.hidden = !product.subtitle?.trim();
       title.textContent = product.name;
       rating.textContent = product.rating !== undefined
-        ? `Rating ${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(product.rating)} out of 5`
+        ? new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(product.rating)
         : '';
       rating.hidden = product.rating === undefined;
+      ratingSeparator.hidden = rating.hidden;
+      if (rating.hidden) rating.removeAttribute('aria-label');
+      else rating.setAttribute('aria-label', `Rating ${rating.textContent} out of 5`);
       reviewCount.textContent = product.reviewCount !== undefined
         ? `${isDemonstration ? 'Demonstration review count: ' : 'Review count: '}${product.reviewCount}`
         : '';
@@ -231,8 +239,6 @@ export default function decorate(block) {
       metadata.hidden = !metadata.children.length;
       description.textContent = product.description || '';
       description.hidden = !product.description?.trim();
-      discount.hidden = !(product.discountPercentage > 0);
-      discount.textContent = discount.hidden ? '' : `${product.discountPercentage}% discount`;
     }
     const formatted = pricing.formatPrice(product.id, locale);
     const priceText = formatted ?? (!Number.isFinite(product.price)
@@ -240,22 +246,19 @@ export default function decorate(block) {
       ? 'Price unavailable' : 'Loading price...');
     if (price.textContent !== priceText) price.textContent = priceText;
     const { quote } = snapshot.pricing;
-    const canCompare = snapshot.pricing.status === 'ready' && quote?.target === 'USD'
-      && formatted !== null && product.sourceCurrency === 'USD'
-      && product.pdpContentProvenance?.kind !== 'demonstration'
-      && Number.isFinite(product.originalPrice) && Number.isFinite(product.price)
-      && product.originalPrice > product.price;
-    const originalText = canCompare ? pricing.formatUsd(product.originalPrice, locale) : null;
-    const savingsText = canCompare
-      ? pricing.formatUsd(product.originalPrice - product.price, locale) : null;
-    const comparisonHidden = originalText === null || savingsText === null
-      || originalText === formatted || savingsText === pricing.formatUsd(0, locale);
+    const priceComparison = pricing.formatComparison(product.id, locale);
+    const originalText = priceComparison?.original || '';
+    const comparisonHidden = priceComparison === null;
     if (comparison.hidden !== comparisonHidden) comparison.hidden = comparisonHidden;
-    if (originalPrice.textContent !== (originalText || '')) {
-      originalPrice.textContent = originalText || '';
-    }
-    const savingsLabel = savingsText === null ? '' : `Save ${savingsText}`;
+    if (originalPrice.textContent !== originalText) originalPrice.textContent = originalText;
+    const savingsLabel = priceComparison ? `You save ${priceComparison.savings}` : '';
     if (savings.textContent !== savingsLabel) savings.textContent = savingsLabel;
+    const percentage = product.discountPercentage;
+    const discountHidden = typeof percentage !== 'number' || !Number.isFinite(percentage)
+      || percentage <= 0 || percentage >= 100;
+    if (discount.hidden !== discountHidden) discount.hidden = discountHidden;
+    const discountText = discountHidden ? '' : `${percentage}% OFF`;
+    if (discount.textContent !== discountText) discount.textContent = discountText;
     const noticeHidden = snapshot.pricing.status !== 'ready'
       || quote?.target === snapshot.pricing.targetCurrency;
     if (priceNotice.hidden !== noticeHidden) priceNotice.hidden = noticeHidden;

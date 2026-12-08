@@ -572,9 +572,14 @@ and consumer tests. Missing sample media may depend on separately published cont
   when persistence fails; do not expose storage codes or change product-loading errors.
 - Product Tabs renders five manually activated, instance-local tabs using the existing
   snapshot: Overview, Specifications, Reviews, Q&A and Support. Preserve arbitrary
-  specification keys/values and safe text rendering. Missing content uses explicitly
-  labelled demonstration/example content, never verified specifications, customer
-  activity or seller commitments. Do not merge illustrative highlights into specs.
+  specification keys/values and safe text rendering. Missing content outside Reviews uses
+  explicitly labelled demonstration/example content, never verified specifications or
+  seller commitments. Reviews excludes demonstration entries (including aggregate demo
+  provenance) and generated examples; its neutral empty state is "No reviews yet."
+  Render the unchanged aggregate stars/value, native-radio star form, then the review
+  list (bold name, stars, text), without origin labels or separate counts. Retain origin
+  internally and never combine local entries into Product ratings/counts.
+  Do not merge illustrative highlights into specs.
   API specifications retain the existing allowlisted
   mapping and minimum-order text remains descriptive. Preserve nodes across unrelated
   State/pricing updates; out-of-stock does not hide information. Unique heading IDs,
@@ -607,10 +612,14 @@ and consumer tests. Missing sample media may depend on separately published cont
   version/source/productId/reviews envelope, source and encoded-ID-scoped localStorage
   keys `product-discovery.reviews.v1.<source>.<encodedId>`, validated name/rating/text.
   Read statuses are success/empty/invalid-data/unavailable; append also reports full.
-  Invalid/unavailable storage retains drafts; only persisted reviews enter the local list.
+  Malformed JSON and invalid envelopes report invalid-data, not unavailable. Full (200),
+  invalid-data and unavailable storage give distinct feedback and retain all draft fields;
+  invalid saved data is never overwritten. Only persisted reviews enter the local list.
   Never mutate Product ratings/counts. `product-review-navigation.js` registers connected
   callbacks scoped by document/source/product ID; Information opens the same-section
-  matching Tabs instance or first match, with form scroll/focus. Registrations clean up
+  matching Tabs instance in DOM order, then the first matching instance in DOM order
+  outside that section, with form scroll/focus. Reconnection/redecoration does not switch
+  targeting to registration order. Registrations clean up
   on disconnect. Success refreshes matching instances; storage events refresh other pages.
   Related Products extends the same harness with both-source normalized card, source
   navigation, media, currency, lifecycle, retained focus and native-key checks. Focus

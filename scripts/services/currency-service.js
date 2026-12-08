@@ -54,9 +54,10 @@ function decimalParts(value) {
   };
 }
 
-/** @param {number} amount @param {number} rate @param {number} fractionDigits */
+/** @param {number | {coefficient: bigint, exponent: number}} amount
+ * @param {number} rate @param {number} fractionDigits */
 function roundedMinorUnits(amount, rate, fractionDigits) {
-  const price = decimalParts(amount);
+  const price = typeof amount === 'number' ? decimalParts(amount) : amount;
   const multiplier = decimalParts(rate);
   const exponent = price.exponent + multiplier.exponent + fractionDigits;
   const coefficient = price.coefficient * multiplier.coefficient;
@@ -127,6 +128,32 @@ export default function createCurrencyService({
     });
   }
 
+  /** @param {number} amount @param {number} original @param {ExchangeRate} quote
+   * @returns {import('../models/currency').PriceComparison | null} */
+  function compareAmounts(amount, original, quote) {
+    const current = convertAmount(amount, quote);
+    if (!Number.isFinite(original) || original < 0) invalid('original USD amount');
+    if (original <= amount) return null;
+    const selling = decimalParts(amount);
+    const listed = decimalParts(original);
+    const exponent = Math.min(selling.exponent, listed.exponent);
+    const originalCoefficient = listed.coefficient * (10n ** BigInt(listed.exponent - exponent));
+    const currentCoefficient = selling.coefficient * (10n ** BigInt(selling.exponent - exponent));
+    const coefficient = originalCoefficient - currentCoefficient;
+    const previous = convertAmount(original, quote);
+    const savings = Object.freeze({
+      currency: quote.target,
+      minorUnits: roundedMinorUnits({ coefficient, exponent }, quote.rate, current.fractionDigits),
+      fractionDigits: current.fractionDigits,
+    });
+    if (!savings.minorUnits || previous.minorUnits <= current.minorUnits) return null;
+    const percentage = Number((coefficient * 10000n + originalCoefficient / 2n)
+      / originalCoefficient) / 100;
+    return Object.freeze({
+      current, original: previous, savings, percentage,
+    });
+  }
+
   /** @param {Money} money @param {string} [locale] @returns {string} */
   function formatMoney(money, locale) {
     if (money === null || typeof money !== 'object' || Array.isArray(money)) invalid('money');
@@ -154,5 +181,7 @@ export default function createCurrencyService({
     }
   }
 
-  return { getRate, convertAmount, formatMoney };
+  return {
+    getRate, convertAmount, compareAmounts, formatMoney,
+  };
 }

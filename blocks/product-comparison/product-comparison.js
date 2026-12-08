@@ -109,6 +109,7 @@ export default function decorate(block) {
   let lastProducts;
   let lastIds;
   let lastFormatter;
+  let renderRevision = 0;
   let unsubscribe;
   let disposeContext;
 
@@ -212,10 +213,14 @@ export default function decorate(block) {
       });
       table.append(body);
     });
-    content.append(table);
+    return table;
   }
 
   function render(snapshot) {
+    renderRevision += 1;
+    const requestRevision = renderRevision;
+    const pricingSnapshot = pricing?.getSnapshot();
+    if (requestRevision !== renderRevision) return;
     const ready = snapshot.status === 'ready';
     block.setAttribute('aria-busy', String(['idle', 'loading'].includes(snapshot.status)));
     const products = ready ? snapshot.comparisonIds.map(
@@ -233,22 +238,24 @@ export default function decorate(block) {
     if (status.textContent !== message) status.textContent = message;
     feedback.textContent = [loadingMessage, warning].filter(Boolean).join(' ');
     if (lastProducts === snapshot.products && lastIds === snapshot.comparisonIds
-      && lastFormatter === pricing?.getSnapshot()) return;
+      && lastFormatter === pricingSnapshot) return;
     const focused = document.activeElement;
     const focusedId = content.contains(focused) ? focused.dataset.removeId : null;
     const previous = [...content.querySelectorAll('[data-remove-id]')].map((button) => button.dataset.removeId);
     const previousIndex = previous.indexOf(focusedId);
-    content.replaceChildren();
-    if (products.length) renderProducts(products);
+    const table = products.length ? renderProducts(products) : null;
+    const currentPricing = pricing?.getSnapshot();
+    if (requestRevision !== renderRevision || currentPricing !== pricingSnapshot) return;
+    content.replaceChildren(...(table ? [table] : []));
+    lastProducts = snapshot.products;
+    lastIds = snapshot.comparisonIds;
+    lastFormatter = pricingSnapshot;
     if (focusedId) {
       const buttons = [...content.querySelectorAll('[data-remove-id]')];
       const next = buttons.find((button) => button.dataset.removeId === focusedId)
         || buttons[Math.min(previousIndex, buttons.length - 1)] || status;
       next.focus();
     }
-    lastProducts = snapshot.products;
-    lastIds = snapshot.comparisonIds;
-    lastFormatter = pricing?.getSnapshot();
   }
 
   function connect() {

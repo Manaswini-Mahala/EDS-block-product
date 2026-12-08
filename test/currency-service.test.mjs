@@ -37,6 +37,33 @@ function runCases(context, values, callback) {
   return values.reduce((previous, value, index) => previous.then(() => context.test(`case ${index + 1}`, (nested) => callback(nested, value))), Promise.resolve());
 }
 
+test('comparison savings subtract exact canonical decimals before conversion and rounding', (context) => {
+  const { service } = createService(context);
+  const quote = quoteFor('EUR', { rate: 0.025 });
+  const comparison = service.compareAmounts(0.1, 0.3, quote);
+  assert.equal(comparison.savings.minorUnits, 1);
+  assert.equal(comparison.percentage, 66.67);
+  const independentlyRounded = service.compareAmounts(0.1, 0.4, quoteFor('EUR', { rate: 0.05 }));
+  assert.equal(independentlyRounded.savings.minorUnits, 2);
+  const roundedDifference = independentlyRounded.original.minorUnits
+    - independentlyRounded.current.minorUnits;
+  assert.equal(roundedDifference, 1);
+  assert.equal(service.compareAmounts(1e-3, 3e-3, quoteFor('EUR', { rate: 2.5 })).savings.minorUnits, 1);
+  [comparison, comparison.current, comparison.original, comparison.savings]
+    .forEach((value) => assert(Object.isFrozen(value)));
+});
+
+test('comparison requires a genuine higher price and suppresses invisible rounded savings', (context) => {
+  const { service } = createService(context);
+  const quote = quoteFor('USD');
+  [10, 5].forEach((original) => assert.equal(service.compareAmounts(10, original, quote), null));
+  assert.equal(service.compareAmounts(10, 10.001, quote), null);
+  assert.equal(service.compareAmounts(0, 20, quote).percentage, 100);
+  [NaN, Infinity, -1].forEach((original) => {
+    assert.throws(() => service.compareAmounts(10, original, quote));
+  });
+});
+
 test('imports and construction do not fetch, read time, or load rates', async (context) => {
   const fetchMock = context.mock.method(globalThis, 'fetch', async () => {
     throw Error('Unexpected request');

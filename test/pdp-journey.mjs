@@ -15,37 +15,48 @@ export default async function runPDPJourney(browser, {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   context.setDefaultTimeout(15000);
   context.setDefaultNavigationTimeout(15000);
-  const page = await context.newPage();
+  let page = await context.newPage();
   const errors = [];
   const requests = [];
   const enrichmentRequests = [];
+  const configurationRequests = [];
+  const rateRequests = [];
   const consoleErrors = [];
   const failedRequests = [];
   const httpErrors = [];
   let source = 'local';
-  page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => {
-    if (message.type() === 'error') consoleErrors.push(message.text());
-  });
-  page.on('requestfailed', (request) => {
-    failedRequests.push(`${request.url()}: ${request.failure()?.errorText}`);
-  });
-  page.on('response', (response) => {
-    if (response.status() >= 400) httpErrors.push(`${response.status()} ${response.url()}`);
-  });
-  page.on('request', (request) => {
-    const url = new URL(request.url());
-    if (url.pathname === '/data/product-enrichment.json') {
-      enrichmentRequests.push({ source, url: url.href });
-    }
-    if (url.pathname === '/data/products.json' || url.hostname === 'dummyjson.com') {
-      requests.push({ source, url: url.href });
-    }
-  });
+  function observePage(target) {
+    target.on('pageerror', (error) => errors.push(error.message));
+    target.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors.push(message.text());
+    });
+    target.on('requestfailed', (request) => {
+      failedRequests.push(`${request.url()}: ${request.failure()?.errorText}`);
+    });
+    target.on('response', (response) => {
+      if (response.status() >= 400) httpErrors.push(`${response.status()} ${response.url()}`);
+    });
+    target.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/index.plain.html') configurationRequests.push({ source, url: url.href });
+      if (url.hostname === 'api.frankfurter.dev') rateRequests.push({ source, url: url.href });
+      if (url.pathname === '/data/product-enrichment.json') {
+        enrichmentRequests.push({ source, url: url.href });
+      }
+      if (url.pathname === '/data/products.json' || url.hostname === 'dummyjson.com') {
+        requests.push({ source, url: url.href });
+      }
+    });
+  }
+  observePage(page);
+  context.on('page', observePage);
   const listingResponse = await context.request.get(`${origin}/test/pdp-journey-listing.html`);
   const productResponse = await context.request.get(`${origin}/test/pdp-journey-product.html`);
   assert(listingResponse.ok() && productResponse.ok(), 'Journey HTML fixtures must be served');
-  const listingHTML = await listingResponse.text();
+  const listingHTML = (await listingResponse.text()).replace(
+    '</main>',
+    '<div><div class="product-comparison"><div><div></div></div></div></div></main>',
+  );
   const productHTML = await productResponse.text();
   const cartResponse = await context.request.get(`${origin}/test/header.html`);
   assert(cartResponse.ok(), 'Explicit DummyJSON cart fixture must be served');
@@ -70,6 +81,9 @@ export default async function runPDPJourney(browser, {
       price: 30,
     },
     { ...catalogue[1], image: '/icons/search.svg', price: 40 },
+    ...catalogue.slice(2, 6).map((product, index) => ({
+      ...product, image: '/icons/search.svg', price: (index + 5) * 10,
+    })),
   ];
   const apiRecords = records.map((product, index) => ({
     id: index + 1,
@@ -78,6 +92,7 @@ export default async function runPDPJourney(browser, {
     brand: product.brand,
     description: product.description,
     price: product.price,
+    rating: product.rating,
     stock: product.availability ? 8 : 0,
     thumbnail: `${origin}/icons/search.svg`,
     images: [`${origin}/icons/search.svg`, `${origin}/icons/search.svg?second`],
@@ -97,11 +112,31 @@ export default async function runPDPJourney(browser, {
     shippingInformation: 'Ships in 2 weeks',
     returnPolicy: '90 days return policy',
   });
-  await context.route('**/*', async (route) => {
+  const routeRequests = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const local = url.origin === origin;
-    if (local && request.isNavigationRequest() && url.pathname === '/cart') {
+    if (local && url.pathname === '/index.plain.html') {
+      await route.fulfill({
+        contentType: 'text/html',
+        headers: { 'cache-control': 'max-age=60, must-revalidate' },
+        body: '<meta name="custom-meta-key" content="product-source">'
+          + '<meta name="custom-meta-value" content="dummyjson">'
+          + '<img src="/test/currency-must-stay-inert.png" onerror="window.currencyMarkupExecuted=true">'
+          + '<script>window.currencyMarkupExecuted=true</script>'
+          + '<div class="product-listing" data-currency-config-only>'
+          + '<div><div>Currency</div><div>INR</div></div></div>',
+      });
+    } else if (url.hostname === 'api.frankfurter.dev') {
+      await route.fulfill({
+        json: ['INR', 'EUR', 'GBP'].map((quote, index) => ({
+          date: new Date().toISOString().slice(0, 10),
+          base: 'USD',
+          quote,
+          rate: [90, 0.9, 0.75][index],
+        })),
+      });
+    } else if (local && request.isNavigationRequest() && url.pathname === '/cart') {
       await route.fulfill({ contentType: 'text/html', body: cartHTML });
     } else if (local && request.isNavigationRequest()
       && ['/product', '/test/pdp-journey-listing.html'].includes(url.pathname)) {
@@ -138,7 +173,8 @@ export default async function runPDPJourney(browser, {
     } else {
       await route.continue();
     }
-  });
+  };
+  await context.route('**/*', routeRequests);
   const results = [];
   const documents = [];
   let phase = 'fixture setup';
@@ -193,6 +229,12 @@ export default async function runPDPJourney(browser, {
         .every((node) => (node.dataset.sectionStatus || node.dataset.blockStatus) === 'loaded'),
       { names: blockNames, expected: status },
     );
+    if (status === 'ready') {
+      await page.waitForFunction(async () => {
+        const owner = await import(new URL('/scripts/utils/product-discovery-context.js', window.location.href).href);
+        return owner.getDiscoveryPricing().getSnapshot().status === 'ready';
+      });
+    }
     const state = await snapshot();
     assert(state.status === status, `Expected ${status}, received ${state.status}`);
     if (status === 'ready') await headerCart(state);
@@ -211,6 +253,9 @@ export default async function runPDPJourney(browser, {
       const text = (selector) => document.querySelector(selector).textContent;
       return {
         title: text('.product-information-name'),
+        price: text('.product-information-price'),
+        inert: !window.currencyMarkupExecuted
+          && !document.querySelector('[data-currency-config-only]'),
         information: {
           badge: text('.product-information-badge'),
           subtitle: text('.product-information-subtitle'),
@@ -253,7 +298,8 @@ export default async function runPDPJourney(browser, {
             id: node.dataset.productId,
             name: node.querySelector('a').textContent,
             href: node.querySelector('a').href,
-            availability: node.querySelector('.related-products-availability')?.textContent,
+            rating: node.querySelector('.related-products-rating')?.getAttribute('aria-label'),
+            price: node.querySelector('.related-products-price').textContent,
           })),
       };
     });
@@ -261,6 +307,11 @@ export default async function runPDPJourney(browser, {
       rendered.title === state.product.name && rendered.imageAlt.startsWith(state.product.name),
       'Information and Gallery must render the selected product',
     );
+    const display = (amount) => (Number.isFinite(amount)
+      ? new Intl.NumberFormat('en', { style: 'currency', currency: 'INR' }).format(amount * 90)
+      : 'Price unavailable');
+    assert(rendered.price === display(state.product.price), 'Information uses authoritative INR');
+    assert(rendered.inert, 'Configuration HTML must never execute or enter the document');
     const { information } = rendered;
     assert(
       !information.stockNode && information.decorativeIcons,
@@ -342,20 +393,21 @@ export default async function runPDPJourney(browser, {
     const expected = (source === 'local' ? records : apiRecords)
       .filter((product) => String(product.id) !== id && state.product.category?.trim()
         && product.category?.trim().toLowerCase() === state.product.category.trim().toLowerCase())
-      .slice(0, 3);
+      .slice(0, 6);
     assert(rendered.candidates.length === expected.length, 'Related category matches must be complete');
     expected.forEach((product, index) => {
       const candidate = rendered.candidates[index];
+      assert(candidate.price === display(product.price), 'Related cards use authoritative INR');
       assert(
         candidate.id === String(product.id)
         && candidate.name === (product.name || product.title)
         && candidate.href === productURL(String(product.id)),
         'Related cards must preserve expected category order, identity and source URL',
       );
-      const available = source === 'local' ? product.availability : product.stock > 0;
       assert(
-        candidate.availability === (available ? 'In stock' : 'Out of stock'),
-        'Related availability must be truthful',
+        candidate.rating === (Number.isFinite(product.rating)
+          ? `Rating: ${product.rating} out of 5` : undefined),
+        'Related cards display only supplied ratings',
       );
     });
     return state;
@@ -366,6 +418,7 @@ export default async function runPDPJourney(browser, {
     await page.waitForLoadState('networkidle');
     const start = requests.length;
     const enrichmentStart = enrichmentRequests.length;
+    const configurationStart = configurationRequests.length;
     await action();
     const state = await loaded(status, id);
     assert(requests.length - start === count, `${label}: expected ${count} catalogue requests`);
@@ -381,7 +434,12 @@ export default async function runPDPJourney(browser, {
       `${label}: only the configured catalogue may be requested`,
     );
     documents.push({
-      source, label, status, catalogueRequests: count, enrichmentRequests: enrichmentCount,
+      source,
+      label,
+      status,
+      catalogueRequests: count,
+      enrichmentRequests: enrichmentCount,
+      configurationRequests: configurationRequests.length - configurationStart,
     });
     return state;
   }
@@ -399,6 +457,11 @@ export default async function runPDPJourney(browser, {
       const store = await import(new URL('/scripts/state/app-state.js', window.location.href).href);
       return store.getState().status === 'ready';
     });
+    await page.waitForFunction(() => document.querySelector('.product-listing-price')
+      ?.textContent === '\u20b9900.00');
+    await page.locator('.product-listing input[type="checkbox"]').first().check();
+    await page.waitForFunction(() => document.querySelector('.product-comparison-price')
+      ?.textContent === '\u20b9900.00');
     assert(requests.length - start === 1, 'Listing must load only one catalogue');
     assert(
       enrichmentRequests.length - enrichmentStart === (source === 'dummyjson' ? 1 : 0),
@@ -437,10 +500,52 @@ export default async function runPDPJourney(browser, {
     return state;
   }
 
+  async function carouselNavigation() {
+    const total = await page.locator('.related-products-card').count();
+    const next = page.locator('.related-products-next');
+    const previous = page.locator('.related-products-previous');
+    const range = page.locator('.related-products-range');
+    const calls = requests.length;
+    if (total <= 2) {
+      assert(!await next.isVisible(), 'Carousel controls are hidden when all products fit');
+      return;
+    }
+    assert(await previous.isDisabled(), 'A new PDP starts at the beginning of its carousel');
+    for (let start = 0; start < total; start += 2) {
+      if (start) await next.press(start === 2 ? 'Enter' : 'Space');
+      await page.waitForFunction(() => {
+        const row = document.querySelector('.related-products-card:not([inert])');
+        const list = document.querySelector('.related-products-list');
+        return Math.abs(row.getBoundingClientRect().left - list.getBoundingClientRect().left) < 2;
+      });
+      assert(
+        await range.textContent() === `Products ${start + 1}\u2013${Math.min(start + 2, total)} of ${total}`,
+        'Native arrows advance by two products in catalogue order',
+      );
+      assert(await page.locator('.related-products-card[inert] a').evaluateAll(
+        (links) => links.every((link) => link.tabIndex === -1),
+      ), 'Offscreen product links cannot receive keyboard focus');
+    }
+    assert(await next.isDisabled(), 'The final page cannot wrap');
+    while (!await previous.isDisabled()) await previous.press('Enter');
+    assert(
+      await range.textContent() === `Products 1\u20132 of ${total}`,
+      'Previous returns to the first product pair',
+    );
+    assert(requests.length === calls, 'Carousel navigation never requests another catalogue');
+  }
+
   async function layout() {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await carouselNavigation();
     for (const width of [320, 360, 768, 900, 1099, 1100, 1280, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate(() => document.fonts.ready);
+      await page.waitForFunction(() => {
+        const cards = [...document.querySelectorAll('.related-products-card')];
+        return cards.filter((node) => !node.inert).length
+          === Math.min(cards.length, window.innerWidth < 600 ? 1 : 2);
+      });
       const geometry = await page.evaluate((names) => {
         const bounds = (node) => {
           const box = node.getBoundingClientRect();
@@ -449,13 +554,14 @@ export default async function runPDPJourney(browser, {
           };
         };
         const controls = [...document.querySelectorAll('main a, main button, main input, main [role="link"]')]
-          .filter((node) => node.getClientRects().length && !node.disabled);
+          .filter((node) => node.getClientRects().length && !node.disabled
+            && !node.closest('[inert]'));
         const image = document.querySelector('.product-image-gallery-main-image');
         return {
           overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
           blocks: names.map((name) => bounds(document.querySelector(`main .${name}`))),
           order: [...document.querySelectorAll('main .block')].map((node) => node.dataset.blockName),
-          cards: [...document.querySelectorAll('.related-products-card')].map(bounds),
+          cards: [...document.querySelectorAll('.related-products-card:not([inert])')].map(bounds),
           image: {
             loaded: image.complete && image.naturalWidth > 0,
             contained: getComputedStyle(image).objectFit === 'contain',
@@ -673,10 +779,11 @@ export default async function runPDPJourney(browser, {
     }
     for (const configuration of ['local', 'dummyjson']) {
       source = configuration;
+      const journeyPage = page;
       const id = source === 'local' ? records[0].id : '1';
       const other = source === 'local' ? 'dummyjson' : 'local';
       const url = productURL(id);
-      await listing(() => page.goto(`${origin}/test/pdp-journey-listing.html`));
+      await listing(() => journeyPage.goto(`${origin}/test/pdp-journey-listing.html`));
       const otherKey = storageKey(other);
       const otherBefore = await page.evaluate((key) => localStorage.getItem(key), otherKey);
       const link = page.locator('.product-listing-name a').first();
@@ -699,10 +806,10 @@ export default async function runPDPJourney(browser, {
       await commerce(id, 3, false);
       await wishlist.press('Enter');
       await listing(() => activate(
-        page.locator('main > .section a').first(),
+        journeyPage.locator('main > .section a').first(),
         `${origin}/test/pdp-journey-listing.html`,
       ));
-      await documentStep('return from listing', () => activate(page.locator('.product-listing-name a').first(), url), { id });
+      await documentStep('return from listing', () => activate(journeyPage.locator('.product-listing-name a').first(), url), { id });
       await commerce(id, 3, true);
       const tabButtons = page.locator('.product-tabs [role="tab"]');
       await tabButtons.first().focus();
@@ -731,21 +838,21 @@ export default async function runPDPJourney(browser, {
         'Write a Review focuses the form heading',
       );
       await reviewForm.locator('[name="name"]').fill('Journey author');
-      await reviewForm.locator('[name="rating"]').fill('4');
+      await reviewForm.locator('[name="rating"][value="4"]').check();
       await reviewForm.locator('[name="text"]').fill('Locally persisted journey review');
       await reviewForm.locator('button').press('Enter');
       assert(
         await page.locator('[data-local-review]').count() === 1,
         'Successful review appears immediately',
       );
-      await documentStep('refresh restores commerce', () => page.reload(), { id });
+      await documentStep('refresh restores commerce', () => journeyPage.reload(), { id });
       await commerce(id, 3, true);
       assert(
         await page.locator('[data-local-review]').count() === 1,
         'A real page refresh restores local reviews',
       );
       const relatedId = source === 'local' ? '1' : '2';
-      await documentStep('related destination', () => activate(page.locator('.related-products-link').first(), productURL(relatedId)), { id: relatedId });
+      await documentStep('related destination', () => activate(journeyPage.locator('.related-products-link').first(), productURL(relatedId)), { id: relatedId });
       await commerce(relatedId, 0, false);
       assert(
         await page.locator('[data-local-review]').count() === 0,
@@ -754,10 +861,10 @@ export default async function runPDPJourney(browser, {
       await page.locator('.product-actions-add').press('Enter');
       await page.locator('.product-actions-wishlist').press('Space');
       await commerce(relatedId, 1, true);
-      await documentStep('related return preserves ID', () => activate(page.locator('.related-products-link').first(), url), { id });
+      await documentStep('related return preserves ID', () => activate(journeyPage.locator('.related-products-link').first(), url), { id });
       await commerce(id, 3, true);
       const unavailableId = source === 'local' ? records[2].id : '3';
-      await documentStep('unavailable related destination', () => activate(page.locator('.related-products-link').nth(1), productURL(unavailableId)), { id: unavailableId });
+      await documentStep('unavailable related destination', () => activate(journeyPage.locator('.related-products-link').nth(1), productURL(unavailableId)), { id: unavailableId });
       assert(await page.locator('.product-actions-add').isDisabled(), 'Unavailable cart must be disabled');
       assert(
         await page.locator('.product-actions-availability').textContent() === 'Out of stock',
@@ -767,8 +874,42 @@ export default async function runPDPJourney(browser, {
         await page.locator('.product-actions-wishlist').isEnabled(),
         'Unavailable destination wishlist must remain usable',
       );
-      await documentStep('direct return preserves commerce', () => page.goto(url), { id });
+      await documentStep('direct return preserves commerce', () => journeyPage.goto(url), { id });
       await commerce(id, 3, true);
+      const originalPage = page;
+      try {
+        const tabPage = await context.newPage();
+        page = tabPage;
+        await documentStep('new tab resolves homepage currency', () => tabPage.goto(url), { id });
+        await commerce(id, 3, true);
+        assert(
+          await page.evaluate(() => localStorage.getItem('product-discovery.currency')) === null,
+          'A new tab must not need a saved currency preference',
+        );
+        await page.waitForLoadState('networkidle');
+      } finally {
+        await page.close();
+        page = originalPage;
+        await page.bringToFront();
+      }
+      const freshContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        freshContext.on('page', observePage);
+        await freshContext.route('**/*', routeRequests);
+        const freshPage = await freshContext.newPage();
+        page = freshPage;
+        await documentStep('fresh context resolves homepage currency', () => freshPage.goto(url), { id });
+        await commerce(id, 0, false);
+        assert(
+          await page.evaluate(() => localStorage.getItem('product-discovery.currency')) === null,
+          'An empty browser context must resolve currency from the homepage',
+        );
+        await page.waitForLoadState('networkidle');
+      } finally {
+        await freshContext.close();
+        page = originalPage;
+        await page.bringToFront();
+      }
       const otherAfter = await page.evaluate((key) => localStorage.getItem(key), storageKey(other));
       assert(otherAfter === otherBefore, 'Commerce must never change the other source storage key');
       const currentKey = storageKey(source);
@@ -797,13 +938,15 @@ export default async function runPDPJourney(browser, {
         documents.push({
           source, label: 'PDP to cart', status: 'ready', catalogueRequests: 1,
         });
-        await documentStep('cart to PDP restores commerce', () => page.goto(url), { id });
+        await documentStep('cart to PDP restores commerce', () => journeyPage.goto(url), { id });
         await commerce(id, 3, true);
       }
       results.push({
         source,
         navigation: 'passed',
         directAndRefresh: 'passed',
+        homepageCurrency: 'INR',
+        newTabAndFreshContext: 'passed',
         commerce: 'passed',
         related: 'passed',
         widths: [320, 360, 768, 900, 1099, 1100, 1280, 1440],
@@ -861,6 +1004,8 @@ export default async function runPDPJourney(browser, {
       httpErrors,
       catalogueRequests: requests.length,
       enrichmentRequests: enrichmentRequests.length,
+      configurationRequests: configurationRequests.length,
+      rateRequests: rateRequests.length,
     };
   } catch (error) {
     error.message = `${phase}: ${error.message}`;

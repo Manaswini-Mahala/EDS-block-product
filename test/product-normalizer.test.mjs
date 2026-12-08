@@ -347,6 +347,81 @@ test('supplementary policies preserve canonical API fields and reject protected 
   assert.deepEqual(response, original);
 });
 
+test('trusted explicit original prices survive Local, provider and curated enrichment normalization', () => {
+  const localRecord = {
+    id: '001', name: 'Local pricing fixture', price: 80, originalPrice: 100, discountPercentage: 20,
+  };
+  const providerRecord = {
+    id: 1, title: 'Provider pricing fixture', price: 80, originalPrice: 100, discountPercentage: 20,
+  };
+  const [local] = normalizeLocalCatalogue([localRecord], localBase);
+  const [provider] = normalizeDummyJSONCatalogue(envelope([providerRecord]), apiBase, {
+    1: { originalPrice: 120 },
+  });
+  const { originalPrice, ...missingOriginal } = providerRecord;
+  const curated = {
+    originalPrice,
+    pdpContentProvenance: { kind: 'provider', source: 'Curated pricing test fixture' },
+  };
+  const [enriched] = normalizeDummyJSONCatalogue(
+    envelope([missingOriginal]),
+    apiBase,
+    { 1: curated },
+  );
+  [local, provider, enriched].forEach((product) => {
+    assert.equal(product.price, 80);
+    assert.equal(product.originalPrice, 100);
+    assert.equal(product.discountPercentage, 20);
+    assert.equal(product.sourceCurrency, 'USD');
+    assert(Object.isFrozen(product));
+  });
+  assert.equal(local.id, '001');
+  assert.equal(provider.id, '1');
+  assert.equal(enriched.id, '1');
+  assert.equal(enriched.pdpContentProvenance.source, curated.pdpContentProvenance.source);
+  assert.equal(Object.hasOwn(missingOriginal, 'originalPrice'), false);
+  assert.equal(localRecord.originalPrice, 100);
+  assert.equal(providerRecord.originalPrice, 100);
+});
+
+test('discount percentage alone never creates an original price for either source', () => {
+  const [local] = normalizeLocalCatalogue([
+    {
+      id: '001', name: 'Local percentage fixture', price: 80, discountPercentage: 20,
+    },
+  ], localBase);
+  const [provider] = normalizeDummyJSONCatalogue(envelope([
+    {
+      id: 1, title: 'Provider percentage fixture', price: 80, discountPercentage: 20,
+    },
+  ]), apiBase);
+  [local, provider].forEach((product) => {
+    assert.equal(product.discountPercentage, 20);
+    assert.equal(Object.hasOwn(product, 'originalPrice'), false);
+    assert.equal(product.price, 80);
+    assert.equal(product.sourceCurrency, 'USD');
+  });
+});
+
+test('invalid original prices reject authored data and are omitted from provider data', () => {
+  [-1, NaN, Infinity, '100', 79].forEach((originalPrice) => {
+    rejects(() => normalizeLocalCatalogue([
+      {
+        id: '001', name: 'Invalid Local fixture', price: 80, originalPrice,
+      },
+    ], localBase), 'Local', /originalPrice/);
+    const [provider] = normalizeDummyJSONCatalogue(envelope([
+      {
+        id: 1, title: 'Invalid provider fixture', price: 80, originalPrice,
+      },
+    ]), apiBase);
+    assert.equal(Object.hasOwn(provider, 'originalPrice'), false);
+    rejects(() => normalizeDummyJSONCatalogue(envelope([
+      { id: 1, title: 'Invalid curated fixture', price: 80 },
+    ]), apiBase, { 1: { originalPrice } }), 'DummyJSON', /enrichment originalPrice/);
+  });
+});
+
 test('API-first enrichment validates losing values independently and effective price relationships', () => {
   const response = envelope([{
     id: 1,

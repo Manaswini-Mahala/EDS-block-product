@@ -42,6 +42,12 @@ declare const productPricing: ProductPricingServiceContract;
 const listingPrice: string | null = productPricing.formatPrice(normalizedProduct.id, 'en');
 const comparisonPrice: string | null = productPricing.formatPrice(normalizedProduct.id, 'en');
 const filterThreshold: string | null = productPricing.formatUsd(300, 'en');
+const comparisonDetails = productPricing.formatComparison(normalizedProduct.id, 'en');
+if (comparisonDetails) {
+  const originalPrice: string = comparisonDetails.original;
+  // @ts-expect-error Formatted derived comparison values are immutable.
+  comparisonDetails.savings = '$0.00';
+}
 const unsubscribePricing: () => void = productPricing.subscribe(snapshot => {
   const amount: Money | undefined = snapshot.amounts[normalizedProduct.id];
   if (snapshot.status === 'ready') {
@@ -50,6 +56,8 @@ const unsubscribePricing: () => void = productPricing.subscribe(snapshot => {
 });
 // @ts-expect-error Derived prices cannot replace canonical source prices.
 productPricing.getSnapshot().amounts[normalizedProduct.id] = money;
+// @ts-expect-error Derived comparison records cannot be replaced by consumers.
+productPricing.getSnapshot().comparisons[normalizedProduct.id] = { current: money, original: money, savings: money, percentage: 1 };
 // @ts-expect-error The block pricing lookup accepts a product ID, not a source price.
 productPricing.formatPrice(300);
 
@@ -187,7 +195,7 @@ const detailUnsubscribe: () => void = detailContext.subscribe(snapshot => {
 const readyDetail: ProductDetailSnapshot = {
   status: 'ready', route: { status: 'selected', productId: '1', source: 'local' },
   product: normalizedProduct, error: null, appState: state,
-  pricing: { ...pricing, amounts: { '1': money } },
+  pricing: { ...pricing, amounts: { '1': money }, comparisons: {} },
 };
 const missingDetail: ProductDetailSnapshot = {
   ...readyDetail, status: 'missing-id', route: { status: 'missing', productId: null }, product: null,
