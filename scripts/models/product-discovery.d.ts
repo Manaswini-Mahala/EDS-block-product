@@ -1,5 +1,7 @@
 import type { CurrencyCode, CurrencyPreferenceSource } from './currency';
 import type { CommerceState } from './commerce';
+import type { CheckoutState } from './order';
+import type { CheckoutDetails } from './contact';
 import type { Product } from './product';
 import type { CommerceReadResult, CommerceWriteResult, ServiceFailure } from './services';
 
@@ -28,6 +30,14 @@ export interface ProductFilters {
 }
 
 export interface ProductDiscoveryState extends ProductFilters, CommerceState {
+  readonly payment: import('./payment').PaymentState;
+  readonly checkoutDraft: {
+    readonly readStatus: string;
+    readonly writeStatus: string;
+    readonly expiresAt: number | null;
+  };
+  readonly checkoutDetails: CheckoutDetails;
+  readonly checkout: CheckoutState;
   readonly products: readonly Product[];
   readonly status: 'idle' | 'loading' | 'ready' | 'error';
   readonly error: ServiceFailure | null;
@@ -36,6 +46,10 @@ export interface ProductDiscoveryState extends ProductFilters, CommerceState {
   readonly comparisonLimit: number;
   readonly selectedCurrency: CurrencyCode;
   readonly currencySource: CurrencyPreferenceSource;
+  readonly catalogueRefresh: {
+    readonly status: 'idle' | 'loading' | 'ready' | 'error';
+    readonly error: string | null;
+  };
   readonly commercePersistence: {
     readonly readStatus: 'idle' | CommerceReadResult['status'];
     readonly writeStatus: 'idle' | CommerceWriteResult['status'];

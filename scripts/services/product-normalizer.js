@@ -185,6 +185,10 @@ export function normalizeLocalCatalogue(records, baseUrl = localCatalogueUrl) {
       if (typeof record.availability !== 'boolean') invalid(source, `${position}: invalid availability`);
       product.availability = record.availability;
     }
+    if (record.stock !== undefined) {
+      if (!isNonnegativeSafeInteger(record.stock)) invalid(source, `${position}: invalid stock`);
+      product.stock = record.stock;
+    }
     if (record.image != null) {
       if (typeof record.image !== 'string') invalid(source, `${position}: invalid image`);
       if (record.image.trim()) {

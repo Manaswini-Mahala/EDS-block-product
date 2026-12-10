@@ -1,0 +1,130 @@
+.generic-form {
+  color: var(--ds-color-text);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-product);
+  line-height: var(--ds-line-height-body);
+}
+
+.generic-form [hidden] {
+  display: none;
+}
+
+.generic-form .generic-form-fields {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--ds-space-6) var(--ds-space-4);
+}
+
+.generic-form .generic-form-field {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.generic-form :where(.ds-label, .generic-form-help, .generic-form-error, .generic-form-choice-label) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.generic-form .ds-label {
+  float: none;
+  width: auto;
+  padding: 0;
+}
+
+.generic-form .generic-form-choices {
+  clear: both;
+}
+
+:is(
+  .contact-information .generic-form [data-field-id='dialCountry'],
+  .delivery-address .generic-form [data-field-id='country'],
+  .delivery-address .generic-form [data-field-id='state'],
+  .delivery-address .generic-form [data-field-id='city']
+) select.ds-control {
+  appearance: none;
+  padding-inline-end: 36px;
+  background-image:
+    linear-gradient(45deg, transparent 40%, currentcolor 40% 60%, transparent 60%),
+    linear-gradient(135deg, transparent 40%, currentcolor 40% 60%, transparent 60%);
+  background-position: right 19px center, right 13px center;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+}
+
+@media (forced-colors: active) {
+  :is(
+    .contact-information .generic-form [data-field-id='dialCountry'],
+    .delivery-address .generic-form [data-field-id='country'],
+    .delivery-address .generic-form [data-field-id='state'],
+    .delivery-address .generic-form [data-field-id='city']
+  ) select.ds-control {
+    appearance: auto;
+    background-image: none;
+  }
+}
+
+.generic-form :where(.generic-form-choice, .generic-form-checkbox-row) {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-2);
+}
+
+.generic-form .generic-form-choice {
+  margin-bottom: var(--ds-space-2);
+  font-weight: var(--ds-font-weight-normal);
+  cursor: pointer;
+}
+
+.generic-form :where(.generic-form-choice, .generic-form-checkbox-row) .ds-checkbox {
+  margin-top: var(--ds-space-1);
+}
+
+.generic-form .generic-form-checkbox-row .ds-label {
+  margin: 0;
+}
+
+.generic-form :where(.generic-form-help, .generic-form-error) {
+  margin: var(--ds-space-2) 0 0;
+  font-size: var(--ds-font-size-supporting);
+}
+
+.generic-form .generic-form-help {
+  color: var(--ds-color-muted);
+}
+
+.generic-form :where(.generic-form-error, .generic-form-required) {
+  color: var(--ds-color-error);
+}
+
+.generic-form .generic-form-error-summary {
+  margin-bottom: var(--ds-space-6);
+  border-inline-start: var(--ds-space-1) solid var(--ds-color-error);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  background: var(--ds-color-surface-subtle);
+}
+
+.generic-form .generic-form-error-heading {
+  margin: 0 0 var(--ds-space-2);
+  font-size: var(--ds-font-size-product-title);
+  line-height: var(--ds-line-height-heading);
+}
+
+.generic-form .generic-form-error-list {
+  margin: 0;
+  padding-inline-start: var(--ds-space-4);
+}
+
+.generic-form .generic-form-error-link {
+  color: var(--ds-color-error);
+  overflow-wrap: anywhere;
+}
+
+@media (width >= 900px) {
+  .generic-form .generic-form-field {
+    grid-column: span var(--form-span, 12);
+  }
+}

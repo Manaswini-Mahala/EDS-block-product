@@ -76,6 +76,7 @@ export interface CatalogueProduct extends NullablePdpFields {
   readonly price?: number | null;
   readonly rating?: number | null;
   readonly availability?: boolean | null;
+  readonly stock?: number;
   readonly specifications?: Readonly<Record<string, string>> | null;
 }
 

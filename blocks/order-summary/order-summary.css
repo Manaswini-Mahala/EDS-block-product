@@ -1,0 +1,189 @@
+.order-summary-action-status,
+.order-summary-draft-warning {
+  overflow-wrap: anywhere;
+}
+
+.order-summary-validate,
+.order-summary-clear-details,
+.order-summary-retry-draft {
+  width: 100%;
+  margin-block: 8px;
+}
+
+.order-summary-cart-link {
+  display: inline-block;
+  padding-block: 12px;
+}
+
+.order-summary {
+  min-width: 0;
+  color: var(--ds-color-commerce-text);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-product);
+  line-height: var(--ds-line-height-detail);
+}
+
+.order-summary [hidden] {
+  display: none !important;
+}
+
+.order-summary .order-summary-content {
+  box-sizing: border-box;
+  padding: var(--ds-space-6);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-color-surface);
+}
+
+.order-summary :is(h2, p, dl, dd) {
+  margin: 0;
+}
+
+.order-summary .order-summary-heading {
+  margin-bottom: var(--ds-space-6);
+  font-size: var(--ds-font-size-heading-s);
+}
+
+.order-summary .order-summary-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--ds-space-3);
+  padding-block: var(--ds-space-3);
+  border-bottom: 1px solid var(--ds-color-divider);
+}
+
+.order-summary dd {
+  text-align: right;
+  font-weight: var(--ds-font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.order-summary .order-summary-payable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--ds-space-3);
+  margin: var(--ds-space-6) calc(-1 * var(--ds-space-6));
+  padding: var(--ds-space-4) var(--ds-space-6);
+  background: var(--ds-color-action-primary);
+  color: var(--ds-color-on-action);
+}
+
+.order-summary .order-summary-total {
+  text-align: right;
+  font-size: var(--ds-font-size-product-title);
+  overflow-wrap: anywhere;
+}
+
+.order-summary .order-summary-coupon-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--ds-space-2);
+}
+
+.order-summary :is(.order-summary-coupon-status, .order-summary-applied-coupon, .order-summary-warning) {
+  margin-block: var(--ds-space-3);
+  overflow-wrap: anywhere;
+}
+
+.order-summary .order-summary-coupon-status {
+  color: var(--ds-color-action-primary);
+}
+
+.order-summary .order-summary-coupon-form:has([aria-invalid='true']) .order-summary-coupon-status {
+  color: var(--ds-color-error);
+}
+
+.order-summary .order-summary-warning {
+  color: var(--ds-color-error);
+}
+
+.order-summary .order-summary-issues {
+  padding-left: var(--ds-space-4);
+  margin-block: var(--ds-space-4);
+  color: var(--ds-color-commerce-muted);
+  font-size: var(--ds-font-size-supporting);
+  overflow-wrap: anywhere;
+}
+
+.order-summary .order-summary-proceed {
+  width: 100%;
+}
+
+.order-summary.compact {
+  container-type: inline-size;
+}
+
+.order-summary.compact .order-summary-heading {
+  margin-bottom: var(--ds-space-3);
+}
+
+.order-summary.compact .order-summary-products {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.order-summary.compact .order-summary-product {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: var(--ds-space-3);
+  padding-block: var(--ds-space-2);
+  border-bottom: 1px solid var(--ds-color-divider);
+}
+
+.order-summary.compact .order-summary-product-media {
+  display: grid;
+  place-items: center;
+  width: 80px;
+  height: 80px;
+  overflow: hidden;
+  background: var(--ds-color-surface);
+}
+
+.order-summary.compact .order-summary-product-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.order-summary.compact :is(.order-summary-product-details, .order-summary-product-name, .order-summary-product-description) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.order-summary.compact .order-summary-product-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+}
+
+.order-summary.compact .order-summary-product-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.order-summary.compact .order-summary-product-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+
+.order-summary.compact :is(.order-summary-product-description, .order-summary-quantity, .order-summary-image-fallback, .order-summary-navigation-status) {
+  font-size: var(--ds-font-size-supporting);
+  color: var(--ds-color-commerce-muted);
+}
+
+.order-summary.compact .order-summary-line-total {
+  margin-inline-start: auto;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-weight: var(--ds-font-weight-semibold);
+}
+
+.order-summary.compact .order-summary-navigation-status {
+  margin-top: var(--ds-space-3);
+}

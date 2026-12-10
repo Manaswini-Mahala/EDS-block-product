@@ -5,7 +5,11 @@ import createCommercePersistenceService from '../scripts/services/commerce-persi
 
 function payload(source = 'local') {
   return {
-    version: 1, source, cart: [{ productId: 'P001', quantity: 2 }], wishlistIds: ['101'],
+    version: 2,
+    source,
+    cart: [{ productId: 'P001', quantity: 2, referenceUnitPriceMinor: null }],
+    wishlistIds: ['101'],
+    savedForLaterIds: [],
   };
 }
 
@@ -37,7 +41,7 @@ test('both sources use only their exact versioned key and restore detached froze
   const { service, storage, values } = setup(context);
   ['local', 'dummyjson'].forEach((source) => {
     const input = payload(source);
-    const key = `product-discovery.commerce.v1.${source}`;
+    const key = `product-discovery.commerce.v2.${source}`;
     assert.deepEqual(service.write(source, input), { status: 'success' });
     assert.deepEqual(JSON.parse(values.get(key)), input);
     const result = service.read(source);
@@ -59,7 +63,7 @@ test('missing data is empty and never falls back to another source or writes', (
   const { service, values, storage } = setup(context);
   values.set('product-discovery.commerce.v1.dummyjson', JSON.stringify(payload('dummyjson')));
   assert.deepEqual(service.read('local'), { status: 'empty', data: null });
-  assert.equal(storage.getItem.mock.callCount(), 1);
+  assert.equal(storage.getItem.mock.callCount(), 2);
   assert.equal(storage.setItem.mock.callCount(), 0);
 });
 
@@ -72,7 +76,7 @@ test('a stored empty payload succeeds and is distinct from a missing key', (cont
 
 test('every read reflects storage rather than an independent in-memory commerce cache', (context) => {
   const { service, values } = setup(context);
-  const key = 'product-discovery.commerce.v1.local';
+  const key = 'product-discovery.commerce.v2.local';
   assert.equal(service.read('local').status, 'empty');
   values.set(key, JSON.stringify(payload()));
   assert.equal(service.read('local').data.cart[0].quantity, 2);
@@ -82,7 +86,7 @@ test('every read reflects storage rather than an independent in-memory commerce 
 
 test('malformed JSON returns invalid-data and is never rewritten', (context) => {
   const { service, values, storage } = setup(context);
-  const key = 'product-discovery.commerce.v1.local';
+  const key = 'product-discovery.commerce.v2.local';
   ['', '{', 'undefined', '{"cart":'].forEach((raw) => {
     values.set(key, raw);
     assert.deepEqual(service.read('local'), { status: 'invalid-data', data: null });
@@ -93,7 +97,7 @@ test('malformed JSON returns invalid-data and is never rewritten', (context) => 
 
 const invalidPayloads = [
   null, [], true, 'commerce', {},
-  { ...payload(), version: 2 }, { ...payload(), version: '1' },
+  { ...payload(), version: 3 }, { ...payload(), version: '2' },
   { ...payload(), source: 'dummyjson' }, { ...payload(), source: 'other' },
   { ...payload(), cart: null }, { ...payload(), cart: {} },
   { ...payload(), wishlistIds: null }, { ...payload(), wishlistIds: {} },
@@ -117,7 +121,7 @@ invalidPayloads.forEach((input, index) => {
     const {
       service, storage, values, getStorage,
     } = setup(context);
-    const key = 'product-discovery.commerce.v1.local';
+    const key = 'product-discovery.commerce.v2.local';
     const raw = JSON.stringify(input);
     values.set(key, raw);
     assert.deepEqual(service.read('local'), { status: 'invalid-data', data: null });
@@ -133,7 +137,7 @@ test('source mismatch is rejected for each requested source', (context) => {
   const { service, values } = setup(context);
   ['local', 'dummyjson'].forEach((source) => {
     const other = source === 'local' ? 'dummyjson' : 'local';
-    values.set(`product-discovery.commerce.v1.${source}`, JSON.stringify(payload(other)));
+    values.set(`product-discovery.commerce.v2.${source}`, JSON.stringify(payload(other)));
     assert.equal(service.read(source).status, 'invalid-data');
     assert.equal(service.write(source, payload(other)).status, 'invalid-data');
   });
@@ -167,7 +171,7 @@ test('failed writes never mutate supplied commerce or keep a replacement cache',
   const { service, storage, values } = setup(context);
   const input = payload();
   const original = structuredClone(input);
-  const key = 'product-discovery.commerce.v1.local';
+  const key = 'product-discovery.commerce.v2.local';
   const old = JSON.stringify({ ...input, cart: [] });
   values.set(key, old);
   storage.setItem.mock.mockImplementation(() => { throw Error('Quota exceeded'); });
@@ -182,7 +186,10 @@ test('successful writes preserve IDs, quantities and caller mutability without c
   const { service } = setup(context);
   const input = {
     ...payload(),
-    cart: [{ productId: 'unknown', quantity: Number.MAX_SAFE_INTEGER }, { productId: '00101', quantity: 1 }],
+    cart: [
+      { productId: 'unknown', quantity: Number.MAX_SAFE_INTEGER, referenceUnitPriceMinor: 123 },
+      { productId: '00101', quantity: 1, referenceUnitPriceMinor: null },
+    ],
     wishlistIds: ['unknown', '101', '00101', '__proto__'],
   };
   const original = structuredClone(input);
@@ -215,4 +222,31 @@ test('serialization failures are explicit and do not acquire storage', (context)
   context.mock.method(JSON, 'stringify', () => { throw Error('Serialization failed'); });
   assert.equal(service.write('local', payload()).status, 'invalid-data');
   assert.equal(getStorage.mock.callCount(), 0);
+});
+
+test('v1 migrates only when v2 is absent and reads never modify either key', (context) => {
+  const { service, values, storage } = setup(context);
+  const legacy = {
+    version: 1, source: 'local', cart: [{ productId: 'P001', quantity: 2 }], wishlistIds: ['101'],
+  };
+  values.set('product-discovery.commerce.v1.local', JSON.stringify(legacy));
+  assert.deepEqual(service.read('local'), { status: 'success', data: payload(), migrated: true });
+  assert.equal(storage.setItem.mock.callCount(), 0);
+  values.set('product-discovery.commerce.v2.local', '{');
+  assert.equal(service.read('local').status, 'invalid-data');
+  service.write('local', { ...payload(), cart: [] });
+  assert.deepEqual(service.read('local').data.cart, []);
+  assert.equal(values.get('product-discovery.commerce.v1.local'), JSON.stringify(legacy));
+});
+
+test('v2 validates Saved membership and integer reference prices strictly', (context) => {
+  const { service } = setup(context);
+  assert.equal(service.write('local', { ...payload(), savedForLaterIds: ['saved'] }).status, 'success');
+  [
+    { ...payload(), savedForLaterIds: ['P001'] },
+    { ...payload(), savedForLaterIds: ['saved', 'saved'] },
+    ...[-1, 1.5, '2', Number.MAX_SAFE_INTEGER + 1].map((referenceUnitPriceMinor) => ({
+      ...payload(), cart: [{ productId: 'P001', quantity: 1, referenceUnitPriceMinor }],
+    })),
+  ].forEach((value) => assert.equal(service.write('local', value).status, 'invalid-data'));
 });

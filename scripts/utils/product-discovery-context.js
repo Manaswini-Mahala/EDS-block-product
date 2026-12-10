@@ -3,13 +3,46 @@ import createProductPricingService from '../services/product-pricing-service.js'
 import createProductDetailContext from './product-detail-context.js';
 import readProductSource from '../config/product-source.js';
 import createProductCurrencyLoader, { parseHomepageCurrency } from '../config/product-currency.js';
+import { cartSourceForPath } from './product-navigation.js';
 
 const sections = new WeakMap();
 const documentPricing = new WeakMap();
 const detailContexts = new WeakMap();
+const commerceLifecycles = new WeakMap();
 const registrations = new Set();
 const blocks = new WeakMap();
 let observer;
+
+export function registerCommerceLifecycle(doc) {
+  if (!commerceLifecycles.has(doc)) {
+    const resume = (event) => {
+      if (event.type === 'pageshow' && !event.persisted) return;
+      if (event.type === 'visibilitychange' && doc.visibilityState !== 'visible') return;
+      const expected = cartSourceForPath(doc.location.pathname);
+      const metadata = readProductSource(doc);
+      const selection = store.getProductSourceSelection();
+      if (expected && (metadata.count !== 1 || metadata.value !== expected
+        || !selection?.explicit || selection.source !== expected)) return;
+      if (event.type === 'pageshow') store.resumeCommerce();
+      if (expected) store.refreshProducts().catch(() => {});
+    };
+    doc.addEventListener('visibilitychange', resume);
+    doc.defaultView.addEventListener('pageshow', resume);
+    commerceLifecycles.set(doc, { count: 0, resume });
+  }
+  const entry = commerceLifecycles.get(doc);
+  entry.count += 1;
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    entry.count -= 1;
+    if (entry.count) return;
+    doc.removeEventListener('visibilitychange', entry.resume);
+    doc.defaultView.removeEventListener('pageshow', entry.resume);
+    commerceLifecycles.delete(doc);
+  };
+}
 
 export function createPriceFormatter(currency = '') {
   const locale = document.documentElement.lang || undefined;

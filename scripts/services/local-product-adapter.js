@@ -1,12 +1,27 @@
-import { loadProducts as loadLocalCatalogue } from './product-service.js';
+import {
+  loadProducts as loadLocalCatalogue, refreshProducts as refreshLocalCatalogue,
+} from './product-service.js';
 import { normalizeLocalCatalogue } from './product-normalizer.js';
 
 /** @returns {import('../models/services').NormalizedProductServiceContract} */
 export default function createLocalProductService() {
   /** @type {Promise<readonly import('../models/product').Product[]> | null} */
   let catalogueRequest = null;
+  let refreshRequest = null;
+
+  function refreshProducts() {
+    if (!refreshRequest) {
+      refreshRequest = refreshLocalCatalogue().then((records) => {
+        const products = normalizeLocalCatalogue(records);
+        catalogueRequest = Promise.resolve(products);
+        return products;
+      }).finally(() => { refreshRequest = null; });
+    }
+    return refreshRequest;
+  }
 
   function loadProducts() {
+    if (refreshRequest) return refreshRequest;
     if (!catalogueRequest) {
       catalogueRequest = loadLocalCatalogue().then((records) => normalizeLocalCatalogue(records))
         .catch((error) => {
@@ -26,5 +41,5 @@ export default function createLocalProductService() {
     return products.find((product) => product.id === id) ?? null;
   }
 
-  return { loadProducts, getProductById };
+  return { loadProducts, getProductById, refreshProducts };
 }

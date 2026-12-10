@@ -191,6 +191,9 @@ function validateProduct(product, index, identifiers) {
   if (product.availability != null && typeof product.availability !== 'boolean') {
     invalid('availability');
   }
+  if (product.stock !== undefined && (!Number.isSafeInteger(product.stock) || product.stock < 0)) {
+    invalid('stock');
+  }
   if (product.specifications != null) {
     if (!isRecord(product.specifications)
       || Object.values(product.specifications).some((value) => typeof value !== 'string')) {
@@ -230,7 +233,7 @@ export function deepFreeze(value) {
 async function fetchProducts() {
   let response;
   try {
-    response = await fetch(productsUrl);
+    response = await fetch(productsUrl, { cache: 'no-cache' });
   } catch {
     throw new ProductServiceError('NETWORK_ERROR', 'Unable to load the product catalogue.');
   }
@@ -253,7 +256,21 @@ async function fetchProducts() {
   return deepFreeze(products);
 }
 
+/** @type {Promise<readonly import('../models/product').CatalogueProduct[]> | null} */
+let refreshRequest = null;
+
+export function refreshProducts() {
+  if (!refreshRequest) {
+    refreshRequest = fetchProducts().then((products) => {
+      catalogueRequest = Promise.resolve(products);
+      return products;
+    }).finally(() => { refreshRequest = null; });
+  }
+  return refreshRequest;
+}
+
 export function loadProducts() {
+  if (refreshRequest) return refreshRequest;
   if (!catalogueRequest) {
     catalogueRequest = fetchProducts().catch((error) => {
       catalogueRequest = null;

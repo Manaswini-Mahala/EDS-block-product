@@ -224,6 +224,45 @@ test('approved laptop enrichment resolves exact IDs without changing provider fi
   assert.equal(enrichmentFetchMock.mock.callCount(), 1);
 });
 
+test('both adapters coalesce refreshes, replace prices and preserve good caches after failure', async (context) => {
+  await ['local', 'dummyjson'].reduce(async (previous, source) => {
+    await previous;
+    await context.test(source, async (nested) => {
+      let price = 10;
+      let failed = false;
+      const fixture = await createAdapters(nested, async () => {
+        if (failed) throw new Error('Offline');
+        const products = source === 'local'
+          ? [{
+            id: 'stock', name: 'Stock', price, stock: 7, availability: true,
+          }]
+          : [{
+            id: 1, title: 'Stock', price, stock: 7,
+          }];
+        return {
+          ok: true,
+          json: async () => (source === 'local' ? products
+            : {
+              products, total: 1, skip: 0, limit: 1,
+            }),
+        };
+      });
+      const adapter = source === 'local' ? fixture.createLocal() : fixture.createAPI();
+      const initial = await adapter.loadProducts();
+      price = 12;
+      const request = adapter.refreshProducts();
+      assert.equal(adapter.refreshProducts(), request);
+      const refreshed = await request;
+      assert.equal(refreshed[0].price, 12);
+      assert.equal(refreshed[0].stock, 7);
+      assert.notEqual(refreshed, initial);
+      failed = true;
+      await assert.rejects(adapter.refreshProducts());
+      assert.equal(await adapter.loadProducts(), refreshed);
+    });
+  }, Promise.resolve());
+});
+
 test('enrichment loading is lazy, module-relative, cached, detached and deeply frozen', async (context) => {
   const {
     createLocal, createAPI, loadEnrichment, enrichmentFetchMock,
@@ -618,8 +657,8 @@ test('successful enrichment and API normalization failures do not abort or disca
 
 test('imports and factory construction are request-free and expose only contract operations', async (context) => {
   const { createLocal, createAPI, fetchMock } = await createAdapters(context);
-  assert.deepEqual(Object.keys(createLocal()), ['loadProducts', 'getProductById']);
-  assert.deepEqual(Object.keys(createAPI()), ['loadProducts', 'getProductById']);
+  assert.deepEqual(Object.keys(createLocal()), ['loadProducts', 'getProductById', 'refreshProducts']);
+  assert.deepEqual(Object.keys(createAPI()), ['loadProducts', 'getProductById', 'refreshProducts']);
   assert.equal(fetchMock.mock.callCount(), 0);
 });
 

@@ -1,0 +1,120 @@
+@import url('../../styles/forms.css');
+
+.delivery-address {
+  container: delivery-address / inline-size;
+  min-width: 0;
+  color: var(--ds-color-commerce-text);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-product);
+}
+
+.delivery-address [hidden] {
+  display: none !important;
+}
+
+.delivery-address .delivery-address-content {
+  box-sizing: border-box;
+  padding: var(--ds-space-4);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-color-surface);
+}
+
+.delivery-address .delivery-address-heading {
+  margin: 0;
+  font-size: var(--ds-font-size-heading-s);
+  line-height: var(--ds-line-height-heading);
+  overflow-wrap: anywhere;
+}
+
+.delivery-address .delivery-address-description {
+  margin: var(--ds-space-2) 0 var(--ds-space-6);
+  color: var(--ds-color-commerce-muted);
+  line-height: var(--ds-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.delivery-address .delivery-address-description p,
+.delivery-address .delivery-address-form {
+  margin: 0;
+}
+
+.delivery-address .generic-form-fields {
+  row-gap: 0;
+}
+
+.delivery-address .generic-form-fields > * {
+  grid-column: 1 / -1;
+  grid-row: span 4;
+  min-width: 0;
+  margin-bottom: var(--ds-space-6);
+}
+
+.delivery-address .generic-form-field:not(fieldset) {
+  display: grid;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+
+.delivery-address .generic-form-field > .ds-label {
+  grid-row: 1;
+  margin: 0 0 var(--ds-space-2);
+  line-height: var(--ds-line-height-control);
+}
+
+.delivery-address .generic-form-field > .generic-form-choices {
+  grid-row: 2;
+}
+
+.delivery-address .generic-form-field > .generic-form-help {
+  grid-row: 3;
+}
+
+.delivery-address .generic-form-field > .generic-form-error {
+  grid-row: 4;
+}
+
+.delivery-address .generic-form .ds-control {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ds-control-height);
+}
+
+.delivery-address .generic-form .ds-control:disabled {
+  opacity: 1;
+  color: var(--ds-color-commerce-muted);
+  background: var(--ds-color-surface-subtle);
+  cursor: not-allowed;
+}
+
+.delivery-address .generic-form :is(.generic-form-choice, .generic-form-checkbox-row) {
+  min-height: var(--ds-control-height);
+  align-items: center;
+}
+
+.delivery-address .delivery-address-status {
+  line-height: var(--ds-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.delivery-address .delivery-address-retry {
+  min-height: var(--ds-control-height);
+  white-space: normal;
+}
+
+@container delivery-address (width >= 600px) {
+  .delivery-address .delivery-address-content {
+    padding: var(--ds-space-6);
+  }
+
+  .delivery-address .generic-form-fields > * {
+    grid-column: span max(6, var(--form-span, 12));
+  }
+}
+
+@container delivery-address (width >= 1050px) {
+  .delivery-address .generic-form-fields > * {
+    grid-column: span var(--form-span, 12);
+  }
+}

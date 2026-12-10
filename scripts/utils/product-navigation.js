@@ -1,9 +1,65 @@
+import checkoutConfig from '../config/checkout.js';
+
 /** @typedef {import('../models/product-detail').ProductRouteSelection} ProductRouteSelection */
 
 const routePath = '/product';
 const parameter = 'productId';
 const sourceParameter = 'source';
 const parsingBase = 'https://product-navigation.invalid';
+
+export const commerceSteps = Object.freeze([
+  Object.freeze({ id: 'cart', label: 'Cart' }),
+  Object.freeze({ id: 'checkout', label: 'Checkout' }),
+  Object.freeze({ id: 'payment', label: 'Payment' }),
+  Object.freeze({ id: 'order-confirmation', label: 'Order Confirmation' }),
+]);
+
+/** @param {string} step @param {string} source */
+export function buildCommerceUrl(step, source) {
+  if (!commerceSteps.some((entry) => entry.id === step)
+    || !['local', 'dummyjson'].includes(source)) throw new TypeError('Invalid commerce route.');
+  return `${source === 'local' ? '/local' : ''}/${step}`;
+}
+
+/** @param {string | URL} input @param {{count: number, value: string}} metadata
+ * @param {import('../models/product-discovery').ProductSourceSelection | null} [selection] */
+export function readCommerceRoute(input, metadata, selection = null) {
+  const invalid = Object.freeze({
+    status: 'invalid',
+    step: null,
+    source: null,
+    message: 'Commerce route and explicit product-source metadata must match.',
+  });
+  let url;
+  try { url = new URL(input, parsingBase); } catch { return invalid; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.search
+    || metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) return invalid;
+  const step = commerceSteps.find(
+    (entry) => buildCommerceUrl(entry.id, metadata.value) === url.pathname,
+  );
+  if (!step || (selection && (!selection.explicit || selection.source !== metadata.value))) {
+    return invalid;
+  }
+  return Object.freeze({
+    status: 'selected',
+    step: step.id,
+    source: metadata.value,
+    implemented: checkoutConfig.implementedSteps.includes(step.id),
+    message: '',
+  });
+}
+
+/** @param {'local' | 'dummyjson'} source */
+export function buildCartUrl(source) {
+  if (source !== 'local' && source !== 'dummyjson') throw new TypeError('Invalid cart source.');
+  return source === 'local' ? '/local/cart' : '/cart';
+}
+
+/** @param {string} pathname @returns {'local' | 'dummyjson' | null} */
+export function cartSourceForPath(pathname) {
+  if (pathname === '/cart') return 'dummyjson';
+  return pathname === '/local/cart' ? 'local' : null;
+}
 
 /** @param {unknown} value @returns {value is string} */
 function isProductId(value) {

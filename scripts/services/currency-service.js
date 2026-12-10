@@ -128,6 +128,21 @@ export default function createCurrencyService({
     });
   }
 
+  /** @param {Money} amount @param {ExchangeRate} quote @returns {Money} */
+  function convertMoney(amount, quote) {
+    if (!amount || amount.currency !== 'USD' || amount.fractionDigits !== 2
+      || !Number.isSafeInteger(amount.minorUnits) || amount.minorUnits < 0) invalid('USD money');
+    validateQuote(quote, readTime());
+    const { fractionDigits } = definitionFor(quote.target);
+    return Object.freeze({
+      currency: quote.target,
+      minorUnits: roundedMinorUnits({
+        coefficient: BigInt(amount.minorUnits), exponent: -2,
+      }, quote.rate, fractionDigits),
+      fractionDigits,
+    });
+  }
+
   /** @param {number} amount @param {number} original @param {ExchangeRate} quote
    * @returns {import('../models/currency').PriceComparison | null} */
   function compareAmounts(amount, original, quote) {
@@ -182,6 +197,6 @@ export default function createCurrencyService({
   }
 
   return {
-    getRate, convertAmount, compareAmounts, formatMoney,
+    getRate, convertAmount, convertMoney, compareAmounts, formatMoney,
   };
 }

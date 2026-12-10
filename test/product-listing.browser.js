@@ -300,7 +300,7 @@ const products = [
     rating: 4.5,
     description: 'Portable workstation',
     availability: true,
-    image: '/favicon.ico',
+    image: '/icons/search.svg',
   },
   {
     id: beta,
@@ -532,7 +532,9 @@ const tests = [
     equal((await request).selectedCurrency, 'EUR');
     equal((await result.store.initialize()).selectedCurrency, 'EUR');
     equal(result.store.getState().error, null);
-    equal(result.currencyControl.readKeys, [`product-discovery.commerce.v1.${source}`]);
+    equal(result.currencyControl.readKeys, [
+      `product-discovery.commerce.v2.${source}`, `product-discovery.commerce.v1.${source}`,
+    ]);
     equal(result.control.calls, 1);
   }],
   ['storage getter and read failures do not become product-loading errors', async (use) => {

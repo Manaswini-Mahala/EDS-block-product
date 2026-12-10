@@ -1,7 +1,31 @@
 /* eslint-env node, es2021 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildProductUrl, readProductRoute } from '../scripts/utils/product-navigation.js';
+import {
+  buildProductUrl, readProductRoute, buildCartUrl, cartSourceForPath,
+  buildCommerceUrl, readCommerceRoute,
+} from '../scripts/utils/product-navigation.js';
+
+test('Checkout destinations preserve exact source and never accept URL source overrides', () => {
+  ['local', 'dummyjson'].forEach((source) => {
+    const destination = source === 'local' ? '/local/checkout' : '/checkout';
+    assert.equal(buildCommerceUrl('checkout', source), destination);
+    const metadata = { count: 1, value: source };
+    assert.equal(readCommerceRoute(destination, metadata).implemented, true);
+    assert.equal(readCommerceRoute(`${destination}?source=${source}`, metadata).status, 'invalid');
+    assert.equal(readCommerceRoute(destination, { count: 2, value: source }).status, 'invalid');
+    assert.equal(readCommerceRoute(destination, { count: 0, value: '' }).status, 'invalid');
+  });
+});
+
+test('cart destinations preserve source without query-based source overrides', () => {
+  assert.equal(buildCartUrl('local'), '/local/cart');
+  assert.equal(buildCartUrl('dummyjson'), '/cart');
+  assert.equal(cartSourceForPath('/local/cart'), 'local');
+  assert.equal(cartSourceForPath('/cart'), 'dummyjson');
+  assert.equal(cartSourceForPath('/product'), null);
+  assert.throws(() => buildCartUrl('other'), TypeError);
+});
 
 test('builds the shared route for local and API-style string IDs', () => {
   assert.equal(buildProductUrl('P001', 'local'), '/product?productId=P001&source=local');

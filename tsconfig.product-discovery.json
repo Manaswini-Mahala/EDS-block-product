@@ -13,6 +13,9 @@
   },
   "include": [
     "scripts/config/product-discovery.js",
+    "scripts/config/shipping-presentation.js",
+    "scripts/checkout/validation.js",
+    "scripts/services/checkout-draft-service.js",
     "scripts/models/*.d.ts",
     "scripts/services/product-service.js",
     "test/product-contracts.ts"

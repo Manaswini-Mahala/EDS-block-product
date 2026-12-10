@@ -178,7 +178,7 @@ export default async function runPDPJourney(browser, {
   const results = [];
   const documents = [];
   let phase = 'fixture setup';
-  const storageKey = (value) => `product-discovery.commerce.v1.${value}`;
+  const storageKey = (value) => `product-discovery.commerce.v2.${value}`;
 
   function productURL(id, token = source) {
     const url = new URL('/product', origin);

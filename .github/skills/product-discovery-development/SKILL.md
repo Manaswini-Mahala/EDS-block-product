@@ -1,6 +1,6 @@
 ---
 name: product-discovery-development
-description: "Develop or integrate this repository's Product Discovery Application: its product catalogue, Product Listing, Advanced Search and Filter, Product Comparison, AI Product Recommendation, shared services, immutable application state, and product selectors. Use only for product-domain work; supplement the generic eds-block-development skill for block changes."
+description: "Develop or integrate this repository's Product Discovery Application: catalogue, Listing, Search/Filter, Comparison, recommendations, PDP, Shopping Cart, Order Summary, Checkout Progress, shared services, immutable State and selectors. Use only for product-domain work; supplement eds-block-development for block changes."
 ---
 
 # Product Discovery Development
@@ -38,6 +38,377 @@ recommendation processing, and UI rendering separate. Existing ownership is:
 Do not introduce parallel catalogues, ad hoc search/comparison stores, or suggested
 service files without a real requirement. Preserve production data and existing
 shared APIs unless an approved change requires them; assess all affected consumers.
+
+## Block 13.0 Gate 3 Payment Foundation
+
+This approved shared frontend foundation supersedes historical Block 13 exclusions
+only for these APIs. Block 13.1, Payment/Billing UI, SDK/method behavior, hosted
+deployment and production Payment navigation remain deferred.
+
+- App State is the sole observable owner: frozen `payment` DTO projections, session
+  availability/expiry, normalized attempts/checkouts, history page, uncertainty and
+  review. No parallel store/context. Existing persistence payloads are unchanged;
+  never persist payment state or clear commerce/customer drafts on payment outcomes.
+- `createPaymentService({fetchImpl?,configuration?,origin?,now?})` is lazy and
+  rendering-independent. `initialize()` returns sanitized recovery/expiry/uncertainty;
+  `execute(operation,input,{operationId?,signal?})` returns validated data/expiry/
+  uncertainty; `dispose()` aborts and permanently disables it. Exact DTO/input/output
+  mappings live in `scripts/models/payment.d.ts`; see `scripts/checkout/README.md`.
+- Operations: quote, createAttempt, getAttempt, verifyAttempt, cancelAttempt,
+  reconcileAttempt, resumeAttempt, getCheckout, history, createCheckout,
+  completeCheckout, closeCheckout. The three create/resume keyed operations require
+  an operation ID and retain original key/payload; uncertain writes block new intents.
+  Reads/recovery do not erase uncertainty. No automatic financial operation or polling.
+- State exposes `initializePayment(service?)`, `executePayment`,
+  `reviewPaymentQuote(fingerprint,accepted=false)`, `invalidatePaymentReview`.
+  Existing Order Context adds initializePayment, preparePaymentReview,
+  acceptPaymentReview(quoteId), executePayment. Require an active source-matched
+  Checkout consumer; reuse existing refresh/pricing/coupon/section validation.
+  Relevant changes invalidate review, and create/resume recheck it. No cross-page
+  validation flag. Existing production blocks never activate payment APIs.
+- Pure Payment Selectors compare exact Money and all displayed components without
+  recalculation. Recovery never associates an attempt to live Cart by amount/source.
+  Preserve six exact backend states independently of lifecycle, authorization,
+  quote expiry, order-level verification and unknown/null provider status.
+  Reject stale versions; equal-version authorization observations use request order.
+- Defaults permit only approved localhost 3000/4191 to backend 3001. Other origins
+  make zero requests. Fetch is bounded through body consumption, exact validated,
+  credential-free/no-store/no-redirect. Capability/signature stay transient/private,
+  never State/storage/URLs/logs. Renew once only on explicit 401 session failure.
+- Test fictional native transports and isolated browser fixture for both sources,
+  plus existing Checkout/Cart/discovery regressions and both strict gates. Never
+  invoke the private backend/provider during frontend tests. The browser fixture
+  lives at `test/payment-foundation.html?source=local` or `source=dummyjson`.
+  Distinguish simulated recovery from real restart/provider/published evidence.
+
+## Block 12.5 Current Checkout Contract
+
+This section supersedes historical 12.1-12.4 exclusions below. Production Checkout
+and reviewed customer session drafts are implemented; Block 13 and later remain out
+of scope. Use `scripts/checkout/README.md` for current APIs, exact approved manifest,
+authoring, privacy, verification and separate evidence levels.
+
+- Reuse State, Order Context, Money, catalogue/pricing/coupon services and existing
+  commerce v2 / checkout-preferences v1 hydration. Never seed production State or
+  add a handoff token/store. Exact source-matched Cart/Checkout routes are implemented.
+- Final Cart checks coalesce duplicate activation, announce processing, await existing
+  pending pricing/coupon work and fail closed. Changed merchandise prices or displayed
+  payable amount/currency require review, not permanent ineligibility; next click
+  uses a new baseline and fresh verification. Keep existing Refresh/storage recovery.
+- Production Summary exposes combined validation and stale/current feedback. Relevant
+  values/schemas/participation/order/pricing changes stale prior success. Progress
+  derives Cart completion from verified readiness. Payment is always unavailable.
+- Customer drafts belong to State and `checkout-draft-service.js`, never a block.
+  Use the exact source-scoped sessionStorage v1 envelope and fixed thirty-minute
+  lifetime starting on first edit. Prepared ID/type matches AND `draftFieldTypes`
+  authorize persistence; dynamic unallowlisted fields remain runtime-validatable.
+  Never treat a sensitive-purpose denylist as positive persistence permission.
+- Restore after schema preparation, filter changed IDs/types/options, recheck
+  geography/validators, restore parents first and never overwrite newer edits.
+  Default/restore/clear must not write new drafts. Clear affects only customer
+  branches/draft, preserves commerce/preferences and can retry failed deletion.
+- Storage is plaintext/origin-readable and may be cloned/restored by the browser.
+  Read-time expiry is mandatory; timer cleanup is best effort. No customer details
+  in localStorage, URLs, network, logs or analytics; no entitlement/totals/completion.
+- Compose independent Hero, Progress and a same-section Contact/Address/Shipping/
+  Summary group. At 900px use 2:1; mobile follows authored order. Only fully fitting
+  Summary may stick below header clearance. Tall content remains in document flow.
+- Preserve approved Contact/Address/Shipping/form-renderer styling and contracts.
+  Verify both sources through actual clicks, all affected regressions, strict gates,
+  responsive desktop/mobile captures and separate local/delivered/published evidence.
+  No DA writes or publishing; the user performs documented manual authoring.
+
+## Block 10 Current Commerce Contract
+
+This section supersedes historical PDP gate guidance below about v1 writes,
+dropping cart lines on hydration, and a blank `/cart` document. Shopping Cart is
+implemented; Block 11 extends this contract. Block 12.1-12.4 add independent Checkout
+sections and combined validation. Block 12.4 supersedes their historical exclusions
+of composition/combined validation; the current Block 12.5 section supersedes its
+navigation/draft exclusions. Block 13 and later remain outside scope.
+
+- Keep App State as the only commerce owner. Cart entries contain only `productId`,
+  positive safe-integer `quantity`, and `referenceUnitPriceMinor: number | null`.
+  The reference is canonical USD cents, not converted Money or a price lock.
+- Use `scripts/selectors/cart-selectors.js` for cart joins, safe line Money,
+  capacity and future checkout eligibility. Use the existing document pricing
+  coordinator and Currency Service; never introduce a parallel FX request or store.
+- Persist exact source-scoped v2 payloads under `product-discovery.commerce.v2.local`
+  or `.dummyjson`, including `savedForLaterIds`. Read v1 only when v2 is absent;
+  migration writes v2 through State and leaves the v1 backup untouched. A malformed
+  or unreadable v2 must not fall back or be overwritten without explicit recovery.
+- Saved for Later is ID-only, disjoint from Cart, independent of wishlist, and
+  restores quantity 1 only after current availability and stock validation.
+- Preserve missing, unavailable and over-stock cart lines and quantities on
+  hydration/refresh. Permit reductions of already-invalid lines, never clamp them,
+  and keep removal available. Unknown stock permits additions but blocks future
+  checkout eligibility. Local optional stock must be a nonnegative safe integer;
+  availability remains independent. Never invent stock in catalogue records.
+- Refresh on Cart entry, explicit refresh/retry, visible return and persisted
+  pageshow through the shared ref-counted lifecycle. Coalesce requests, retain the
+  last good catalogue on failure, and mark it unverified. Do not add polling.
+- Use `/cart` for DummyJSON and `/local/cart` for Local. Require exactly one valid
+  matching `product-source` custom metadata pair on Cart documents; never select
+  an adapter from a query parameter or fall back on invalid metadata.
+- Author a minimal Shopping Cart table, optionally a two-cell `Continue shopping`
+  row with a real same-source PLP link. Render Saved for Later internally. Do not
+  duplicate Order Summary inside Cart, author product data in the block or add a
+  component registration file. See `blocks/shopping-cart/README.md` for exact setup.
+- Preserve keyed row identity, quantity drafts and focus on pricing updates;
+  disconnect subscriptions/listeners when removed. Test both sources, v1 migration,
+  corruption protection, stale refreshes, stock reductions, price notifications,
+  BFCache resume and responsive widths. Keep existing PLP/PDP/Header coverage.
+
+## Block 11 Current Order Contract
+
+This section supersedes earlier guidance excluding a separate Cart Summary.
+Use `blocks/order-summary/README.md` for exact current authoring and rounding rules.
+
+- App State is the sole in-memory owner. Reuse Cart selectors, normalized selling
+  prices, document pricing, Currency Service, source resolver and shared lifecycle.
+  Never double-subtract DummyJSON discounts or include Saved for Later.
+- Central checkout config owns Standard free (default), Express USD9.99, Same-Day
+  USD14.99, estimates, and mock 18% tax on discounted merchandise only.
+  `data/coupons.json` is the only coupon-rule authority: version 1 and exact
+  `coupons` definitions (`code`, `type: percentage`, integer `basisPoints` 1-10000,
+  boolean `active`, safe nonnegative `maximumDiscountMinor` or null for uncapped).
+  TECH10 is 10% capped USD200; COUPON is 10% uncapped. Reject invalid definitions
+  and duplicate codes as a whole; never add fallback/JS/product-record rules.
+  All three mock shipping methods are available without geographical or
+  cutoff restrictions. Block 11 has no shipping selection UI or actual checkout.
+- Canonical totals use safe-integer USD cents, BigInt and half-up rounding. Approved
+  display reconciliation preserves existing Cart/PDP unit/line Money, sums those
+  line totals for subtotal, converts discount/tax/shipping individually using the
+  same quote, and derives displayed total from those components. Keep independent
+  canonical USD totals unchanged; no rounding row or canonical allocation.
+- Keep merchandise eligibility, complete calculation, storage readiness and workflow
+  availability distinct. Missing/unsafe prices fail closed. Price-change notices
+  alone do not block eligibility. Proceed remains disabled until Block 12 exists.
+- Persist only exact `{version:1,source,shippingMethodId,couponCode}` under
+  `product-discovery.checkout-preferences.v1.<source>`. Never modify commerce v2
+  schema/keys or migration. Reads never write; protect unreadable preferences until
+  explicit replacement and retain unsaved session selections on failure/resume.
+- Coupon validation is async, coalesces pending duplicates, rejects stale results,
+  and revalidates relevant Cart/catalogue changes and restored codes. State's
+  `checkout.coupon` is attempt-only (code/status/fingerprint/message);
+  `checkout.appliedCoupon` holds the single validated definition/fingerprint or null.
+  Failed replacements preserve that application, discount and saved code. Only
+  successful applications persist their code; Remove derives from applied state,
+  clears it and persists null. Restoration is unverified until validation succeeds.
+  Never persist entitlement, definitions, totals, catalogue, quotes or customer data.
+- Reuse `scripts/config/coupons.js`: `isCouponDefinition(value)` returns a structural
+  validation boolean; `validateCouponConfiguration(value)` returns detached frozen
+  data or rejects. `createCouponConfigurationLoader({fetchImpl})` returns a lazy loader; its
+  default instance coalesces/caches success per document, aborts at ten seconds,
+  clears failures for explicit retry and never silently falls back. Coupon Service
+  accepts `loadConfiguration`; successful validation returns its definition. Pure
+  `calculateOrderTotals(snapshot, definition = null, shippingMethodId = 'standard')`
+  consumes the applied definition synchronously, never fetches or duplicates rules.
+- Author one unchanged generic Hero, section break, Checkout Progress, section
+  break, Shopping Cart and Order Summary in the same section. Use DA's Section
+  control, not unsupported Section Metadata. Generated wrappers form a 2:1 grid
+  from 900px and stack below it. Hero code, purple gradient, authored content and
+  image hiding below 600px must remain untouched.
+- Exact source-matched routes identify current progress, not completed validation.
+  Future steps do not link anywhere or initialize order work. Reuse shared order
+  selectors/context and readonly contracts for later compact Checkout/Payment;
+  Confirmation must use a completed-order snapshot, never live Cart.
+- Preserve repeat-decoration, draft/focus and detached cleanup behavior. Run both
+  sources, native contracts, integrated order journey and existing PLP, filters,
+  Comparison, PDP, Header, Cart and Hero regressions. No referenced Checkout/Payment
+  screenshots were supplied; do not claim visual-reference verification.
+
+## Block 12.1 Hybrid Checkout Forms
+
+- Contact Information is an independent consumer of `scripts/forms` and the existing
+  App State, not a complete Checkout form or a new store. DA defines dynamic fields,
+  presentation/order/spans and supported generic rules. A separate business profile
+  enforces mandatory fields without enumerating every optional ID in State.
+- `scripts/checkout/contact.js` exports `prepareContactSchema`, `contactSchemaKey`
+  and pure `validateContactDetails(values, preparedSchema)`. Require fullName/text,
+  email/email, dialCountry/select and mobile/tel, all required and unconditional.
+  Additional contact-purpose fields use generic rules and string/boolean values.
+  Supported defaults cannot embed private customer data. Known sensitive-purpose
+  guards are defense in depth, never authorization for arbitrary collection; review
+  authored additions for contact/communication purpose. No passwords, payment or
+  government identifiers, medical data, secrets or unrelated sensitive information.
+- `scripts/config/countries.js` owns immutable IN/+91 and US/+1 records/options.
+  `dial-countries` uses ISO IDs, not dial codes. Start with no country selection.
+  Contact adds only Unicode name and bounded national-phone business checks; generic
+  email/required/options/extra-field validation remains reused. Phone strings are
+  never stripped/coerced. Format checks do not verify ownership or deliverability.
+- State exposes readonly `checkoutDetails.contact: FormValues`, initially `{}`,
+  separate from replaceable `checkout` preferences. `initializeContactDetails(schema,
+  ownerSymbol)` uses generic initialization and source/profile checks, preserves
+  existing values, initializes additions and drops removals. Incompatible primitive
+  type changes reject atomically. Equivalent effective schemas share values; active
+  incompatible instances fail explicitly. The Contact-only ownership token set and
+  active schema are nonpersistent metadata, not a generic form registry.
+- `setContactDetails(patch)` validates active IDs/types, accepts incomplete drafts,
+  freezes snapshots, and retains identity on no-ops. `getContactSchema()` returns the
+  active immutable schema/null; `releaseContactDetails(ownerSymbol)` releases instance
+  ownership; `resetContactDetails()` affects Contact only. Validity is derived, not
+  stored. Never hold a second block-local customer draft or DOM references in State.
+- The loader now accepts optional `optionProviders`, validates/detaches/freezes before
+  asynchronous work, keys normalized success by provider contents, and keeps raw URL
+  coalescing independent. Conflicting authored/provider sets reject explicitly.
+  Failure eviction permits retry. No Checkout logic enters generic form modules.
+- Require a real authored Fields hyperlink and explicit matching product-source
+  metadata. Contact resolves the existing source without catalogue/pricing requests,
+  activating Order Context, route changes or navigation eligibility. Protect State
+  and mounting with async generations; dispose subscriptions, listeners, renderer
+  and ownership on removal. Multiple instances share values but not IDs/touched UI.
+- Values are memory-only and must survive unrelated State/preference restoration.
+  Never add them to commerce v2, checkout-preference payloads, local/session storage,
+  URLs, analytics, logs or requests. Refresh clears them. Shared source-scoped fixed
+  30-minute session draft recovery is deferred; do not implement separate per-block
+  persistence. No Address branches, coordinator, composition, Payment or later stages.
+- Use block-scoped container queries for available width and preserve authored order;
+  adjacent dial/mobile may be grouped using semantic field hooks without rebuilding
+  controls. Keep the generic renderer/validation/schema domain-neutral. Reuse this
+  hybrid ownership/profile pattern for later forms only when their stage is approved.
+- See `blocks/contact-information/README.md` for exact APIs, authoring, lifecycle,
+  privacy limits, test manifest, preview and Windows instructions. Run native, both
+  strict checkers, generic form, Contact, Cart and Order Summary browser regressions.
+  Test dynamic additions/removals/booleans/defaults/visibility, conflicts, cleanup,
+  privacy, long errors and narrow containers; visually inspect temporary captures.
+
+## Block 12.2 Delivery Address and Runtime Fields
+
+- Address uses the existing form engine and App State. `checkoutDetails` contains
+  independent readonly `contact` and `deliveryAddress: FormValues` branches. Every
+  branch mutation preserves the other branch and its unchanged reference. Neither
+  enters existing commerce/preferences serialization, URLs, logs or network payloads.
+- State exposes `initializeDeliveryAddressDetails(schema, ownerSymbol)`,
+  `getDeliveryAddressSchema()`, `setDeliveryAddressDetails(patch)`,
+  `resetDeliveryAddressDetails()` and `releaseDeliveryAddressDetails(ownerSymbol)`.
+  Match Contact's source lock, independent owner set, schema compatibility, dynamic
+  initialization/reconciliation, frozen snapshots and no-op identity. Rejected schema
+  changes/patches are atomic. Releasing ownership retains the memory-only draft.
+- The setter validates IDs/types, then a changed country clears state/city and a
+  changed state clears city, overriding descendants in that same patch. Unchanged
+  parents retain descendants. Validate effective geographic membership before one
+  publication. Preserve address lines, postal code and dynamic additional values.
+- `scripts/checkout/address.js` exports pure `prepareAddressSchema`,
+  `resolveAddressRuntime`, `applyAddressPatch`, `assertAddressGeography` and
+  `validateAddressDetails`. Require unconditional required text addressLine1/postalCode
+  and select country/state/city, prescribed geographic providers and blank defaults.
+  If present, addressLine2 is optional text. Lines accept Unicode/punctuation, at most
+  500 characters and no Unicode Cc controls. IN PIN and US ZIP/ZIP+4 are raw strings,
+  not deliverability checks. Future countries without postal rules fail closed.
+- `scripts/config/address-geography.js` imports the existing country records, owns
+  immutable parent-qualified state/city records, and derives all option providers.
+  Current geography is a documented demonstration subset, never delivery coverage.
+  Additional states/cities require only data edits; countries may also need postal
+  rules. No Contact/currency/locale/geolocation inference or external API exists.
+- Generic `normalizeFieldRuntime(schema, map)` validates frozen per-field
+  `{options?, disabled?, help?}` overrides. Runtime lists may be empty; static lists
+  stay strict. Mount/update accepts `runtime`; pure `validateValues` accepts the
+  normalized map as its third argument. Disabled required fields remain invalid.
+  Ordinary runtime/value changes never reload/renormalize static schema or affect
+  loader caches. Authored help is preserved; explicit `{}` removes stale overrides.
+- Generic `formSchemaKey` is re-exported as Contact's unchanged `contactSchemaKey`.
+  The shared `checkout/field-policy.js` sensitive-purpose guard remains defense in
+  depth, requiring author review rather than authorizing arbitrary data collection.
+- Address retains reviewed errors, stable controls, per-instance focused-child fallback,
+  cleanup/generation guards, strict authored hyperlinks and container-query styling.
+  No shared block controller, form registry, persistence, complete Checkout composition,
+  combined validation, navigation enablement, Billing or later stage is implemented.
+- See `blocks/delivery-address/README.md` for authoring, dataset, preview and test
+  manifest. Run native, both strict checkers, scoped lint/whitespace, generic forms,
+  Contact, Address, Cart and Order regressions. Keep the existing Order browser-close
+  limitation separate from functional results; do not modify commerce runtime for it.
+
+## Block 12.3 Shipping Selection and Presentation
+
+- `checkout.shippingMethodId` remains authoritative; never put shipping in Contact or
+  Address. `setShippingMethod(id)` validates exact configured IDs before side effects,
+  requires ready State, explicit locked source and initialized checkout preferences,
+  preserves snapshot identity without writes/notifications for no-ops, and persists
+  changed selections before one normal State publication. Membership means eligible
+  under the current unrestricted demonstration policy. All sibling values/references
+  are preserved. No block-local selection store, eligibility engine or new persistence.
+- Existing checkout config owns Standard 0/default, Express 999 and Same-Day 1499 USD
+  cents. All three are available. Existing selectors own discount, 18% discounted
+  merchandise tax excluding shipping, canonical half-up rounding and display-component
+  reconciliation. Do not duplicate totals or change workflow availability.
+- Private State `savedCouponCode` retains restored/accepted persistence intent, separate
+  from pending attempts and discount entitlement. Shipping saves preserve pending
+  restored codes without applying them. Successful validation updates intent; explicit
+  removal clears it. Existing authoritative revalidation outcomes govern invalidation;
+  failed replacement attempts preserve the prior application/intent. Revision guards
+  reject late removed/superseded results. Keep exact checkout-preferences v1 keys/payload.
+- `scripts/utils/configuration-loader.js` exports `resolveConfigurationUrl`, `sheetRows`
+  and `createConfigurationReader({fetchImpl?,timeoutMs?})`, returning
+  `read(reference,base)`. Same-origin JSON, no credentials/query/fragment references,
+  redirect rejection, ten-second timeout including response text, 256 KiB limit and
+  in-flight URL coalescing are domain-neutral. Raw settled requests are evicted. Form
+  loader APIs, field/option conversion and provider-aware normalized caches are unchanged.
+- `scripts/config/shipping-presentation.js` exports pure `validateShippingPresentation`
+  and `createShippingPresentationLoader({fetchImpl?,baseUrl?,timeoutMs?})`, plus a default
+  loader. Accept only complete single-sheet DA envelopes with exactly id/label/description/
+  icon columns, inferred only when metadata is absent. Require every business ID exactly
+  once, nonblank label <=200/description <=1000 and truck/zap/clock icons. Reject price,
+  eligibility, order or other overrides. Return detached frozen records in business order.
+  Cache validated success; evict failures for explicit retry. No form-schema normalization.
+- Shipping uses existing document `getDiscoveryPricing(document)` and Currency Service
+  convertMoney/formatMoney with the same authoritative quote as Order Summary. It never
+  fetches rates/formats independently or accepts USD fallback. Standard can say Free;
+  paid unavailable prices never become zero. Shared pricing.refresh() handles retry.
+  One coalesced store.initialize() is necessary for current pricing/preference readiness;
+  do not call refreshProducts or register full commerce lifecycle from Shipping.
+- Keep Order Context's route gate, Checkout composition/navigation and compact Summary
+  untouched. A test-only Cart-route preview mounts unchanged Summary and demonstrates
+  shared selection/recalculation. Reuse Contact/Address surface tokens, native labeled
+  radio groups, stable nodes, cleanup/generation guards and validated local icons.
+- Read `blocks/shipping-method/README.md` for authoring, strict Methods hyperlink,
+  recovery, preview and verification manifest. Shipping preferences alone persist;
+  Contact/Address remain memory-only. No Billing, shared draft persistence or later stage.
+
+## Block 12.4 Combined Validation And Reusable Summary
+
+- Extend existing document-scoped Order Context, never add a coordinator, wrapper/
+  monolithic form, customer store or second pricing/calculation authority. App State
+  owns memory-only Contact/Address values. Source resolver, form profiles, Shipping
+  commands, selectors, quotes, coupon intent and persistence schemas remain authoritative.
+- `scripts/checkout/validation.js` exports pure `validateCheckout(input)` with frozen
+  per-role status/valid/errors, reasons, `validationReady` and literal
+  `navigationAllowed: false`. Reuse Contact/Address dynamic/business validation,
+  runtime geography/postal checks and configured Shipping IDs. Never fetch, mutate or
+  persist in validation. Calculation availability, validation and navigation are distinct.
+- Context exposes registration/attemptValidation alongside existing snapshot/subscription.
+  `registerCheckoutSection(element,role,handlers)` returns update/dispose with optional
+  reveal/focus handlers. Registration is passive outside valid source-matched Checkout.
+  Contact/Address lazy-load it only there, guarding delayed imports after disconnect;
+  standalone forms must not import pricing-provider modules or activate order work.
+- Require exactly one authored and successfully mounted active Contact, Address,
+  Shipping and Summary in `main`; count undecorated duplicates. Missing, duplicate,
+  loading, error and detached participation fail closed. Retained schemas/values do not
+  establish readiness. Reject stale handles, support remount/retry and last-consumer
+  cleanup. Observe structural block changes, not internal rendering; reuse coalesced
+  State initialization and refresh current catalogue verification on resume, never poll.
+- Explicit attempts reveal through existing renderers and focus first invalid section
+  in actual DOM order: field, heading/root, then Summary/main fallback. Preserve blur,
+  touched state, geography dependencies and stable controls. Require eligible current
+  merchandise, complete prices, saved preferences and no pending coupon. Failed
+  replacement attempts preserve previously accepted coupons/totals.
+- Compact Summary reuses keyed Cart rows and existing line Money: actual image/fallback,
+  name, available description/specifications, quantity and item count. Selected Shipping
+  label/charge and totals use existing shared quotes/reconciliation. Exclude Saved for
+  Later, never fabricate details/stock/prices or use USD fallback. Checkout supports
+  applied-coupon removal only; Cart owns entry/replacement. Proceed to Payment remains
+  disabled with explicit accessible availability text.
+- Only test-server `/local/checkout` and `/checkout` aliases activate composition; leave
+  production navigation/implemented steps unchanged. Use existing preview server on port 4190,
+  without automatic Cart seeds. Run native, both strict checkers, scoped JS/CSS/whitespace,
+  combined journey and Forms/Contact/Address/Shipping/Cart/Summary regressions. Exercise
+  both sources, participation/focus/races, pricing/persistence/stock failures and responsive
+  viewport/container states; inspect temporary desktop/mobile captures.
+- Read `scripts/checkout/README.md` for APIs, exact approved 6-created/13-modified manifest,
+  preview commands and exclusions. No Block 12.5, draft persistence, cross-document
+  handoff, production Checkout/Payment navigation, Payment/Billing, gateways/backend/QR/COD,
+  order creation/Confirmation, DA writes/deployment or dependencies. Customer values
+  never enter storage, URLs, analytics, logs or requests.
 
 ## Phase 1 Foundation
 

@@ -13,12 +13,15 @@ export interface ProductServiceContract<ProductRecord = CatalogueProduct> {
   getProductById(id: string): Promise<ProductRecord | null>;
 }
 
-export type NormalizedProductServiceContract = ProductServiceContract<Product>;
+export interface NormalizedProductServiceContract extends ProductServiceContract<Product> {
+  refreshProducts(): Promise<readonly Product[]>;
+}
 
 export interface CurrencyServiceContract {
   /** USD-base only; unavailable target rates return a USD identity quote. */
   getRate(base: CurrencyCode, target: CurrencyCode): Promise<ExchangeRate>;
   convertAmount(amount: number, quote: ExchangeRate): Money;
+  convertMoney(amount: Money, quote: ExchangeRate): Money;
   compareAmounts(amount: number, original: number, quote: ExchangeRate): PriceComparison | null;
   formatMoney(money: Money, locale?: string): string;
 }
@@ -36,7 +39,7 @@ export interface ProductPricingServiceContract {
 export type CommercePersistenceFailure = 'invalid-data' | 'storage-unavailable' | 'storage-error';
 
 export type CommerceReadResult =
-  | { readonly status: 'success'; readonly data: PersistedCommerce }
+  | { readonly status: 'success'; readonly data: PersistedCommerce; readonly migrated?: boolean }
   | { readonly status: 'empty' | CommercePersistenceFailure; readonly data: null };
 
 export type CommerceWriteResult = { readonly status: 'success' | CommercePersistenceFailure };

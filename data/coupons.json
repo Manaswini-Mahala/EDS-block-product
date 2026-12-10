@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "coupons": [
+    {
+      "code": "TECH10",
+      "type": "percentage",
+      "basisPoints": 1000,
+      "active": true,
+      "maximumDiscountMinor": 20000
+    },
+    {
+      "code": "COUPON",
+      "type": "percentage",
+      "basisPoints": 1000,
+      "active": true,
+      "maximumDiscountMinor": null
+    }
+  ]
+}

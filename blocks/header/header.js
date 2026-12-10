@@ -1,10 +1,11 @@
+import { getProductDetailContext, registerCommerceLifecycle } from '../../scripts/utils/product-discovery-context.js';
+import { buildCartUrl, cartSourceForPath } from '../../scripts/utils/product-navigation.js';
 import { decorateIcons, getMetadata } from '../../scripts/aem.js';
 import { loadFragment } from '../fragment/fragment.js';
 import readProductSource from '../../scripts/config/product-source.js';
 import {
   getState, subscribe, initialize, getProductSourceSelection, resolveProductSourceSelection,
 } from '../../scripts/state/app-state.js';
-import { getProductDetailContext } from '../../scripts/utils/product-discovery-context.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -82,7 +83,7 @@ async function buildHeader(block) {
   });
   const authoredCart = [...tools.querySelectorAll('a[href]')].find((link) => {
     const url = new URL(link.href, doc.location.href);
-    return url.origin === doc.location.origin && url.pathname === '/cart';
+    return url.origin === doc.location.origin && Boolean(cartSourceForPath(url.pathname));
   });
   const cart = authoredCart || doc.createElement('a');
   cart.href = '/cart';
@@ -128,6 +129,7 @@ async function buildHeader(block) {
   let controller;
   let observer;
   let unsubscribe;
+  let disposeCommerce;
   let savedOverflow;
   let lastQuantity;
 
@@ -155,6 +157,9 @@ async function buildHeader(block) {
 
   function renderCart(snapshot, available = true) {
     if (!connected || !block.isConnected || !block.contains(wrapper)) return;
+    const source = getProductSourceSelection();
+    if (available && source) cart.href = buildCartUrl(source.source);
+    else cart.removeAttribute('href');
     const ready = available && snapshot?.status === 'ready';
     let status = 'unavailable';
     if (available && snapshot?.status === 'loading') status = 'loading';
@@ -190,12 +195,18 @@ async function buildHeader(block) {
       }
       const metadata = readProductSource(doc);
       let selection = getProductSourceSelection();
-      const isCart = doc.location.pathname === '/cart';
-      if (isCart && (metadata.count !== 1 || metadata.value !== 'dummyjson')) {
+      const cartSource = cartSourceForPath(doc.location.pathname);
+      if (cartSource && (metadata.count !== 1 || metadata.value !== cartSource)) {
         renderCart(null, false);
         return;
       }
       if (!selection) {
+        if (!cartSource && metadata.count === 0) {
+          unsubscribe = subscribe((snapshot) => {
+            renderCart(snapshot, Boolean(getProductSourceSelection()));
+          });
+          return;
+        }
         if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) {
           renderCart(null, false);
           return;
@@ -206,7 +217,7 @@ async function buildHeader(block) {
           return;
         }
       }
-      if (isCart && (!selection.explicit || selection.source !== 'dummyjson')) {
+      if (cartSource && (!selection.explicit || selection.source !== cartSource)) {
         renderCart(null, false);
         return;
       }
@@ -221,6 +232,7 @@ async function buildHeader(block) {
     if (!connected) return;
     connected = false;
     unsubscribe?.();
+    disposeCommerce?.();
     unsubscribe = null;
     controller.abort();
     observer.disconnect();
@@ -265,6 +277,7 @@ async function buildHeader(block) {
     });
     observer.observe(doc.body, { childList: true, subtree: true });
     setMenu(false);
+    disposeCommerce = registerCommerceLifecycle(doc);
     connectCart();
   }
 

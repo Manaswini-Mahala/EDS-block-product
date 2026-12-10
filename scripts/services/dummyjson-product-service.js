@@ -14,6 +14,7 @@ export default function createDummyJSONProductService() {
   productsUrl.searchParams.set('skip', '0');
   /** @type {Promise<readonly import('../models/product').Product[]> | null} */
   let catalogueRequest = null;
+  let refreshRequest = null;
 
   async function fetchProviderPayload() {
     const controller = new AbortController();
@@ -21,7 +22,7 @@ export default function createDummyJSONProductService() {
     try {
       let response;
       try {
-        response = await fetch(productsUrl, { signal: controller.signal });
+        response = await fetch(productsUrl, { signal: controller.signal, cache: 'no-cache' });
       } catch {
         throw new ProductServiceError('NETWORK_ERROR', controller.signal.aborted
           ? 'DummyJSON product request timed out after 10 seconds.'
@@ -75,7 +76,18 @@ export default function createDummyJSONProductService() {
     }
   }
 
+  function refreshProducts() {
+    if (!refreshRequest) {
+      refreshRequest = fetchCatalogue().then((products) => {
+        catalogueRequest = Promise.resolve(products);
+        return products;
+      }).finally(() => { refreshRequest = null; });
+    }
+    return refreshRequest;
+  }
+
   function loadProducts() {
+    if (refreshRequest) return refreshRequest;
     if (!catalogueRequest) {
       catalogueRequest = fetchCatalogue().catch((error) => {
         catalogueRequest = null;
@@ -94,5 +106,5 @@ export default function createDummyJSONProductService() {
     return products.find((product) => product.id === id) ?? null;
   }
 
-  return { loadProducts, getProductById };
+  return { loadProducts, getProductById, refreshProducts };
 }

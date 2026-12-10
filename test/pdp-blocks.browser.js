@@ -1741,7 +1741,7 @@ async function run() {
       }, async (fixture) => {
         await priced(fixture);
         const availability = fixture.actions.querySelector('.product-actions-availability');
-        const expectedText = label === 'known' && source === 'local' ? 'In stock' : expected;
+        const expectedText = expected;
         assert(availability.textContent === expectedText);
         assert(availability.getAttribute('role') === 'status');
         assert(!fixture.information.querySelector('.product-information-availability'));
@@ -1751,7 +1751,7 @@ async function run() {
           .includes(availability.id));
         const controls = actionControls(fixture.actions);
         if (label === 'known') {
-          fixture.store.addToCart(id, source === 'local' ? Number.MAX_SAFE_INTEGER : 3);
+          fixture.store.addToCart(id, 3);
           assert(availability.textContent === expectedText && controls.add.disabled);
           assert(controls.capacity.textContent === 'No more can be added to your cart.');
           fixture.store.removeFromCart(id);
@@ -1919,11 +1919,12 @@ async function run() {
       controls.add.click();
       controls.wishlist.click();
       assert(fixture.storage.values.get(otherKey) === before);
-      assert(fixture.storage.writes.every(([key]) => key === `product-discovery.commerce.v1.${source}`));
-      const payload = JSON.parse(fixture.storage.values.get(`product-discovery.commerce.v1.${source}`));
+      assert(fixture.storage.writes.every(([key]) => key === `product-discovery.commerce.v2.${source}`));
+      const payload = JSON.parse(fixture.storage.values.get(`product-discovery.commerce.v2.${source}`));
       assert(payload.cart[0].productId === '1' && payload.cart[0].quantity === 2);
       assert(payload.wishlistIds.length === 0);
-      assert(Object.keys(payload.cart[0]).join(',') === 'productId,quantity');
+      assert(Object.keys(payload.cart[0]).join(',') === 'productId,quantity,referenceUnitPriceMinor');
+      assert(payload.version === 2 && payload.savedForLaterIds.length === 0);
     });
 
     for (const [route, status] of [

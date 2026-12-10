@@ -166,10 +166,13 @@ export default function decorate(block) {
     retry.hidden = snapshot.status !== 'loading-error';
     content.hidden = snapshot.status !== 'ready';
     if (snapshot.status === 'ready' && snapshot.product !== currentProduct) {
+      const sameProduct = currentProduct?.id === snapshot.product.id;
       currentProduct = snapshot.product;
-      input.value = '1';
-      edited = false;
-      feedback.textContent = '';
+      if (!sameProduct) {
+        input.value = '1';
+        edited = false;
+        feedback.textContent = '';
+      }
       const { product } = snapshot;
       if (product.availability === false || product.stock === 0) {
         availability.textContent = 'Out of stock';

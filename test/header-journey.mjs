@@ -16,9 +16,13 @@ export default async function runHeaderJourney(browser, { origin = 'http://local
     <a href="#wishlist"><span class="icon icon-heart"></span>Wishlist</a>
     <a href="#account"><span class="icon icon-user"></span>Account</a></p>
     <p><strong><a href="#signin">Sign In</a></strong></p></div>`;
-  const key = (source) => `product-discovery.commerce.v1.${source}`;
+  const key = (source) => `product-discovery.commerce.v2.${source}`;
   const payload = (source, cart) => JSON.stringify({
-    version: 1, source, cart, wishlistIds: [],
+    version: 2,
+    source,
+    cart: cart.map((entry) => ({ ...entry, referenceUnitPriceMinor: null })),
+    wishlistIds: [],
+    savedForLaterIds: [],
   });
   function assert(condition, message) {
     assertions += 1;
@@ -164,7 +168,7 @@ export default async function runHeaderJourney(browser, { origin = 'http://local
       release();
       await ready(page);
       await quantity(page, 0);
-      assert(await page.evaluate(() => window.headerStorageReads.length) === 1, 'One hydration read');
+      assert(await page.evaluate(() => window.headerStorageReads.length) === 2, 'Read v2, then absent v1');
       await mutate(page, 'addToCart', [ids[0], 1]);
       await quantity(page, 1);
       await mutate(page, 'addToCart', [ids[0], 2]);
@@ -188,7 +192,8 @@ export default async function runHeaderJourney(browser, { origin = 'http://local
       assert(await page.evaluate(() => window.headerStorageReads.length) === 1, 'Reload hydrates once');
       await mutate(page, 'clearCart');
       await quantity(page, 0);
-      assert(await page.locator('.nav-cart').getAttribute('href') === '/cart', 'Cart destination is exact');
+      const destination = source === 'local' ? '/local/cart' : '/cart';
+      assert(await page.locator('.nav-cart').getAttribute('href') === destination, 'Cart destination is exact');
     });
   }
 

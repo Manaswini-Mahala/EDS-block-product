@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "fields": [
+    { "id": "fullName", "label": "Your name", "type": "text", "required": true, "order": 10, "span": 6, "autocomplete": "name", "maxLength": 100, "requiredMessage": "Enter your name." },
+    { "id": "email", "label": "Email address", "type": "email", "required": true, "order": 20, "span": 6, "autocomplete": "email", "placeholder": "", "requiredMessage": "Enter your email address.", "invalidMessage": "Enter an email address in the format name@example.com." },
+    { "id": "telephone", "label": "Telephone (optional)", "type": "tel", "required": false, "order": 40, "span": 6, "autocomplete": "tel-national", "validator": "digits", "validatorParams": { "minDigits": 7, "maxDigits": 15 }, "help": "7 to 15 digits, without spaces or punctuation.", "invalidMessage": "Enter 7 to 15 digits." },
+    { "id": "topic", "label": "Topic", "type": "select", "required": true, "order": 30, "span": 6, "optionsRef": "topics", "placeholder": "Choose a topic" },
+    { "id": "details", "label": "Other topic", "type": "text", "required": true, "order": 50, "span": 12, "maxLength": 200, "visibleWhen": { "field": "topic", "equals": "other" }, "help": "A short summary is enough." },
+    { "id": "copy", "label": "Send me a copy", "type": "checkbox", "required": false, "order": 60, "defaultValue": false }
+  ],
+  "optionSets": {
+    "topics": [
+      { "value": "account", "label": "My account" },
+      { "value": "technical", "label": "Technical support" },
+      { "value": "other", "label": "Something else" }
+    ]
+  }
+}

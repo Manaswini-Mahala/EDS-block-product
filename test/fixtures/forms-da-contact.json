@@ -1,0 +1,12 @@
+{
+  "total": 4,
+  "limit": 4,
+  "offset": 0,
+  "data": [
+    { "id": "fullName", "label": "Full Name", "type": "text", "required": "true", "order": "10", "span": "6", "placeholder": "Enter full name", "optionsRef": "" },
+    { "id": "email", "label": "Email Address", "type": "email", "required": "true", "order": "20", "span": "6", "placeholder": "Enter email address", "optionsRef": "" },
+    { "id": "dialCountry", "label": "Country Code", "type": "select", "required": "true", "order": "30", "span": "4", "placeholder": "", "optionsRef": "dial-countries" },
+    { "id": "mobile", "label": "Mobile Number", "type": "tel", "required": "true", "order": "40", "span": "8", "placeholder": "Enter mobile number", "optionsRef": "" }
+  ],
+  ":type": "sheet"
+}

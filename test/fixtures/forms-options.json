@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "optionSets": {
+    "ratings": [
+      { "value": "good", "label": "Good" },
+      { "value": "fair", "label": "Fair" },
+      { "value": "needs-work", "label": "Needs work" }
+    ]
+  }
+}

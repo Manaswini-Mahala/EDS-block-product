@@ -1,3 +1,10 @@
+.product-listing .product-listing-add {
+  align-self: start;
+  margin-top: var(--ds-space-3);
+  max-width: 100%;
+  white-space: normal;
+}
+
 .product-listing {
   --listing-border: var(--product-divider);
   --listing-accent: var(--product-accent);

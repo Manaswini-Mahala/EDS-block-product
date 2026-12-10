@@ -33,6 +33,78 @@ npm run lint
 1. Start AEM Proxy: `aem up` (opens your browser at `http://localhost:3000`)
 1. Open the `EDS-block-product` directory in your favorite IDE and start coding :)
 
+## Payment Foundation (Block 13.0, Gate 3)
+
+The local-only, explicitly activated frontend payment foundation is implemented.
+It extends existing App State and Order Context; it adds no Payment UI, SDK,
+payment-method behavior or production Payment navigation. Cart and customer drafts
+are never cleared by payment outcomes. See the [API, exact eighteen-file manifest,
+security and fictional-test contract](scripts/checkout/README.md#block-130-gate-3-payment-foundation).
+Backend Gate 2 remains unchanged. Block 13.1 requires separate approval.
+
+## Checkout (Block 12.5)
+
+Production Listing -> PDP -> Add to Cart -> Cart -> Checkout is implemented for
+Local and DummyJSON using existing persisted commerce/preferences. See the current
+[Checkout contract, authoring, privacy, verification and exact manifest](scripts/checkout/README.md).
+Cart performs a guarded final verification; changed merchandise prices or displayed
+payable Money stop for customer review before an eligible fresh retry. Checkout
+composes independent Contact, Address, Shipping and Summary blocks, with live
+Progress, combined validation freshness and accessible responsive layout. Summary
+is sticky only when fully visible below the header.
+
+Customer recovery is a positive ID/type-allowlisted, source-specific session draft,
+with a fixed thirty-minute lifetime from the first customer edit. Storage is plaintext,
+origin-readable, and may be cloned by tab duplication/browser restore. Clear checkout
+details removes only customer branches/draft. It never clears Cart or preferences.
+No customer data is copied into localStorage, URLs or network submissions.
+
+Run `node test/order-summary-preview.mjs 4191 --production`; start at
+http://localhost:4191/local/ or http://localhost:4191/. Direct Checkout routes require
+matching authored source metadata. `4190` retains legacy test-preview aliases.
+The browser journey uses existing Playwright, synthetic inputs and mocked catalogue/FX
+boundaries without State seeding. Native: 879 tests; both strict gates pass. Current
+production journey: 93 assertions / 24 layouts / 8 screenshots across both sources.
+
+The manifest is 5 created + 27 modified = 32 files, including the separately approved
+selector VM dependency-list addition. Historical Block 11/12.1-12.4 exclusions below
+are superseded by this current contract. No DA edits, publishing or deployment occurred.
+Fresh read-only checks find both public Checkout routes present and Contact spans
+already correct. Remaining manual authoring issues are the Hero's missing H1 and
+invalid `about:error` image, and `/local/checkout`'s custom source value: change
+`dummyjson` to `local`. Published Summary still lacks the new validation control;
+deployment remains unverified. Delivered-main previews with local code are available
+at http://localhost:4192/checkout and http://localhost:4192/local/checkout; their
+fixture head/navigation are not evidence that the published Local head is valid.
+Proceed to Payment always remains disabled. Block 13, Billing, Razorpay, backend,
+payment methods, order creation and Confirmation are not implemented.
+
+## Shopping Cart (Block 10)
+
+Shopping Cart, Listing Add to Cart, Saved for Later and optional Local stock are
+implemented. See [Shopping Cart authoring and contracts](blocks/shopping-cart/README.md)
+for the exact DA.live tables, metadata, persistence/recovery rules and validation commands.
+That current contract supersedes the historical PDP Foundation gates below where
+they describe v1 writes, dropping invalid cart lines, or a blank Cart destination.
+Block 11 and the current Block 12.5 contract extend this; Blocks 13-14 and deployment remain absent.
+
+## Order Summary And Checkout Progress (Block 11)
+
+The reactive financial summary and non-navigating progress indicator are implemented.
+See [Block 11 authoring, rounding, persistence and validation](blocks/order-summary/README.md)
+for exact DA.live tables and section boundaries. Compose one unchanged authored
+Hero, a separate Progress section, then Shopping Cart and Order Summary in the
+same section. No DA.live document was changed or published.
+
+TECH10 and uncapped COUPON use validated rules from `data/coupons.json`, not product
+records or duplicated JS rules. Invalid attempts never replace an existing applied
+coupon or its saved preference. Desktop Progress uses inline circles/labels with
+centered connectors between groups. Mock shipping/tax, preferences and Money use
+shared App State and the existing document quote. The approved display policy
+reconciles displayed components without changing Cart/PDP line prices or canonical
+USD totals. Block 12.5 now enables eligible Cart-to-Checkout navigation as described above.
+Run `node test/order-summary-preview.mjs 4174` for a local-only integrated preview.
+
 ## Header and cart indicator
 
 The Header retains the `nav` metadata override and `/nav.plain.html` default.
@@ -49,7 +121,8 @@ and secondary tools in the expanded menu. Escape, focus leaving navigation and
 desktop resizing close it; closing/removal restores the previous body scroll style.
 Every document must load tokens, global styles and shared components in that order.
 
-The cart link always targets `/cart`. Its badge is the sum of existing shared-State
+The cart link targets `/cart` for DummyJSON and `/local/cart` for Local, using the
+locked document source. Its badge is the sum of existing shared-State
 cart quantities, not the number of product lines. Zero appears only after successful
 catalogue loading/hydration; pending or unavailable quantities hide the badge.
 Totals above 99 display `99+` while the accessible name retains the exact total.
@@ -63,21 +136,20 @@ observers/subscriptions and late completion cannot update detached navigation.
 
 ### Cart document setup
 
-The current storefront uses DummyJSON. Create the blank `/cart` document in DA.live
-with the normal page shell and this **explicit custom metadata**, using exactly one
-key/value pair:
+Create `/cart` for DummyJSON and `/local/cart` for Local with the normal page shell
+and a Shopping Cart block. Each document requires exactly one explicit custom metadata
+key/value pair. DummyJSON uses:
 
 ```html
 <meta name="custom-meta-key" content="product-source">
 <meta name="custom-meta-value" content="dummyjson">
 ```
 
-Do not derive its source from query parameters, overlapping product IDs, or a Local
-fallback. Missing, duplicate, blank, padded, differently cased or Local metadata
-leaves the cart quantity unavailable without loading/hydrating a fallback source.
-The cart document uses existing source-specific persistence after catalogue loading.
-A full cart page, checkout and new tool destinations are outside this integration.
-No DA.live content is created or published by the implementation.
+The Local document uses the same key with value `local`. Do not derive the source
+from query parameters, overlapping product IDs or a fallback. Missing, duplicate,
+blank, padded, differently cased or route-mismatched metadata fails closed without
+hydrating another source. See the [complete Cart table setup](blocks/shopping-cart/README.md).
+No DA.live content has been created or published by this implementation.
 
 ### Header validation
 

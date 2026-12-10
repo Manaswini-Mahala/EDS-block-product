@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "fields": [
+    { "id": "fullName", "label": "Full Name", "type": "text", "required": true, "order": 10, "span": 4, "placeholder": "Enter full name" },
+    { "id": "email", "label": "Email Address", "type": "email", "required": true, "order": 20, "span": 4, "placeholder": "Enter email address" },
+    { "id": "dialCountry", "label": "Country Code", "type": "select", "required": true, "order": 30, "span": 1, "optionsRef": "dial-countries" },
+    { "id": "mobile", "label": "Mobile Number", "type": "tel", "required": true, "order": 40, "span": 3, "placeholder": "Enter mobile number" },
+    { "id": "alternateMobile", "label": "Alternate mobile (optional)", "type": "tel", "required": false, "order": 50, "span": 6, "autocomplete": "tel-national", "validator": "digits", "validatorParams": { "minDigits": 7, "maxDigits": 15 } },
+    { "id": "contactChannel", "label": "Preferred contact channel", "type": "radio", "required": false, "order": 60, "span": 6, "optionsRef": "contact-channels", "defaultValue": "email" },
+    { "id": "callback", "label": "I would like a callback", "type": "checkbox", "required": false, "order": 70, "span": 12 },
+    { "id": "contactInstructions", "label": "Contact instructions (optional)", "type": "text", "required": false, "order": 80, "span": 12, "maxLength": 120, "help": "Contact preferences only. Do not include sensitive information.", "visibleWhen": { "field": "callback", "equals": true } }
+  ],
+  "optionSets": {
+    "contact-channels": [{ "value": "email", "label": "Email" }, { "value": "telephone", "label": "Telephone" }]
+  }
+}

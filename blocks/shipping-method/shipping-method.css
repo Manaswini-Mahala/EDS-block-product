@@ -1,0 +1,138 @@
+.shipping-method {
+  container: shipping-method / inline-size;
+  min-width: 0;
+  color: var(--ds-color-commerce-text);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-product);
+}
+
+.shipping-method [hidden] { display: none !important; }
+
+.shipping-method .shipping-method-content {
+  box-sizing: border-box;
+  padding: var(--ds-space-4);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-color-surface);
+}
+
+.shipping-method .shipping-method-heading {
+  margin: 0;
+  font-size: var(--ds-font-size-heading-s);
+  line-height: var(--ds-line-height-heading);
+  overflow-wrap: anywhere;
+}
+
+.shipping-method .shipping-method-description {
+  margin: var(--ds-space-2) 0 var(--ds-space-6);
+  color: var(--ds-color-commerce-muted);
+  line-height: var(--ds-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.shipping-method .shipping-method-description p { margin: 0; }
+
+.shipping-method .shipping-method-options {
+  display: grid;
+  gap: var(--ds-space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.shipping-method .shipping-method-legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shipping-method .shipping-method-option {
+  display: grid;
+  grid-template-columns: 24px 24px minmax(0, 1fr);
+  gap: var(--ds-space-2) var(--ds-space-3);
+  align-items: start;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--ds-control-height);
+  padding: var(--ds-space-4);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  cursor: pointer;
+}
+
+.shipping-method .shipping-method-option:has(:checked) {
+  border-color: var(--ds-color-action-primary);
+  box-shadow: var(--ds-shadow-selected);
+}
+
+.shipping-method .shipping-method-option:focus-within {
+  outline: var(--ds-focus-ring);
+  outline-offset: var(--ds-focus-offset);
+}
+
+.shipping-method .shipping-method-radio {
+  width: 20px;
+  height: 20px;
+  margin: 2px 0;
+  accent-color: var(--ds-color-action-primary);
+}
+
+.shipping-method .icon,
+.shipping-method .icon img {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.shipping-method .shipping-method-text {
+  display: grid;
+  gap: var(--ds-space-1);
+  min-width: 0;
+}
+
+.shipping-method :is(.shipping-method-label, .shipping-method-charge) {
+  font-weight: var(--ds-font-weight-semibold);
+  line-height: var(--ds-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.shipping-method .shipping-method-method-description {
+  color: var(--ds-color-commerce-muted);
+  line-height: var(--ds-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.shipping-method .shipping-method-charge {
+  grid-column: 3;
+  min-width: 0;
+}
+
+.shipping-method :is(.shipping-method-status, .shipping-method-price-status, .shipping-method-save-status) {
+  line-height: var(--ds-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.shipping-method button {
+  max-width: 100%;
+  min-height: var(--ds-control-height);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container shipping-method (width >= 600px) {
+  .shipping-method .shipping-method-content { padding: var(--ds-space-6); }
+
+  .shipping-method .shipping-method-option {
+    grid-template-columns: 24px 24px minmax(0, 1fr) minmax(0, 10rem);
+  }
+
+  .shipping-method .shipping-method-charge {
+    grid-column: 4;
+    text-align: end;
+  }
+}

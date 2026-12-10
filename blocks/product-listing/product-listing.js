@@ -1,6 +1,8 @@
 import {
-  getState, getProductSourceSelection, initialize, setComparisonSelected, setSort, subscribe,
+  addToCart, getState, getProductSourceSelection, initialize,
+  setComparisonSelected, setSort, subscribe,
 } from '../../scripts/state/app-state.js';
+import { selectAddCapacity } from '../../scripts/selectors/cart-selectors.js';
 import { selectProducts } from '../../scripts/selectors/product-selectors.js';
 import { createPriceFormatter, registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
 import { buildProductUrl } from '../../scripts/utils/product-navigation.js';
@@ -64,7 +66,7 @@ function priceFormatter(block) {
   };
 }
 
-function productRow(product, headingTag, onComparison) {
+function productRow(product, headingTag, onComparison, onAdd) {
   const row = element('li', 'product-listing-item');
   row.dataset.productId = product.id;
   const media = element('div', 'product-listing-media');
@@ -114,9 +116,14 @@ function productRow(product, headingTag, onComparison) {
   checkbox.addEventListener('change', () => onComparison(product.id, checkbox));
   label.append(checkbox, element('span', '', 'Compare'));
   content.append(label);
+  const add = element('button', 'product-listing-add ds-button ds-button-primary', 'Add to cart');
+  add.type = 'button';
+  add.setAttribute('aria-label', `Add ${product.name} to cart`);
+  add.addEventListener('click', () => onAdd(product.id, add, link));
+  content.append(add);
   row.append(media, content);
   return {
-    row, checkbox, price, product,
+    row, checkbox, price, product, add,
   };
 }
 
@@ -297,6 +304,18 @@ export default function decorate(block) {
     }
   }
 
+  function onAdd(id, button, link) {
+    try {
+      const focused = document.activeElement === button;
+      const result = addToCart(id, 1);
+      feedback.textContent = result.commercePersistence.writeStatus === 'success'
+        ? 'Added to cart.' : 'Added to cart. Changes are available in this session only.';
+      if (focused && button.disabled) link.focus();
+    } catch (error) {
+      feedback.textContent = error.message;
+    }
+  }
+
   function render(snapshot) {
     sort.value = snapshot.sort;
     sort.disabled = snapshot.status !== 'ready';
@@ -314,24 +333,28 @@ export default function decorate(block) {
     const offset = (currentPage - 1) * pageSize;
     const pageProducts = products.slice(offset, offset + pageSize);
     const ids = pageProducts.map((product) => product.id);
-    if (ids.length !== previousIds.length || ids.some((id, index) => id !== previousIds[index])) {
+    if (ids.length !== previousIds.length || ids.some((id, index) => id !== previousIds[index])
+      || pageProducts.some((product) => rows.get(product.id)?.product !== product)) {
       const active = document.activeElement;
       const focusedId = block.contains(active)
         ? active.closest('.product-listing-item')?.dataset.productId : null;
       pageProducts.forEach((product) => {
-        if (!rows.has(product.id)) {
-          rows.set(product.id, productRow(product, headingTag, onComparison));
+        if (rows.get(product.id)?.product !== product) {
+          rows.set(product.id, productRow(product, headingTag, onComparison, onAdd));
         }
       });
       list.replaceChildren(...ids.map((id) => rows.get(id).row));
       list.scrollLeft = 0;
       if (focusedId) {
-        if (ids.includes(focusedId)) active.focus();
-        else sort.focus();
+        if (ids.includes(focusedId)) {
+          if (active.isConnected) active.focus();
+          else rows.get(focusedId).row.querySelector(active.matches('input') ? 'input' : 'a').focus();
+        } else sort.focus();
       }
       previousIds = ids;
     }
-    rows.forEach(({ checkbox }, id) => {
+    rows.forEach(({ checkbox, add, product }, id) => {
+      add.disabled = snapshot.status !== 'ready' || selectAddCapacity(snapshot, product) < 1;
       checkbox.checked = snapshot.comparisonIds.includes(id);
       checkbox.disabled = snapshot.status !== 'ready' || (!checkbox.checked
         && snapshot.comparisonIds.length >= snapshot.comparisonLimit);

@@ -11,6 +11,58 @@ import { buildProductUrl, readProductRoute } from '../scripts/utils/product-navi
 import createCommercePersistenceService from '../scripts/services/commerce-persistence-service.js';
 import createProductDetailContext from '../scripts/utils/product-detail-context.js';
 import type { CommercePersistenceServiceContract, CommerceReadResult, CommerceWriteResult } from '../scripts/models/services';
+import type { FormValues } from '../scripts/models/forms';
+import type { ShippingPresentation } from '../scripts/models/order';
+import { validateShippingPresentation } from '../scripts/config/shipping-presentation.js';
+import validateCheckout from '../scripts/checkout/validation.js';
+import type { CheckoutValidationInput, CheckoutValidationResult } from '../scripts/models/order';
+import type { CheckoutDraft } from '../scripts/models/order';
+import createCheckoutDraftService from '../scripts/services/checkout-draft-service.js';
+import createPaymentService from '../scripts/services/payment-service.js';
+import type { PaymentService, PaymentState, PaymentStatus, PaymentAttempt } from '../scripts/models/payment';
+
+const paymentService: PaymentService = createPaymentService();
+const pendingPayment: PaymentStatus = 'Pending';
+declare const paymentState: PaymentState;
+declare const paymentAttempt: PaymentAttempt;
+paymentService.execute('history', {});
+paymentService.execute('getAttempt', { attemptId: paymentAttempt.attemptId });
+// @ts-expect-error Payment capabilities are never exposed in State.
+paymentState.session.token;
+// @ts-expect-error Payment signatures are not transaction projections.
+paymentAttempt.signature;
+// @ts-expect-error Payment status preserves the exact six backend states.
+const inventedPaymentStatus: PaymentStatus = 'Paid';
+// @ts-expect-error Customer details cannot enter quote inputs.
+paymentService.execute('quote', { email: 'private@example.test' });
+// @ts-expect-error Payment projections are readonly.
+paymentState.attempts.example.status = pendingPayment;
+
+declare const draftPayload: CheckoutDraft;
+const draftService = createCheckoutDraftService();
+draftService.write('local', draftPayload);
+// @ts-expect-error Draft source identifiers cannot be arbitrary strings.
+draftService.read('unknown');
+// @ts-expect-error Stored customer drafts never contain totals.
+draftPayload.total = 100;
+
+declare const checkoutInput: CheckoutValidationInput;
+const checkoutResult: CheckoutValidationResult = validateCheckout(checkoutInput);
+const navigationDisabled: false = checkoutResult.navigationAllowed;
+// @ts-expect-error Checkout validation never grants navigation permission.
+checkoutResult.navigationAllowed = true;
+// @ts-expect-error Section validity is derived and immutable.
+checkoutResult.sections.shipping.valid = true;
+// @ts-expect-error Required section status is an exact lifecycle contract.
+checkoutInput.sections.shipping = 'accepted';
+
+const shippingPresentation: readonly ShippingPresentation[] = validateShippingPresentation({});
+// @ts-expect-error Presentation entries cannot carry business price overrides.
+const shippingOverride: ShippingPresentation = { id: 'standard', label: 'Standard', description: 'Demo', icon: 'truck', priceMinor: 0 };
+// @ts-expect-error Presentation icon identifiers are allowlisted.
+const shippingIcon: ShippingPresentation = { id: 'standard', label: 'Standard', description: 'Demo', icon: 'user' };
+// @ts-expect-error Validated presentation entries are immutable.
+shippingPresentation[0].label = 'Changed';
 
 const configuration: ProductDiscoveryConfig = productDiscoveryConfig;
 const currentService: ProductServiceContract = productService;
@@ -69,14 +121,34 @@ const formatted: string = currencyService.formatMoney(converted, 'en-IN');
 const requestedRate: Promise<ExchangeRate> = currencyService.getRate('USD', 'INR');
 const requestedProducts: Promise<readonly Product[]> = normalizedService.loadProducts();
 const state: ProductDiscoveryState = {
+  payment: paymentState,
+  checkoutDraft: { readStatus: 'idle', writeStatus: 'idle', expiresAt: null },
   products: [normalizedProduct], status: 'ready', error: null, searchQuery: '',
   selectedCategories: [], selectedBrands: [], minPrice: null, maxPrice: null,
   sort: 'price-asc', comparisonIds: [], comparisonLimit: 3, selectedCurrency: 'USD',
   currencySource: 'visitor',
-  cart: [], wishlistIds: [],
+  checkoutDetails: {
+    contact: { fullName: '', dynamicCheckbox: false },
+    deliveryAddress: { country: '', landmark: '', leaveWithReception: false },
+  },
+  cart: [], wishlistIds: [], savedForLaterIds: [],
+  catalogueRefresh: { status: 'ready', error: null },
   commercePersistence: { readStatus: 'empty', writeStatus: 'idle' },
+  checkout: {
+    shippingMethodId: 'standard', appliedCoupon: null,
+    coupon: { code: null, status: 'none', fingerprint: null, message: '' },
+    persistence: { readStatus: 'idle', writeStatus: 'idle' },
+  },
 };
 const appCommerce: CommerceState = state;
+const contactValues: FormValues = state.checkoutDetails.contact;
+const addressValues: FormValues = state.checkoutDetails.deliveryAddress;
+// @ts-expect-error Address snapshots are immutable.
+state.checkoutDetails.deliveryAddress.landmark = 'changed';
+// @ts-expect-error Dynamic Contact drafts preserve string/boolean values, not numbers.
+const invalidContactValues: FormValues = { arbitraryField: 123 };
+// @ts-expect-error Contact snapshots are immutable.
+state.checkoutDetails.contact.arbitraryField = 'changed';
 const appCart: readonly CartEntry[] = state.cart;
 const commerceReadStatus: 'idle' | CommerceReadResult['status'] = state.commercePersistence.readStatus;
 const commerceWriteStatus: 'idle' | CommerceWriteResult['status'] = state.commercePersistence.writeStatus;
@@ -170,10 +242,10 @@ currencyService.formatMoney(9.99);
 // @ts-expect-error Formatting locale is an optional string.
 currencyService.formatMoney(money, 123);
 
-const cartEntry: CartEntry = { productId: 'P001', quantity: 2 };
-const commerce: CommerceState = { cart: [cartEntry], wishlistIds: ['P001'] };
-const persistedCommerce: PersistedCommerce = { ...commerce, version: 1, source: 'local' };
-const apiCommerce: PersistedCommerce = { ...commerce, version: 1, source: 'dummyjson' };
+const cartEntry: CartEntry = { productId: 'P001', quantity: 2, referenceUnitPriceMinor: 12345 };
+const commerce: CommerceState = { cart: [cartEntry], wishlistIds: ['P001'], savedForLaterIds: [] };
+const persistedCommerce: PersistedCommerce = { ...commerce, version: 2, source: 'local' };
+const apiCommerce: PersistedCommerce = { ...commerce, version: 2, source: 'dummyjson' };
 const productUrl: string = buildProductUrl('P001', 'local');
 const productRoute: ProductRouteSelection = readProductRoute(productUrl);
 declare const detailContext: ProductDetailContext;
@@ -225,8 +297,8 @@ commerce.wishlistIds.push('P002');
 const persistedPrice: PersistedCommerce = { ...persistedCommerce, price: 10 };
 // @ts-expect-error Persisted payloads cannot contain products.
 const persistedProducts: PersistedCommerce = { ...persistedCommerce, products: [normalizedProduct] };
-// @ts-expect-error Only the initial persistence version is supported.
-const futurePersistence: PersistedCommerce = { ...persistedCommerce, version: 2 };
+// @ts-expect-error Future persistence versions require an explicit migration.
+const futurePersistence: PersistedCommerce = { ...persistedCommerce, version: 3 };
 // @ts-expect-error Source scoping uses the configured product sources only.
 const unknownSource: PersistedCommerce = { ...persistedCommerce, source: 'other' };
 // @ts-expect-error Selected IDs stay strings.

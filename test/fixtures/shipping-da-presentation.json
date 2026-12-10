@@ -1,0 +1,11 @@
+{
+  "total": 3,
+  "limit": 3,
+  "offset": 0,
+  "data": [
+    { "id": "standard", "label": "Standard Delivery", "description": "3\u20135 business days", "icon": "truck" },
+    { "id": "express", "label": "Express Delivery", "description": "1\u20132 business days", "icon": "zap" },
+    { "id": "same-day", "label": "Same-Day Delivery", "description": "Same-day delivery", "icon": "clock" }
+  ],
+  ":type": "sheet"
+}

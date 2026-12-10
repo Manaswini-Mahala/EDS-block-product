@@ -1,0 +1,147 @@
+@import url('../../styles/forms.css');
+
+.contact-information {
+  container: contact-information / inline-size;
+  min-width: 0;
+  color: var(--ds-color-commerce-text);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-product);
+}
+
+.contact-information [hidden] {
+  display: none !important;
+}
+
+.contact-information .contact-information-content {
+  box-sizing: border-box;
+  padding: var(--ds-space-4);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-color-surface);
+}
+
+.contact-information .contact-information-heading {
+  margin: 0;
+  font-size: var(--ds-font-size-heading-s);
+  line-height: var(--ds-line-height-heading);
+  overflow-wrap: anywhere;
+}
+
+.contact-information .contact-information-description {
+  margin: var(--ds-space-2) 0 var(--ds-space-6);
+  color: var(--ds-color-commerce-muted);
+  line-height: var(--ds-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.contact-information .contact-information-description p {
+  margin: 0;
+}
+
+.contact-information .contact-information-form {
+  margin: 0;
+}
+
+.contact-information .generic-form :is(.generic-form-choice, .generic-form-checkbox-row) {
+  min-height: var(--ds-control-height);
+  align-items: center;
+}
+
+.contact-information .generic-form-fields > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.contact-information .generic-form .ds-control {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ds-control-height);
+}
+
+.contact-information .generic-form .ds-label {
+  margin: 0 0 var(--ds-space-2);
+  line-height: var(--ds-line-height-control);
+}
+
+.contact-information .contact-information-phone {
+  display: grid;
+  grid-template-columns: minmax(10.5rem, 0.9fr) minmax(0, 2.1fr);
+  grid-template-rows: auto auto auto auto auto;
+  gap: 0 var(--ds-space-2);
+}
+
+.contact-information .contact-information-phone .generic-form-field {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: 1 / span 5;
+}
+
+.contact-information .contact-information-phone > [data-field-id='dialCountry'] {
+  grid-column: 1;
+}
+
+.contact-information .contact-information-phone > [data-field-id='mobile'] {
+  grid-column: 2;
+}
+
+.contact-information .contact-information-phone > .ds-label {
+  grid-row: 1;
+  grid-column: 1 / -1;
+}
+
+.contact-information .contact-information-phone .generic-form-choices {
+  grid-row: 2;
+}
+
+.contact-information .contact-information-phone .generic-form-help {
+  grid-row: 3;
+}
+
+.contact-information .contact-information-phone > .generic-form-error {
+  grid-column: 1 / -1;
+}
+
+.contact-information .contact-information-phone > .contact-information-dial-error {
+  grid-row: 4;
+}
+
+.contact-information .contact-information-phone > .contact-information-mobile-error {
+  grid-row: 5;
+}
+
+.contact-information .contact-information-phone select {
+  padding-inline: var(--ds-space-2);
+}
+
+.contact-information .contact-information-status {
+  line-height: var(--ds-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.contact-information .contact-information-retry {
+  min-height: var(--ds-control-height);
+  white-space: normal;
+}
+
+@container contact-information (width >= 350px) {
+  .contact-information .contact-information-phone {
+    grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr);
+  }
+}
+
+@container contact-information (width >= 480px) {
+  .contact-information .contact-information-content {
+    padding: var(--ds-space-6);
+  }
+
+  .contact-information .generic-form-fields > * {
+    grid-column: span max(6, var(--form-span, 12));
+  }
+}
+
+@container contact-information (width >= 1050px) {
+  .contact-information .generic-form-fields > * {
+    grid-column: span var(--form-span, 12);
+  }
+}

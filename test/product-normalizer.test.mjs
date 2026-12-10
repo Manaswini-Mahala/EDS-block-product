@@ -11,6 +11,20 @@ const localBase = 'https://example.com/data/products.json';
 const apiBase = 'https://dummyjson.com/products';
 const scriptImage = ['javascript', 'alert(1)'].join(':');
 
+test('Local stock is optional, a nonnegative safe integer, and independent of availability', () => {
+  [0, 15, Number.MAX_SAFE_INTEGER].forEach((stock) => {
+    const [product] = normalizeLocalCatalogue([{
+      id: 'stock', name: 'Stock', stock, availability: false,
+    }]);
+    assert.equal(product.stock, stock);
+    assert.equal(product.availability, false);
+  });
+  assert.equal(normalizeLocalCatalogue([{ id: 'unknown', name: 'Unknown' }])[0].stock, undefined);
+  [-1, 1.5, '2', null, Infinity, Number.MAX_SAFE_INTEGER + 1].forEach((stock) => {
+    assert.throws(() => normalizeLocalCatalogue([{ id: 'bad', name: 'Bad', stock }]), /stock/);
+  });
+});
+
 function envelope(products, metadata = {}) {
   return {
     products, total: products.length, skip: 0, limit: products.length, ...metadata,
