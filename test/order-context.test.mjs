@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createOrderContext } from '../scripts/utils/order-context.js';
-import { readCommerceRoute, buildCommerceUrl } from '../scripts/utils/product-navigation.js';
+import {
+  readCommerceRoute, buildCommerceUrl, buildOrderConfirmationUrl,
+} from '../scripts/utils/product-navigation.js';
 import { getState } from '../scripts/state/app-state.js';
 import { selectProgressSteps } from '../blocks/checkout-progress/checkout-progress.js';
 import createCurrencyService from '../scripts/services/currency-service.js';
@@ -87,27 +89,39 @@ test('final Cart verification waits for existing dependent pricing work to settl
 test('Progress preserves explicit completed/current/upcoming states without inferring completion from URL', () => {
   const route = readCommerceRoute('/payment', { count: 1, value: 'dummyjson' });
   const unvalidated = selectProgressSteps(route);
-  assert.equal(unvalidated.filter((step) => step.current).length, 0);
-  assert.equal(unvalidated[2].current, false);
+  assert.equal(unvalidated.filter((step) => step.current).length, 1);
+  assert.equal(unvalidated[2].current, true);
   assert.equal(unvalidated.some((step) => step.completed), false);
   const validated = selectProgressSteps(route, ['cart', 'checkout']);
-  assert.deepEqual(validated.map((step) => step.completed), [false, false, false, false]);
+  assert.deepEqual(validated.map((step) => step.completed), [true, true, false, false]);
   const checkout = readCommerceRoute('/checkout', { count: 1, value: 'dummyjson' });
   assert.deepEqual(selectProgressSteps(checkout, ['cart']).map((step) => step.completed),
     [true, false, false, false]);
+  const confirmation = readCommerceRoute(buildOrderConfirmationUrl('dummyjson', 'confirmed-checkout'),
+    { count: 1, value: 'dummyjson' });
+  assert.deepEqual(selectProgressSteps(confirmation).map((step) => step.completed),
+    [false, false, false, false]);
+  assert.deepEqual(selectProgressSteps(confirmation,
+    ['cart', 'checkout', 'payment', 'order-confirmation'], true).map((step) => step.completed),
+  [true, true, true, true]);
 });
 
 test('commerce routes require exact explicit source metadata and never claim completed validation', () => {
   ['local', 'dummyjson'].forEach((source) => {
-    ['cart', 'checkout', 'payment', 'order-confirmation'].forEach((step) => {
+    ['cart', 'checkout', 'payment'].forEach((step) => {
       const url = buildCommerceUrl(step, source);
       const route = readCommerceRoute(url, { count: 1, value: source }, { source, explicit: true });
       assert.equal(route.step, step);
-      assert.equal(route.implemented, ['cart', 'checkout'].includes(step));
+      assert.equal(route.implemented, true);
       assert.equal(readCommerceRoute(`${url}?source=${source}`, { count: 1, value: source }).status, 'invalid');
       assert.equal(readCommerceRoute(url, { count: 0, value: '' }).status, 'invalid');
       assert.equal(readCommerceRoute(url, { count: 1, value: source }, { source, explicit: false }).status, 'invalid');
     });
+    const confirmation = buildOrderConfirmationUrl(source, 'confirmed-checkout');
+    const route = readCommerceRoute(confirmation, { count: 1, value: source }, { source, explicit: true });
+    assert.equal(route.step, 'order-confirmation');
+    assert.equal(route.checkoutId, 'confirmed-checkout');
+    assert.equal(route.implemented, true);
   });
 });
 
@@ -197,4 +211,18 @@ test('payment foundation cannot activate from Cart or bypass mounted Checkout va
   const { context } = await cartContext();
   assert.throws(() => context.initializePayment(), { code: 'PAYMENT_DISABLED' });
   await assert.rejects(context.preparePaymentReview(), { code: 'PAYMENT_DISABLED' });
+  await assert.rejects(context.replacePaymentCheckout({ acknowledged: true, operationId: 'replacement' }),
+    { code: 'PAYMENT_DISABLED' });
+});
+
+test('Pay preparation coalesces before rejection and preserves customer state on an invalid route', async () => {
+  const { context } = await cartContext();
+  const before = context.getSnapshot().appState;
+  const first = context.preparePaymentReview();
+  assert.equal(context.preparePaymentReview(), first);
+  await assert.rejects(first, { code: 'PAYMENT_DISABLED' });
+  const after = context.getSnapshot().appState;
+  assert.equal(after.cart, before.cart);
+  assert.equal(after.checkout, before.checkout);
+  assert.equal(after.checkoutDetails, before.checkoutDetails);
 });

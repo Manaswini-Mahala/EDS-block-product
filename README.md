@@ -33,16 +33,28 @@ npm run lint
 1. Start AEM Proxy: `aem up` (opens your browser at `http://localhost:3000`)
 1. Open the `EDS-block-product` directory in your favorite IDE and start coding :)
 
-## Payment Foundation (Block 13.0, Gate 3)
+## Payment (Block 13.1, Acceptance Pending)
+
+Source-matched Checkout can now proceed through final validation to independent
+Payment. Cards hand off to hosted Standard Checkout; UPI/COD cannot submit.
+The shared four-step Progress and read-only Summary retain validated completion
+and existing Money. See the [Payment contract](blocks/payment/README.md) for exact
+DA tables/full-page composition, APIs, previews, lifecycle limits and the approved
+11-created + 24-modified manifest. Only fictional transport/SDK tests are permitted
+here; no backend, DA, publishing, actual SDK or provider-payment work was performed.
+Stop at 13.1 acceptance. Billing, Confirmation and 13.2 remain outside this change.
+
+## Payment Foundation (Block 13.0, Gate 3, Historical)
 
 The local-only, explicitly activated frontend payment foundation is implemented.
 It extends existing App State and Order Context; it adds no Payment UI, SDK,
 payment-method behavior or production Payment navigation. Cart and customer drafts
 are never cleared by payment outcomes. See the [API, exact eighteen-file manifest,
 security and fictional-test contract](scripts/checkout/README.md#block-130-gate-3-payment-foundation).
-Backend Gate 2 remains unchanged. Block 13.1 requires separate approval.
+Backend Gate 2 remains unchanged. The approved 13.1 contract above supersedes this
+historical foundation's UI/navigation exclusions.
 
-## Checkout (Block 12.5)
+## Checkout (Block 12.5, Historical Baseline)
 
 Production Listing -> PDP -> Add to Cart -> Cart -> Checkout is implemented for
 Local and DummyJSON using existing persisted commerce/preferences. See the current
@@ -76,8 +88,9 @@ invalid `about:error` image, and `/local/checkout`'s custom source value: change
 deployment remains unverified. Delivered-main previews with local code are available
 at http://localhost:4192/checkout and http://localhost:4192/local/checkout; their
 fixture head/navigation are not evidence that the published Local head is valid.
-Proceed to Payment always remains disabled. Block 13, Billing, Razorpay, backend,
-payment methods, order creation and Confirmation are not implemented.
+These are historical 12.5 verification/manifest counts. The approved 13.1 contract
+above now enables guarded Payment navigation; Billing and Confirmation remain
+unimplemented, with no backend/publishing changes or real provider operations.
 
 ## Shopping Cart (Block 10)
 

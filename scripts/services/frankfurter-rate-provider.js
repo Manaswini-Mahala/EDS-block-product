@@ -66,7 +66,8 @@ function normalizeRates(payload, targets, fetchedAt) {
 
 /**
  * @param {{ fetchImpl?: typeof fetch, now?: () => number }} [options]
- * @returns {{ loadRates: () => Promise<readonly import('../models/currency').ExchangeRate[]> }}
+ * @returns {{ loadRates: (options?: {refresh?: boolean}) =>
+ * Promise<readonly import('../models/currency').ExchangeRate[]> }}
  */
 export default function createFrankfurterRateProvider({
   fetchImpl = fetch, now = Date.now,
@@ -77,7 +78,7 @@ export default function createFrankfurterRateProvider({
   ratesUrl.searchParams.set('base', currencyConfig.canonicalCurrency);
   ratesUrl.searchParams.set('quotes', targets.join(','));
 
-  async function loadRates() {
+  async function loadRates({ refresh = false } = {}) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
     const networkFailure = () => new ProductServiceError(
@@ -88,7 +89,10 @@ export default function createFrankfurterRateProvider({
     try {
       let response;
       try {
-        response = await fetchImpl(ratesUrl, { signal: controller.signal });
+        response = await fetchImpl(ratesUrl, {
+          signal: controller.signal,
+          ...(refresh ? { cache: 'no-store' } : {}),
+        });
       } catch {
         throw networkFailure();
       }

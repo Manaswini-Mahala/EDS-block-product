@@ -38,6 +38,7 @@ export default function createProductPricingService({
   /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
   let connecting = false;
+  let freshRateRequired = false;
   /** @type {ProductPricingSnapshot} */
   let snapshot = Object.freeze({
     status: 'idle',
@@ -64,8 +65,10 @@ export default function createProductPricingService({
     });
   }
 
-  /** @param {ProductDiscoveryState} state @param {boolean} [force] */
-  function update(state, force = false) {
+  /** @param {ProductDiscoveryState} state @param {boolean} [force]
+   * @param {boolean} [refreshRates] */
+  function update(state, force = false, refreshRates = false) {
+    freshRateRequired ||= refreshRates;
     const sameInput = products === state.products && catalogueStatus === state.status;
     if (!force && sameInput && (snapshot.status === 'loading'
       || (snapshot.status === 'ready' && deadline > now()) || snapshot.status === 'error'
@@ -76,6 +79,7 @@ export default function createProductPricingService({
     catalogueStatus = state.status;
     revision += 1;
     const requestRevision = revision;
+    const requestFreshRate = freshRateRequired;
     deadline = 0;
     publish({
       status: state.status === 'ready' ? 'loading' : 'idle',
@@ -97,7 +101,9 @@ export default function createProductPricingService({
         throw new Error('Homepage configuration has expired.');
       }
       configuration = authority;
-      const quote = Object.freeze({ ...await currencyService.getRate('USD', authority.currency) });
+      const quote = Object.freeze({
+        ...await currencyService.getRate('USD', authority.currency, { refresh: requestFreshRate }),
+      });
       if (requestRevision !== revision || !listeners.size || configuration !== authority) return;
       if (quote.base !== 'USD' || quote.target !== authority.currency) {
         throw new Error('The authoritative currency quote is unavailable.');
@@ -130,6 +136,7 @@ export default function createProductPricingService({
       }));
       deadline = Math.min(authority.expiresAt, quote.expiresAt);
       if (deadline <= now()) throw new Error('Pricing has expired.');
+      freshRateRequired = false;
       timer = setTimeout(() => {
         configuration = null;
         update(store.getState(), true);
@@ -157,9 +164,10 @@ export default function createProductPricingService({
     });
   }
 
-  function refresh() {
+  /** @param {{refreshRates?: boolean}} [options] */
+  function refresh({ refreshRates = false } = {}) {
     configuration = null;
-    if (listeners.size) update(store.getState(), true);
+    if (listeners.size) update(store.getState(), true, refreshRates);
   }
 
   function onResume() {
@@ -199,6 +207,7 @@ export default function createProductPricingService({
       if (timer !== null) clearTimeout(timer);
       timer = null;
       products = null;
+      freshRateRequired = false;
       configuration = null;
       revision += 1;
       snapshot = Object.freeze({

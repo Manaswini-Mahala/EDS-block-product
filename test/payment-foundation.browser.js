@@ -99,6 +99,9 @@ function checkout() {
     completedAt: null,
     canComplete: false,
     canClose: true,
+    replacementAvailable: false,
+    paymentBlocked: false,
+    manualReviewRequired: false,
     attempts: [],
   };
 }
@@ -247,7 +250,7 @@ async function run() {
   window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
   await waitFor(() => sessions === 4);
   assert(!calls.some((entry) => /resume|reconcile|cancel|complete|\/v1\/attempts$/.test(entry.path)), 'No implicit transaction mutations');
-  assert(document.querySelector('.order-summary-proceed').disabled, 'Production Payment navigation remains disabled');
+  assert(context.getSnapshot().route.step === 'checkout', 'Foundation never performs Payment navigation');
   assert(!JSON.stringify(store.getState().payment).includes('b'.repeat(64)), 'No capability in State');
   assert(unexpected.length === 0, 'Zero backend/provider requests escape fixture');
   off(); service.dispose();

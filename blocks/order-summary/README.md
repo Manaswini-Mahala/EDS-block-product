@@ -1,11 +1,15 @@
-# Order Summary (Current: Block 12.5)
+# Order Summary (Current: Block 13.1)
 
 Shared financial summary: original Cart presentation and Block 12.4 compact Checkout.
 App State remains the only in-memory owner; the block never fetches a catalogue,
 requests FX, reads storage, or owns Cart/customer data. Proceed to Checkout
-is enabled for a verified, saved Cart through final Order Context revalidation;
-Proceed to Payment remains disabled. No backend, payment, authentication,
-deployment or publishing is included.
+is enabled for a verified, saved Cart through final Order Context revalidation.
+Checkout's Proceed to Payment now uses final mounted validation, settled shared
+pricing and a recoverable customer draft. On Payment, Summary is read-only compact
+products/totals, without coupon mutations, customer-clear controls or a duplicate
+Pay action. See the [Payment contract](../payment/README.md) for the current
+35-file manifest, authoring and fictional-only verification boundary. No backend,
+deployment or publishing changes are included.
 
 ## Block 12.4 Compact Checkout
 
@@ -24,7 +28,7 @@ section and all amounts/calculations remain unchanged; Cart retains its original
 Summary participates in existing Order Context's Checkout-only registration.
 Exactly one authored and active mounted Summary is required alongside Contact,
 Address and Shipping. Validation readiness is not navigation permission. Proceed to
-Payment stays disabled with an explicit accessible availability message. Cart
+Payment was disabled in the historical 12.4 baseline; 13.1 enables guarded navigation. Cart
 coupon controls, lifecycle and layout remain unchanged.
 
 See [combined Checkout documentation](../../scripts/checkout/README.md) for APIs,
@@ -47,8 +51,8 @@ precedes same-origin `/checkout` or `/local/checkout` navigation.
 Checkout Summary exposes Validate Checkout, a stale/current result, customer draft
 recovery/retry, Clear checkout details and Return to Cart. It never directly accesses
 storage or duplicates validators. Customer drafts use only State's reviewed session
-storage service; Clear preserves merchandise and checkout preferences. Payment remains
-unavailable regardless of validation success.
+storage service; Clear preserves merchandise and checkout preferences. Validation
+alone is not permission to navigate; 13.1 uses Context's final handoff checks.
 
 Compose Contact, Address, Shipping and Summary in one authored section. Global
 composition is 2:1 from 900px and stacks below it. Sticky positioning applies only

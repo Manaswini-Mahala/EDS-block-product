@@ -27,6 +27,7 @@ const draftPersistence = createCheckoutDraftService();
 let draftSource = null;
 let pendingDraft = null;
 let draftCreatedAt = null;
+let draftCheckoutId = null;
 let draftTimer;
 let draftSuppressed = false;
 let lastDraft = '';
@@ -43,9 +44,14 @@ const subscribers = new Set();
 const contactOwners = new Set();
 /** @type {import('../models/forms').FormSchema | null} */
 let contactSchema = null;
-const addressOwners = new Set();
-/** @type {import('../models/forms').FormSchema | null} */
-let addressSchema = null;
+const addressConfigurations = {
+  delivery: { branch: 'deliveryAddress', schema: null, owners: new Set() },
+  billing: { branch: 'billingAddress', schema: null, owners: new Set() },
+};
+function addressConfiguration(type) {
+  if (!Object.hasOwn(addressConfigurations, type)) throw new TypeError('Invalid Address type.');
+  return addressConfigurations[type];
+}
 let initialization = null;
 let publishing = false;
 let commerceHydrated = false;
@@ -84,12 +90,14 @@ let state = Object.freeze({
   selectedCurrency: currencyConfig.fallbackCurrency,
   currencySource: 'fallback',
   payment: freezePaymentData({
+    upiQr: null,
     recoveryRequired: false,
     session: { status: 'idle', expiresAt: null },
     quote: null,
     attempts: {},
     checkouts: {},
     activeCheckoutId: null,
+    binding: null,
     history: { checkoutIds: [], nextCursor: null },
     review: null,
     operation: { name: null, status: 'idle', code: null },
@@ -98,6 +106,8 @@ let state = Object.freeze({
   checkoutDetails: Object.freeze({
     contact: /** @type {import('../models/forms').FormValues} */ (Object.freeze({})),
     deliveryAddress: /** @type {import('../models/forms').FormValues} */ (Object.freeze({})),
+    billingAddress: /** @type {import('../models/forms').FormValues} */ (Object.freeze({})),
+    billingSameAsDelivery: true,
   }),
   checkout: Object.freeze({
     shippingMethodId: checkoutConfig.defaultShippingMethodId,
@@ -133,6 +143,10 @@ function persistCommerce(snapshot) {
 function publish(changes, persist = false) {
   if (!Object.keys(changes).some((key) => changes[key] !== state[key])) return state;
   const next = { ...state, ...changes };
+  if (state.payment.binding && ['cart', 'products', 'selectedCurrency', 'checkout', 'checkoutDetails']
+    .some((key) => Object.hasOwn(changes, key) && changes[key] !== state[key])) {
+    next.payment = freezePaymentData({ ...next.payment, binding: null });
+  }
   if (state.payment.review && ['cart', 'products', 'catalogueRefresh', 'selectedCurrency', 'checkout', 'checkoutDetails']
     .some((key) => Object.hasOwn(changes, key) && changes[key] !== state[key])) {
     next.payment = freezePaymentData({ ...next.payment, review: null });
@@ -246,6 +260,7 @@ function mergePaymentData(data, sequence) {
     if (previous && (previous.source !== attempt.source
       || previous.checkoutId !== attempt.checkoutId
       || previous.quoteId !== attempt.quoteId || !samePaymentMoney(previous.money, attempt.money)
+      || previous.kind !== attempt.kind
       || (previous.paymentVerified && !attempt.paymentVerified)
       || (previous.provider && previous.provider.orderId !== attempt.provider?.orderId)
       || (previous.status === 'Successful' && attempt.status !== 'Successful'))) return;
@@ -341,14 +356,26 @@ export function executePayment(operation, input, options = {}) {
   const identity = operation === 'verifyAttempt' ? Symbol('verification')
     : `${operation}:${JSON.stringify(input)}:${options.operationId ?? ''}`;
   if (paymentRequests.has(identity)) return paymentRequests.get(identity);
+  const reviewed = state.payment.review;
   paymentSequence += 1;
   const sequence = paymentSequence;
   const request = paymentService.execute(operation, input, options).then((result) => {
     const { data, expiresAt, recoveryRequired } = result;
     const changes = mergePaymentData(data, sequence);
+    if (['createAttempt', 'resumeAttempt'].includes(operation) && reviewed?.accepted
+      && state.payment.review === reviewed && data.checkoutId === state.payment.activeCheckoutId
+      && data.source === selection?.source && changes.attempts[data.attemptId] === data) {
+      changes.binding = {
+        attemptId: data.attemptId,
+        checkoutId: data.checkoutId,
+        source: data.source,
+        fingerprint: reviewed.fingerprint,
+      };
+    }
     if (operation === 'quote' && sequence === paymentSequence) {
       changes.quote = data; changes.review = null;
     }
+    if (operation === 'getUpiQr') changes.upiQr = data.imageDataUrl;
     if (operation === 'history' && sequence === paymentSequence) {
       changes.history = {
         checkoutIds: data.checkouts.map((entry) => entry.checkoutId),
@@ -358,6 +385,9 @@ export function executePayment(operation, input, options = {}) {
     const checkoutOperation = ['createCheckout', 'completeCheckout', 'closeCheckout'].includes(operation);
     if (checkoutOperation && sequence === paymentSequence) {
       changes.activeCheckoutId = data.lifecycle === 'open' ? data.checkoutId : null;
+      changes.binding = null;
+      changes.quote = null;
+      changes.review = null;
       paymentVersions.set('activeCheckout', sequence);
     }
     return publishPayment({
@@ -392,6 +422,7 @@ function expireDraft() {
   draftClearPending = result.status !== 'success';
   pendingDraft = null;
   draftCreatedAt = null;
+  draftCheckoutId = null;
   lastDraft = '';
   draftDiagnostic({ readStatus: 'expired', writeStatus: result.status, expiresAt: null });
 }
@@ -417,12 +448,15 @@ function saveCustomerDraft() {
   expireDraft();
   if (draftCreatedAt === null) draftCreatedAt = Date.now();
   const value = {
-    version: 1,
+    version: 3,
     source: draftSource,
+    checkoutId: draftCheckoutId,
     createdAt: draftCreatedAt,
     expiresAt: draftCreatedAt + draftLifetimeMs,
     contact: draftBranch('contact', contactSchema),
-    deliveryAddress: draftBranch('deliveryAddress', addressSchema),
+    deliveryAddress: draftBranch('deliveryAddress', addressConfigurations.delivery.schema),
+    billingAddress: draftBranch('billingAddress', addressConfigurations.billing.schema),
+    billingSameAsDelivery: state.checkoutDetails.billingSameAsDelivery,
   };
   const serialized = JSON.stringify(value);
   if (serialized === lastDraft) return;
@@ -442,9 +476,18 @@ export function initializeCheckoutDraft() {
   const result = draftPersistence.read(draftSource);
   pendingDraft = result.data;
   draftCreatedAt = pendingDraft?.createdAt ?? null;
+  draftCheckoutId = pendingDraft?.checkoutId ?? null;
   draftDiagnostic({ readStatus: result.status, expiresAt: pendingDraft?.expiresAt ?? null });
   restoreDraftBranch('contact', contactSchema);
-  restoreDraftBranch('deliveryAddress', addressSchema);
+  if (pendingDraft && !editedBranches.has('billingSameAsDelivery')) {
+    publish({
+      checkoutDetails: Object.freeze({
+        ...state.checkoutDetails, billingSameAsDelivery: pendingDraft.billingSameAsDelivery,
+      }),
+    });
+  }
+  restoreDraftBranch('deliveryAddress', addressConfigurations.delivery.schema);
+  restoreDraftBranch('billingAddress', addressConfigurations.billing.schema);
   scheduleDraftExpiry();
   return state;
 }
@@ -462,6 +505,38 @@ export function retryCheckoutDraft() {
   }
   if (draftCreatedAt !== null || editedBranches.size) saveCustomerDraft();
   return state;
+}
+
+export function associateCheckoutDraft(checkoutId) {
+  if (typeof checkoutId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(checkoutId)) return false;
+  if (!draftSource || draftCreatedAt === null) return false;
+  expireDraft();
+  if (draftCreatedAt === null) return false;
+  if (draftCheckoutId === checkoutId) return true;
+  draftCheckoutId = checkoutId;
+  saveCustomerDraft();
+  return state.checkoutDraft.writeStatus === 'success' || state.checkoutDraft.writeStatus === 'idle';
+}
+
+export function getConfirmedDeliveryDetails(checkoutId) {
+  if (!draftSource || draftCheckoutId !== checkoutId || draftCreatedAt === null) return null;
+  expireDraft();
+  if (draftCreatedAt === null) return null;
+  const branch = addressConfigurations.delivery.schema
+    ? draftBranch('deliveryAddress', addressConfigurations.delivery.schema)
+    : pendingDraft?.deliveryAddress;
+  return branch?.values ?? null;
+}
+
+export function getConfirmedContactDetails(checkoutId) {
+  if (!draftSource || draftCheckoutId !== checkoutId || draftCreatedAt === null) return null;
+  expireDraft();
+  if (draftCreatedAt === null) return null;
+  const branch = contactSchema ? draftBranch('contact', contactSchema) : pendingDraft?.contact;
+  if (!branch?.values) return null;
+  return Object.freeze({
+    fullName: typeof branch.values.fullName === 'string' ? branch.values.fullName : '',
+  });
 }
 /** @param {import('../models/forms').FormSchema} source @param {symbol} owner */
 export function initializeContactDetails(source, owner) {
@@ -523,56 +598,74 @@ export function resetContactDetails() {
 }
 
 /** @param {import('../models/forms').FormSchema} source @param {symbol} owner */
-export function initializeDeliveryAddressDetails(source, owner) {
+export function initializeDeliveryAddressDetails(source, owner, type = 'delivery') {
+  const configuration = addressConfiguration(type);
+  const { branch, owners, schema: previousSchema } = configuration;
   if (typeof owner !== 'symbol') throw new TypeError('An Address instance token is required.');
   if (!productServiceResolver.resolveSourceSelection().explicit) {
     throw new TypeError('Address requires an explicit catalogue source.');
   }
   const schema = prepareAddressSchema(source);
-  const same = addressSchema && formSchemaKey(addressSchema) === formSchemaKey(schema);
-  if (!same && [...addressOwners].some((token) => token !== owner)) {
+  const same = previousSchema && formSchemaKey(previousSchema) === formSchemaKey(schema);
+  if (!same && [...owners].some((token) => token !== owner)) {
     throw new TypeError('Conflicting Address configurations are active.');
   }
-  const previous = state.checkoutDetails.deliveryAddress;
+  const previous = state.checkoutDetails[branch];
   const retained = Object.fromEntries(
     schema.fields.filter((field) => Object.hasOwn(previous, field.id))
       .map((field) => [field.id, previous[field.id]]),
   );
   const values = initializeValues(schema, retained);
   assertAddressGeography(values);
-  addressSchema = schema;
-  addressOwners.add(owner);
+  configuration.schema = schema;
+  owners.add(owner);
   const unchanged = Object.keys(previous).length === Object.keys(values).length
     && Object.keys(values).every((id) => values[id] === previous[id]);
   if (!unchanged) {
     publish({
-      checkoutDetails: Object.freeze({ ...state.checkoutDetails, deliveryAddress: values }),
+      checkoutDetails: Object.freeze({ ...state.checkoutDetails, [branch]: values }),
     });
   }
-  restoreDraftBranch('deliveryAddress', schema);
+  restoreDraftBranch(branch, schema);
   return state;
 }
 
 /** @param {symbol} owner */
-export function releaseDeliveryAddressDetails(owner) { addressOwners.delete(owner); }
+export function releaseDeliveryAddressDetails(owner, type = 'delivery') {
+  addressConfiguration(type).owners.delete(owner);
+}
 
-export function getDeliveryAddressSchema() { return addressSchema; }
+export function getDeliveryAddressSchema(type = 'delivery') {
+  return addressConfiguration(type).schema;
+}
 
 /** @param {import('../models/forms').FormValues} patch */
-export function setDeliveryAddressDetails(patch) {
-  if (!addressSchema) throw new Error('Initialize Address configuration first.');
-  const previous = state.checkoutDetails.deliveryAddress;
-  const values = applyAddressPatch(addressSchema, previous, patch);
+export function setDeliveryAddressDetails(patch, type = 'delivery') {
+  const { branch, schema } = addressConfiguration(type);
+  if (!schema) throw new Error('Initialize Address configuration first.');
+  const previous = state.checkoutDetails[branch];
+  const values = applyAddressPatch(schema, previous, patch);
   if (Object.keys(values).every((id) => values[id] === previous[id])) return state;
   publish({
-    checkoutDetails: Object.freeze({ ...state.checkoutDetails, deliveryAddress: values }),
+    checkoutDetails: Object.freeze({ ...state.checkoutDetails, [branch]: values }),
   });
-  if (!draftSuppressed) { editedBranches.add('deliveryAddress'); saveCustomerDraft(); }
+  if (!draftSuppressed) { editedBranches.add(branch); saveCustomerDraft(); }
   return state;
 }
 
-export function resetDeliveryAddressDetails() {
-  return addressSchema ? setDeliveryAddressDetails(initializeValues(addressSchema)) : state;
+export function resetDeliveryAddressDetails(type = 'delivery') {
+  const schema = getDeliveryAddressSchema(type);
+  return schema ? setDeliveryAddressDetails(initializeValues(schema), type) : state;
+}
+
+export function setBillingSameAsDelivery(value) {
+  if (typeof value !== 'boolean') throw new TypeError('Billing preference must be boolean.');
+  if (value === state.checkoutDetails.billingSameAsDelivery) return state;
+  publish({
+    checkoutDetails: Object.freeze({ ...state.checkoutDetails, billingSameAsDelivery: value }),
+  });
+  if (!draftSuppressed) { editedBranches.add('billingSameAsDelivery'); saveCustomerDraft(); }
+  return state;
 }
 
 restoreDraftBranch = (branch, schema) => {
@@ -595,15 +688,16 @@ restoreDraftBranch = (branch, schema) => {
       setContactDetails(values);
       validateContactDetails(state.checkoutDetails.contact, schema);
     } else {
+      const type = branch === 'billingAddress' ? 'billing' : 'delivery';
       const {
         country, state: region, city, ...other
       } = values;
-      setDeliveryAddressDetails(other);
+      setDeliveryAddressDetails(other, type);
       [['country', country], ['state', region], ['city', city]].forEach(([id, value]) => {
         if (value === undefined) return;
-        try { setDeliveryAddressDetails({ [id]: value }); } catch { partial = true; }
+        try { setDeliveryAddressDetails({ [id]: value }, type); } catch { partial = true; }
       });
-      validateAddressDetails(state.checkoutDetails.deliveryAddress, schema);
+      validateAddressDetails(state.checkoutDetails[branch], schema);
     }
   } finally { draftSuppressed = false; }
   if (partial) draftDiagnostic({ readStatus: 'partial' });
@@ -612,10 +706,15 @@ restoreDraftBranch = (branch, schema) => {
 export function clearCheckoutDetails() {
   if (!draftSource) return state;
   draftSuppressed = true;
-  try { resetContactDetails(); resetDeliveryAddressDetails(); } finally { draftSuppressed = false; }
+  try {
+    resetContactDetails(); resetDeliveryAddressDetails(); resetDeliveryAddressDetails('billing');
+    setBillingSameAsDelivery(true);
+  } finally { draftSuppressed = false; }
   clearTimeout(draftTimer);
   pendingDraft = null;
   draftCreatedAt = null;
+  draftCheckoutId = null;
+  draftCheckoutId = null;
   lastDraft = '';
   editedBranches.clear();
   const result = draftPersistence.clear(draftSource);
@@ -874,6 +973,87 @@ export function removeFromCart(productId) {
   return publish({
     cart: Object.freeze(state.cart.filter((entry) => entry.productId !== productId)),
   }, true);
+}
+
+export function clearPurchasedCartOnce(checkoutId, lines) {
+  if (typeof checkoutId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(checkoutId)
+    || !Array.isArray(lines) || !lines.length
+    || lines.some((line) => typeof line?.productId !== 'string'
+      || !Number.isSafeInteger(line.quantity) || line.quantity < 1)) return false;
+  const selection = productServiceResolver.resolveSourceSelection();
+  if (!selection.explicit) return false;
+  const markerKey = `product-discovery.completed-cart.v1.${selection.source}`;
+  let storage;
+  let marker;
+  try {
+    storage = window.sessionStorage;
+    const raw = storage.getItem(markerKey);
+    marker = raw === null ? { version: 1, source: selection.source, orders: {} } : JSON.parse(raw);
+    if (!isRecord(marker) || Object.keys(marker).length !== 3 || marker.version !== 1
+      || marker.source !== selection.source || !isRecord(marker.orders)) return false;
+  } catch { return false; }
+
+  const saved = commerceHydrated ? null : commercePersistence.read(selection.source);
+  if (saved && !['success', 'empty'].includes(saved.status)) return false;
+  const sourceCart = commerceHydrated ? state.cart : (saved?.data?.cart ?? []);
+  const sameCart = (first, second) => JSON.stringify(first) === JSON.stringify(second);
+  let order = marker.orders[checkoutId];
+  if (order) {
+    if (!isRecord(order) || Object.keys(order).length !== 3
+      || typeof order.completed !== 'boolean'
+      || !Array.isArray(order.before) || !Array.isArray(order.after)) return false;
+    if (order.completed) return true;
+    if (sameCart(sourceCart, order.after)) {
+      order.completed = true;
+      try { storage.setItem(markerKey, JSON.stringify(marker)); } catch { return false; }
+      return true;
+    }
+    if (!sameCart(sourceCart, order.before)) return false;
+  } else {
+    const quantities = new Map(lines.map(({ productId, quantity }) => [productId, quantity]));
+    const nextCart = sourceCart.flatMap((entry) => {
+      const remaining = entry.quantity - (quantities.get(entry.productId) ?? 0);
+      return remaining > 0 ? [Object.freeze({ ...entry, quantity: remaining })] : [];
+    });
+    order = { before: [...sourceCart], after: nextCart, completed: false };
+    marker.orders[checkoutId] = order;
+    try { storage.setItem(markerKey, JSON.stringify(marker)); } catch { return false; }
+  }
+
+  if (!sameCart(sourceCart, order.after)) {
+    const persisted = commerceHydrated ? commercePersistence.read(selection.source) : saved;
+    const wishlistIds = commerceHydrated
+      ? (state.wishlistIds.length ? state.wishlistIds : (persisted?.data?.wishlistIds ?? []))
+      : (saved?.data?.wishlistIds ?? []);
+    const savedForLaterIds = commerceHydrated
+      ? (state.savedForLaterIds.length
+        ? state.savedForLaterIds : (persisted?.data?.savedForLaterIds ?? []))
+      : (saved?.data?.savedForLaterIds ?? []);
+    const payload = {
+      version: 2,
+      source: selection.source,
+      cart: order.after,
+      wishlistIds,
+      savedForLaterIds,
+    };
+    const result = commercePersistence.write(selection.source, payload);
+    if (result.status !== 'success') return false;
+    if (commerceHydrated) {
+      unsavedCommerce = false;
+      publish({
+        cart: Object.freeze(order.after),
+        commercePersistence: Object.freeze({
+          readStatus: state.commercePersistence.readStatus,
+          writeStatus: 'success',
+        }),
+      });
+    }
+  }
+  order.completed = true;
+  try {
+    storage.setItem(markerKey, JSON.stringify(marker));
+  } catch { return false; }
+  return true;
 }
 
 export function clearCart() {

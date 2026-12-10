@@ -21,12 +21,14 @@ function requireValid(condition) {
   if (!condition) throw new PaymentServiceError('INVALID_DATA');
 }
 
-/** @param {unknown} value @param {string[]} keys
+/** @param {unknown} value @param {readonly string[]} keys
+ * @param {readonly string[]} optionalKeys
  * @returns {asserts value is Record<string, any>} */
-function exact(value, keys) {
+function exact(value, keys, optionalKeys = []) {
   requireValid(value !== null && typeof value === 'object' && !Array.isArray(value));
-  requireValid(Object.keys(value).length === keys.length
-    && keys.every((key) => Object.hasOwn(value, key)));
+  requireValid(keys.every((key) => Object.hasOwn(value, key)));
+  requireValid(Object.keys(value).every((key) => keys.includes(key) || optionalKeys.includes(key)));
+  requireValid(Object.keys(value).length <= keys.length + optionalKeys.length);
 }
 
 /** @param {unknown} value */
@@ -58,20 +60,35 @@ function validateAttempt(value) {
     'nextReconciliationAt', 'successfulAttemptId', 'paymentAuthorization', 'provider']);
   validateMoney(value.money);
   requireValid(identifier(value.attemptId) && identifier(value.checkoutId)
-    && identifier(value.quoteId) && source(value.source) && value.kind === 'razorpay-test'
+    && identifier(value.quoteId) && source(value.source)
+    && ['razorpay-test', 'card-simulated', 'upi-simulated', 'cod-simulated'].includes(value.kind)
     && ['Pending', 'Processing', 'Successful', 'Failed', 'Cancelled', 'Timed out'].includes(value.status)
     && timestamp(value.version) && Number(value.version) > 0);
   requireValid(['createdAt', 'updatedAt', 'quoteExpiresAt', 'nextReconciliationAt'].every((key) => timestamp(value[key]))
     && Number(value.updatedAt) >= Number(value.createdAt)
     && ['quoteExpired', 'paymentVerified', 'reconciliationRequired', 'retryAllowed'].every((key) => typeof value[key] === 'boolean'));
   requireValid(value.localTimeoutReason === null || (value.status === 'Timed out'
-    && ['QUOTE_EXPIRED', 'CREATE_OUTCOME_UNKNOWN', 'RECONCILIATION_UNRESOLVED', 'RESUMPTION_OUTCOME_UNKNOWN'].includes(value.localTimeoutReason)));
+    && ['QUOTE_EXPIRED', 'CREATE_OUTCOME_UNKNOWN', 'RECONCILIATION_UNRESOLVED',
+      'RESUMPTION_OUTCOME_UNKNOWN', 'UPI_SIMULATED_TIMEOUT', 'MOCKAPI_SIMULATED_TIMEOUT',
+      'MOCKAPI_OUTCOME_UNKNOWN'].includes(value.localTimeoutReason)));
   requireValid(value.providerOrderStatus === null || value.providerOrderStatus === 'paid');
   requireValid(value.successfulAttemptId === null || identifier(value.successfulAttemptId));
-  requireValid(value.paymentVerified === (value.providerOrderStatus === 'paid')
-    && value.paymentVerified === (value.successfulAttemptId !== null)
-    && (value.status !== 'Successful' || (value.paymentVerified && value.successfulAttemptId === value.attemptId))
-    && (!value.retryAllowed || (!value.paymentVerified && !value.quoteExpired)));
+  if (value.kind !== 'razorpay-test') {
+    requireValid((value.kind !== 'upi-simulated' || value.money.currency === 'INR')
+      && (value.kind !== 'cod-simulated' || value.localTimeoutReason === null)
+      && !value.paymentVerified
+      && value.providerOrderStatus === null && value.provider === null
+      && value.paymentAuthorization === null
+      && (value.status !== 'Successful' || (value.successfulAttemptId === value.attemptId
+        && !value.reconciliationRequired && !value.retryAllowed)));
+  } else {
+    requireValid(value.localTimeoutReason !== 'UPI_SIMULATED_TIMEOUT'
+      && value.paymentVerified === (value.providerOrderStatus === 'paid')
+      && value.paymentVerified === (value.successfulAttemptId !== null)
+      && (value.status !== 'Successful' || (value.paymentVerified && value.successfulAttemptId === value.attemptId)));
+  }
+  requireValid(!value.retryAllowed || (!value.paymentVerified && !value.quoteExpired
+    && value.successfulAttemptId === null));
   if (value.provider !== null) {
     exact(value.provider, ['orderId', 'keyId']);
     requireValid(typeof value.provider.orderId === 'string'
@@ -89,6 +106,62 @@ function validateAttempt(value) {
   return /** @type {import('../models/payment').PaymentAttempt} */ (/** @type {unknown} */ (value));
 }
 
+/** @param {unknown} value @param {string} checkoutId @param {number|null} completedAt */
+function validateCompletedOrder(value, checkoutId, completedAt) {
+  exact(value, ['checkoutId', 'orderReference', 'source', 'completedAt', 'lines',
+    'canonicalTotals', 'displayedTotals', 'shippingMethodId', 'couponCode',
+    'paymentMethod', 'paymentVerified']);
+  requireValid(value.checkoutId === checkoutId
+    && value.orderReference === `ORD-${checkoutId.toUpperCase()}`
+    && source(value.source)
+    && typeof value.completedAt === 'string'
+    && Number.isSafeInteger(Date.parse(value.completedAt))
+    && new Date(value.completedAt).toISOString() === value.completedAt
+    && (completedAt === null || Date.parse(value.completedAt) === completedAt)
+    && ['standard', 'express', 'same-day'].includes(value.shippingMethodId)
+    && (value.couponCode === null || (typeof value.couponCode === 'string'
+      && /^[A-Z0-9_-]{1,40}$/.test(value.couponCode)))
+    && ['razorpay-test', 'card-simulated', 'upi-simulated', 'cod-simulated'].includes(value.paymentMethod)
+    && typeof value.paymentVerified === 'boolean'
+    && (value.paymentMethod === 'razorpay-test'
+      ? value.paymentVerified : !value.paymentVerified));
+  /** @param {Record<string, any>} totals */
+  const validateTotals = (totals) => {
+    exact(totals, ['subtotal', 'discount', 'tax', 'shipping', 'total']);
+    Object.values(totals).forEach(validateMoney);
+  };
+  validateTotals(value.canonicalTotals);
+  validateTotals(value.displayedTotals);
+  requireValid(Object.values(value.canonicalTotals).every((money) => money.currency === 'USD')
+    && Object.values(value.displayedTotals).every((money) => (
+      money.currency === value.displayedTotals.total.currency
+    )));
+  const ids = new Set();
+  requireValid(Array.isArray(value.lines) && value.lines.length <= 100);
+  value.lines.forEach((line) => {
+    exact(line, ['productId', 'name', 'quantity', 'unitPrice', 'lineTotal'], ['image']);
+    if (Object.hasOwn(line, 'image') && line.image !== null
+      && (typeof line.image !== 'string' || !/^https?:\/\//.test(line.image))) {
+      requireValid(false);
+    }
+    validateMoney(line.unitPrice);
+    validateMoney(line.lineTotal);
+    requireValid(timestamp(line.quantity) && Number(line.quantity) > 0);
+    const lineMinorUnits = BigInt(line.unitPrice.minorUnits) * BigInt(line.quantity);
+    requireValid(typeof line.productId === 'string' && line.productId.trim() === line.productId
+      && line.productId.length > 0 && line.productId.length <= 200 && !ids.has(line.productId)
+      && typeof line.name === 'string' && line.name.trim() === line.name
+      && line.name.length > 0 && line.name.length <= 500
+      && line.unitPrice.currency === value.displayedTotals.total.currency
+      && lineMinorUnits <= BigInt(Number.MAX_SAFE_INTEGER)
+      && line.lineTotal.currency === line.unitPrice.currency
+      && line.lineTotal.fractionDigits === line.unitPrice.fractionDigits
+      && line.lineTotal.minorUnits === Number(lineMinorUnits));
+    ids.add(line.productId);
+  });
+  requireValid(ids.size > 0);
+}
+
 /** @param {unknown} value @param {(entry: unknown) => unknown} validate @param {number} limit */
 function collection(value, validate, limit) {
   requireValid(Array.isArray(value) && value.length <= limit);
@@ -97,21 +170,44 @@ function collection(value, validate, limit) {
 
 /** @param {unknown} value @returns {import('../models/payment').PaymentCheckout} */
 function validateCheckout(value) {
-  exact(value, ['checkoutId', 'lifecycle', 'version', 'predecessorId', 'createdAt', 'completedAt',
-    'canComplete', 'canClose', 'attempts']);
-  requireValid(identifier(value.checkoutId) && ['open', 'completed', 'closed'].includes(value.lifecycle)
-    && timestamp(value.version) && Number(value.version) > 0 && timestamp(value.createdAt)
+  requireValid(value !== null && typeof value === 'object' && !Array.isArray(value));
+  const keys = ['checkoutId', 'lifecycle', 'version', 'predecessorId', 'createdAt', 'completedAt',
+    'canComplete', 'canClose', 'replacementAvailable', 'paymentBlocked', 'manualReviewRequired', 'attempts'];
+  const hasCompletedOrder = Object.hasOwn(value, 'completedOrder');
+  if (hasCompletedOrder) keys.push('completedOrder');
+  exact(value, keys);
+  requireValid(identifier(value.checkoutId) && ['open', 'completed', 'closed', 'replaced'].includes(value.lifecycle)
+    && timestamp(value.version) && timestamp(value.createdAt)
     && (value.predecessorId === null || identifier(value.predecessorId))
     && (value.completedAt === null || timestamp(value.completedAt))
     && typeof value.canComplete === 'boolean' && typeof value.canClose === 'boolean'
+    && ['replacementAvailable', 'paymentBlocked', 'manualReviewRequired'].every((key) => typeof value[key] === 'boolean')
+    && (!value.replacementAvailable || value.lifecycle === 'open')
+    && (!value.manualReviewRequired || value.paymentBlocked)
     && !(value.canComplete && value.canClose)
     && (value.lifecycle === 'open' || (!value.canComplete && !value.canClose)));
+  if (hasCompletedOrder) {
+    requireValid(value.lifecycle === 'completed' || value.completedOrder === null);
+    if (value.completedOrder !== null) {
+      validateCompletedOrder(value.completedOrder, value.checkoutId, value.completedAt);
+    }
+  }
   const ids = new Set();
+  /** @type {import('../models/payment').PaymentAttempt[]} */
+  const attempts = [];
   collection(value.attempts, (entry) => {
     const attempt = validateAttempt(entry);
     requireValid(attempt.checkoutId === value.checkoutId && !ids.has(attempt.attemptId));
     ids.add(attempt.attemptId);
+    attempts.push(attempt);
   }, 100);
+  if (value.completedOrder) {
+    const successful = attempts.find((attempt) => attempt.status === 'Successful'
+      && attempt.successfulAttemptId === attempt.attemptId
+      && attempt.kind === value.completedOrder.paymentMethod);
+    requireValid(successful && successful.source === value.completedOrder.source
+      && successful.paymentVerified === value.completedOrder.paymentVerified);
+  }
   return /** @type {import('../models/payment').PaymentCheckout} */ (
     /** @type {unknown} */ (value));
 }
@@ -150,6 +246,11 @@ function validateResult(operation, value) {
         === /** @type {Record<string, unknown>} */ (value.money).currency);
     });
     requireValid(equalMoney(value.breakdown.total, value.money));
+  } else if (operation === 'getUpiQr') {
+    exact(value, ['imageDataUrl']);
+    requireValid(typeof value.imageDataUrl === 'string'
+      && value.imageDataUrl.length <= 44000
+      && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(value.imageDataUrl));
   } else if (operation === 'history') {
     exact(value, ['checkouts', 'nextCursor']);
     requireValid(value.nextCursor === null
@@ -171,7 +272,7 @@ export function freezePaymentData(value) {
 }
 
 const keyed = ['createAttempt', 'resumeAttempt', 'createCheckout'];
-const reads = ['getAttempt', 'getCheckout', 'history'];
+const reads = ['getAttempt', 'getCheckout', 'history', 'getUpiQr'];
 
 /** @param {Operation} operation @param {Record<string, any>} input */
 function describe(operation, input) {
@@ -194,17 +295,46 @@ function describe(operation, input) {
       && new Set(items.map((item) => item.productId)).size === items.length);
     path = '/v1/quotes';
   } else if (operation === 'createAttempt' || operation === 'resumeAttempt') {
-    exact(input, operation === 'createAttempt' ? ['quoteId', 'expectedMoney'] : ['attemptId', 'quoteId', 'expectedMoney']);
+    const simulated = operation === 'createAttempt'
+      && ['card-simulated', 'upi-simulated', 'cod-simulated'].includes(input.kind);
+    exact(input, operation === 'createAttempt'
+      ? ['quoteId', 'expectedMoney', ...(simulated ? ['kind', input.kind === 'cod-simulated'
+        ? 'cod' : input.kind === 'card-simulated' ? 'card' : 'upi'] : [])]
+      : ['attemptId', 'quoteId', 'expectedMoney']);
     validateMoney(input.expectedMoney);
     requireValid(identifier(input.quoteId));
+    if (input.kind === 'card-simulated') {
+      exact(input.card, ['outcome']);
+      requireValid(['success', 'failure', 'timeout'].includes(input.card.outcome));
+    } else if (input.kind === 'cod-simulated') {
+      exact(input.cod, ['contactCheck']);
+      requireValid(['pass', 'fail'].includes(input.cod.contactCheck));
+    } else if (simulated) {
+      exact(input.upi, ['option', 'id', 'outcome']);
+      requireValid(input.expectedMoney.currency === 'INR'
+        && ['qr', 'id'].includes(input.upi.option)
+        && ['success', 'failure', 'timeout'].includes(input.upi.outcome)
+        && (input.upi.option === 'qr' ? input.upi.id === null : typeof input.upi.id === 'string'
+          && /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,31}$/.test(input.upi.id)));
+    }
     path = operation === 'createAttempt' ? '/v1/attempts' : `/v1/attempts/${input.attemptId}/resume`;
+  } else if (operation === 'getUpiQr') {
+    exact(input, []);
+    path = '/v1/upi/qr';
   } else if (operation === 'history') {
     exact(input, input.before === undefined ? [] : ['before']);
     requireValid(input.before === undefined || (timestamp(input.before) && input.before > 0));
     path = `/v1/checkouts${input.before === undefined ? '' : `?before=${input.before}`}`;
   } else if (operation === 'createCheckout') {
-    exact(input, ['previousCheckoutId']);
+    exact(input, input.replacement === undefined ? ['previousCheckoutId'] : ['previousCheckoutId', 'replacement']);
     requireValid(identifier(input.previousCheckoutId));
+    if (input.replacement !== undefined) {
+      exact(input.replacement, ['quoteId', 'expectedMoney', 'expectedVersion', 'acknowledged']);
+      validateMoney(input.replacement.expectedMoney);
+      requireValid(identifier(input.replacement.quoteId)
+        && timestamp(input.replacement.expectedVersion)
+        && input.replacement.acknowledged === true);
+    }
     path = '/v1/checkouts';
   } else if (operation.endsWith('Checkout')) {
     exact(input, ['checkoutId']);
@@ -427,7 +557,8 @@ export default function createPaymentService({
       }
       if (operation === 'createAttempt') {
         requireValid(record.quoteId === supplied.quoteId
-        && equalMoney(record.money, supplied.expectedMoney));
+        && equalMoney(record.money, supplied.expectedMoney)
+        && record.kind === (supplied.kind ?? 'razorpay-test'));
       }
       if (operation === 'resumeAttempt') {
         const authorization = record.paymentAuthorization;

@@ -7,7 +7,7 @@
     "price": 75000,
     "rating": 4.5,
     "availability": true,
-    "image": "/images/pro-laptop.webp",
+    "image": "/icons/laptop-dark.svg",
     "description": "High-performance laptop for developers and professionals.",
     "specifications": {
       "processor": "Intel i7",
@@ -23,7 +23,7 @@
     "price": 65000,
     "rating": 4.3,
     "availability": true,
-    "image": "/images/elitebook-840.webp",
+    "image": "/icons/laptop-silver.svg",
     "description": "Reliable business laptop designed for productivity and everyday professional use.",
     "specifications": {
       "processor": "Intel i5",
@@ -39,7 +39,7 @@
     "price": 114900,
     "rating": 4.8,
     "availability": true,
-    "image": "/images/macbook-air-m3.webp",
+    "image": "/icons/laptop-silver.svg",
     "description": "Lightweight laptop with exceptional battery life and powerful performance for creative professionals.",
     "specifications": {
       "processor": "Apple M3",
@@ -55,7 +55,7 @@
     "price": 58990,
     "rating": 4.4,
     "availability": true,
-    "image": "/images/thinkpad-e14.webp",
+    "image": "/icons/laptop-dark.svg",
     "description": "Durable business laptop with a comfortable keyboard and dependable performance.",
     "specifications": {
       "processor": "Intel i5",
@@ -71,7 +71,7 @@
     "price": 42990,
     "rating": 4.2,
     "availability": true,
-    "image": "/images/vivobook-15.webp",
+    "image": "/icons/laptop.svg",
     "description": "Affordable everyday laptop ideal for students, browsing, office work, and entertainment.",
     "specifications": {
       "processor": "AMD Ryzen 5",
@@ -87,7 +87,7 @@
     "price": 79990,
     "rating": 4.6,
     "availability": true,
-    "image": "/images/pavilion-plus-14.webp",
+    "image": "/icons/laptop.svg",
     "description": "Premium laptop with a vibrant display and powerful performance for multitasking.",
     "specifications": {
       "processor": "Intel i7",
@@ -103,7 +103,7 @@
     "price": 54990,
     "rating": 4.1,
     "availability": false,
-    "image": "/images/inspiron-15.webp",
+    "image": "/icons/laptop-silver.svg",
     "description": "Versatile laptop for everyday computing, productivity, and home use.",
     "specifications": {
       "processor": "Intel i5",
@@ -119,7 +119,7 @@
     "price": 99990,
     "rating": 4.7,
     "availability": true,
-    "image": "/images/legion-slim-5.webp",
+    "image": "/icons/laptop-dark.svg",
     "description": "High-performance gaming laptop built for demanding workloads, gaming, and content creation.",
     "specifications": {
       "processor": "AMD Ryzen 7",

@@ -27,9 +27,17 @@ export function selectPaymentReview(quote, order, source, checkoutId, now) {
  * @param {number} now */
 export function selectPayment(payment, source, now) {
   const attempts = Object.values(payment.attempts);
-  const unresolved = attempts.filter((attempt) => !attempt.paymentVerified
-    || attempt.reconciliationRequired);
+  const { binding } = payment;
+  const bound = binding && payment.attempts[binding.attemptId];
+  const activeCheckout = payment.checkouts?.[payment.activeCheckoutId] ?? null;
+  const unresolved = attempts.filter((attempt) => (['card-simulated', 'upi-simulated', 'cod-simulated'].includes(attempt.kind)
+    ? attempt.reconciliationRequired || ['Pending', 'Processing'].includes(attempt.status)
+    : !attempt.paymentVerified || attempt.reconciliationRequired))
+    .filter((attempt) => payment.checkouts?.[attempt.checkoutId]?.lifecycle !== 'replaced');
   return Object.freeze({
+    activeCheckout,
+    paymentBlocked: !!activeCheckout?.paymentBlocked,
+    manualReviewRequired: !!activeCheckout?.manualReviewRequired,
     attempts: Object.freeze(attempts.filter((attempt) => attempt.source === source)),
     otherSourceUnresolved: unresolved.some((attempt) => attempt.source !== source),
     recoveryRequired: payment.recoveryRequired,
@@ -37,6 +45,8 @@ export function selectPayment(payment, source, now) {
     authorizationReady: Object.freeze(attempts.filter((attempt) => attempt.source === source
       && attempt.status === 'Pending' && attempt.paymentAuthorization?.status === 'ready'
       && attempt.paymentAuthorization.expiresAt > now).map((attempt) => attempt.attemptId)),
-    currentCartAttemptId: null,
+    currentCartAttemptId: binding?.source === source
+      && binding.checkoutId === payment.activeCheckoutId && bound?.source === source
+      && bound.checkoutId === binding.checkoutId ? bound.attemptId : null,
   });
 }

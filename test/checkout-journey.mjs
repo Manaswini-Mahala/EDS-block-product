@@ -137,7 +137,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
       await validate.click();
       snapshot = await snap();
       assert(snapshot.checkout.validationReady && snapshot.validationStatus === 'current', `${source}: valid production combined validation`);
-      assert(await page.getByRole('button', { name: 'Proceed to Payment' }).isDisabled(), `${source}: Payment always disabled`);
+      assert(await page.getByRole('button', { name: 'Proceed to Payment' }).isEnabled(), `${source}: valid Checkout permits guarded Payment navigation`);
       const draft = await page.evaluate((selected) => JSON.parse(sessionStorage.getItem(`product-discovery.checkout-draft.v1.${selected}`)), source);
       assert(draft.version === 1 && draft.expiresAt - draft.createdAt === 1800000, `${source}: fixed thirty-minute draft envelope`);
       assert(draft.contact.values.email === 'test@example.com' && !('total' in draft), `${source}: allowlisted customer draft only`);

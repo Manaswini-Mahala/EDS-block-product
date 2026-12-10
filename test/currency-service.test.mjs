@@ -93,6 +93,17 @@ test('USD identity conversion does not consult the rate cache', async (context) 
   assert.equal(rateCache.loadRates.mock.callCount(), 0);
 });
 
+test('payment rate refresh rejects failures instead of falling back and propagates the refresh flag', async (context) => {
+  const { service, rateCache } = createService(context);
+  await service.getRate('USD', 'INR', { refresh: true });
+  assert.deepEqual(rateCache.loadRates.mock.calls[0].arguments, [{ refresh: true }]);
+  rateCache.loadRates.mock.mockImplementation(async () => { throw Error('Offline'); });
+  await assert.rejects(service.getRate('USD', 'INR', { refresh: true }), /Offline/);
+  assert.equal((await service.getRate('USD', 'INR')).target, 'USD');
+  rateCache.loadRates.mock.mockImplementation(async () => []);
+  await assert.rejects(service.getRate('USD', 'INR', { refresh: true }), { code: 'INVALID_DATA' });
+});
+
 test('configured target rates convert USD without mutating the original price or quote', (context) => (
   runCases(context, ['INR', 'EUR', 'GBP'], async (nested, target) => {
     const payload = ratesFor();

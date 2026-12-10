@@ -54,7 +54,7 @@ function mount() {
 let offValidation;
 function showValidation(result) {
   document.getElementById('validation-result').textContent = result?.validationReady
-    ? 'Checkout validation passed. Payment navigation is disabled.'
+    ? 'Checkout validation passed. Payment navigation performs fresh verification.'
     : result?.reasons.join(' ') ?? 'Use a source-matched Checkout preview route.';
 }
 document.getElementById('validate-checkout').addEventListener('click', () => {

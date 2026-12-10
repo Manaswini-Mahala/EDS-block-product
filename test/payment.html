@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'nonce-aem' 'strict-dynamic' 'unsafe-inline' http: https:; base-uri 'self'; object-src 'none'; frame-src 'self' https:; require-trusted-types-for 'script';">
+    <meta name="custom-meta-key" content="product-source">
+    <meta name="custom-meta-value" content="dummyjson">
+    <title>Payment Fictional Integration</title>
+    <link rel="stylesheet" href="/styles/tokens.css">
+    <link rel="stylesheet" href="/styles/styles.css">
+    <link rel="stylesheet" href="/styles/components.css">
+    <script nonce="aem" type="module" src="/test/payment.browser.js"></script>
+  </head>
+  <body>
+    <header></header>
+    <main>
+      <div><div class="hero-banner">
+        <div><div><picture><img src="/icons/cart.svg" alt="" width="160" height="160"></picture></div></div>
+        <div><div><h1>Payment</h1></div></div>
+        <div><div><p>Complete your payment securely to place your order.</p></div></div>
+      </div></div>
+      <div><div class="checkout-progress"><div><div></div></div></div></div></div>
+      <div>
+        <div class="payment"><div><div>Heading</div><div>Payment Method</div></div></div>
+        <div class="delivery-address">
+          <div><div>Address type</div><div>billing</div></div>
+          <div><div>Heading</div><div>Billing Address</div></div>
+          <div><div>Description</div><div>Enter your billing address.</div></div>
+          <div><div>Schema version</div><div>1</div></div>
+          <div><div>Fields</div><div><a href="/test/fixtures/forms-da-address.json">Address fields</a></div></div>
+        </div>
+        <div class="order-summary"><div><div></div></div></div>
+      </div>
+    </main>
+    <footer></footer>
+  </body>
+</html>

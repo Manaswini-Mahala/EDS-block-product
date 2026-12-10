@@ -5,7 +5,7 @@ import { isRecord } from '../forms/validation.js';
 /** @typedef {import('../models/order').CheckoutDraftBranch} DraftBranch */
 
 /** @param {string} source */
-const keyFor = (source) => `product-discovery.checkout-draft.v1.${source}`;
+const keyFor = (source, version = 3) => `product-discovery.checkout-draft.v${version}.${source}`;
 /** @param {unknown} source @returns {source is 'local'|'dummyjson'} */
 const validSource = (source) => source === 'local' || source === 'dummyjson';
 /** @param {Record<string, unknown>} value @param {string[]} keys */
@@ -40,20 +40,31 @@ function readBranch(value, allowed) {
 
 /** @param {unknown} value @param {'local'|'dummyjson'} source
  * @param {number} now @returns {CheckoutDraft} */
-function validate(value, source, now) {
+function validate(value, source, now, version = 3) {
+  const keys = ['version', 'source', 'createdAt', 'expiresAt', 'contact', 'deliveryAddress'];
+  if (version >= 2) keys.push('billingAddress', 'billingSameAsDelivery');
+  if (version >= 3) keys.push('checkoutId');
   if (!isRecord(value)
-    || !exactKeys(value, ['version', 'source', 'createdAt', 'expiresAt', 'contact', 'deliveryAddress'])
-    || value.version !== 1 || value.source !== source
+    || !exactKeys(value, keys)
+    || value.version !== version || value.source !== source
+    || (version >= 2 && typeof value.billingSameAsDelivery !== 'boolean')
+    || (version >= 3 && value.checkoutId !== null
+      && (typeof value.checkoutId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(value.checkoutId)))
     || typeof value.createdAt !== 'number' || typeof value.expiresAt !== 'number'
     || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0 || value.createdAt > now
     || value.expiresAt !== value.createdAt + draftLifetimeMs) throw new TypeError('Invalid draft.');
   return Object.freeze({
-    version: /** @type {const} */ (1),
+    version: /** @type {const} */ (3),
     source,
+    checkoutId: version >= 3 ? /** @type {string|null} */ (value.checkoutId) : null,
     createdAt: value.createdAt,
     expiresAt: value.expiresAt,
     contact: readBranch(value.contact, draftFieldTypes.contact),
     deliveryAddress: readBranch(value.deliveryAddress, draftFieldTypes.deliveryAddress),
+    billingAddress: version < 2 ? null
+      : readBranch(value.billingAddress, draftFieldTypes.billingAddress),
+    billingSameAsDelivery: version < 2 ? true
+      : /** @type {boolean} */ (value.billingSameAsDelivery),
   });
 }
 
@@ -67,6 +78,8 @@ export default function createCheckoutDraftService({
       const storage = getStorage();
       if (!storage) return { status: 'storage-unavailable' };
       storage.removeItem(keyFor(source));
+      storage.removeItem(keyFor(source, 2));
+      storage.removeItem(keyFor(source, 1));
       return { status: 'success' };
     } catch { return { status: 'storage-error' }; }
   }
@@ -74,16 +87,25 @@ export default function createCheckoutDraftService({
   function read(source) {
     if (!validSource(source)) return { status: 'invalid-data', data: null };
     let raw;
+    let version = 3;
     try {
       const storage = getStorage();
       if (!storage) return { status: 'storage-unavailable', data: null };
       raw = storage.getItem(keyFor(source));
+      if (raw === null) {
+        version = 2;
+        raw = storage.getItem(keyFor(source, version));
+      }
+      if (raw === null && version === 2) {
+        version = 1;
+        raw = storage.getItem(keyFor(source, version));
+      }
     } catch { return { status: 'storage-error', data: null }; }
     if (raw === null) return { status: 'empty', data: null };
     let data;
     try {
       if (new TextEncoder().encode(raw).length > 65536) throw new TypeError('Invalid draft.');
-      data = validate(JSON.parse(raw), source, now());
+      data = validate(JSON.parse(raw), source, now(), version);
     } catch {
       const removal = clear(source);
       return { status: removal.status === 'success' ? 'invalid-data' : removal.status, data: null };

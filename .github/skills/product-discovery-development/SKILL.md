@@ -39,7 +39,61 @@ Do not introduce parallel catalogues, ad hoc search/comparison stores, or sugges
 service files without a real requirement. Preserve production data and existing
 shared APIs unless an approved change requires them; assess all affected consumers.
 
-## Block 13.0 Gate 3 Payment Foundation
+## Block 13.3 Cash on Delivery
+
+- COD reuses the Payment panel, Checkout contact/mobile validation, quote review,
+  App State and Order Context. Place Order uses keyed createAttempt with
+  kind:'cod-simulated' and cod:{contactCheck:'pass'|'fail'}, no contact data or SMS.
+- Successful means unpaid COD acceptance only: paymentVerified false, no provider
+  evidence, canComplete for eventual POC Confirmation. Display "Order accepted.
+  Payment due on delivery." Confirmed failure permits retry; unknown writes and
+  genuine unresolved exposure block. Never send COD to Razorpay paths.
+- Reuse local simulation transactions and styles, all existing quote currencies.
+  Extend only the still-unapplied schema-4 CHECK; no schema 5 or private migration.
+  Use focused fictional tests; defer full regression to final integration.
+
+## Block 13.2 Simulated UPI
+
+- Extend the existing Payment block only. Reuse Order Context, App State, exact
+  quote reconciliation and keyed `createAttempt`; INR only on both ends.
+- `kind:'upi-simulated'` distinguishes local Success/Failure/Timeout from Cards.
+  Never invent Razorpay IDs/evidence or set paymentVerified for simulated success.
+  Backend canComplete supports eventual POC Confirmation without provider evidence.
+- `getUpiQr({})` returns a validated PNG; State owns memory-only payment.upiQr.
+  The authenticated backend uses QuickChart with fixed non-payable demo text only.
+  ID entry checks format, not ownership; never persist/log it or forward it to QuickChart.
+- Only Pay submits a simulation. Confirmed simulated failure/timeout permits retry;
+  unknown HTTP writes and genuine Card exposure still block. Simulated records
+  cannot enter Razorpay verify/reconcile/resume. Cart/details/history are retained.
+- Schema 4 migration code is additive and approval-gated. Do not apply it to the
+  private database or restart the backend without separate operational approval.
+  Use existing fictional fixtures and focused tests, no actual provider operations.
+
+## Block 13.1 Payment
+
+The approved implementation supersedes the historical UI/navigation exclusions
+below; the approved 13.2 extension above supersedes its UPI/backend exclusions.
+The current contract, exact 35-file manifest and authoring are in
+[Payment](../../../blocks/payment/README.md).
+
+- Preserve the shared four steps on Cart, Checkout and Payment: Cart, Checkout,
+  Payment, Order Confirmation. Derive completion from validated state, never URL.
+- Use pure `validateCheckoutDetails` plus `createPaymentEntry` to recover matching
+  authored Checkout schemas and existing fixed-lifetime allowlisted drafts. Do not
+  duplicate schemas/validators or expand storage to newly required field types.
+- `proceedToPayment` owns final mounted validation, settled catalogue/pricing/coupon
+  refresh and recoverable-draft checks. Payment revalidates independently.
+- Hosted Standard Checkout handles Cards; UPI/COD cannot submit. No fake card fields,
+  Billing, backend/DA writes, provider operations or real SDK loading in verification.
+- Only accepted explicit create/resume responses bind an attempt to current Cart;
+  recovery/history never infer association. Relevant edits stale review/binding.
+- Keep SDK/modal ownership and transient callbacks outside observable State. Stale
+  loads/callbacks, dismissal, removal and BFCache must fail closed, retain safe Back
+  navigation and restore focus. Dismissal does not invent provider cancellation.
+- Payment Summary is read-only; reuse exact Money and fit-only sticky layout. Keep
+  acceptance explicit after return/recovery. Never clear Cart/customer on success.
+
+## Block 13.0 Gate 3 Payment Foundation (Historical Baseline)
 
 This approved shared frontend foundation supersedes historical Block 13 exclusions
 only for these APIs. Block 13.1, Payment/Billing UI, SDK/method behavior, hosted

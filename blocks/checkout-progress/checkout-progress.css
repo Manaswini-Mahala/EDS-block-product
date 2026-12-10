@@ -47,6 +47,13 @@
   color: var(--ds-color-on-action);
 }
 
+.checkout-progress .checkout-progress-check {
+  display: block;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
 @media (width >= 900px) {
   .checkout-progress ol {
     display: flex;

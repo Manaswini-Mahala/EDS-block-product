@@ -10,18 +10,21 @@ export const shippingMethods = Object.freeze([
   }),
 ]);
 
+const addressFieldTypes = Object.freeze({
+  addressLine1: 'text',
+  addressLine2: 'text',
+  country: 'select',
+  state: 'select',
+  city: 'select',
+  postalCode: 'text',
+});
+
 export const draftFieldTypes = Object.freeze({
   contact: Object.freeze({
     fullName: 'text', email: 'email', dialCountry: 'select', mobile: 'tel',
   }),
-  deliveryAddress: Object.freeze({
-    addressLine1: 'text',
-    addressLine2: 'text',
-    country: 'select',
-    state: 'select',
-    city: 'select',
-    postalCode: 'text',
-  }),
+  deliveryAddress: addressFieldTypes,
+  billingAddress: addressFieldTypes,
 });
 
 export const draftLifetimeMs = 30 * 60 * 1000;
@@ -31,5 +34,5 @@ export default Object.freeze({
   taxBasisPoints: 1800,
   defaultShippingMethodId: 'standard',
   ruleRevision: 1,
-  implementedSteps: Object.freeze(['cart', 'checkout']),
+  implementedSteps: Object.freeze(['cart', 'checkout', 'payment', 'order-confirmation']),
 });

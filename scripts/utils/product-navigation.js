@@ -5,6 +5,7 @@ import checkoutConfig from '../config/checkout.js';
 const routePath = '/product';
 const parameter = 'productId';
 const sourceParameter = 'source';
+const checkoutParameter = 'checkoutId';
 const parsingBase = 'https://product-navigation.invalid';
 
 export const commerceSteps = Object.freeze([
@@ -21,6 +22,15 @@ export function buildCommerceUrl(step, source) {
   return `${source === 'local' ? '/local' : ''}/${step}`;
 }
 
+/** @param {string} source @param {string} checkoutId */
+export function buildOrderConfirmationUrl(source, checkoutId) {
+  if (!['local', 'dummyjson'].includes(source)
+    || typeof checkoutId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(checkoutId)) {
+    throw new TypeError('Invalid order confirmation reference.');
+  }
+  return `${buildCommerceUrl('order-confirmation', source)}?${checkoutParameter}=${encodeURIComponent(checkoutId)}`;
+}
+
 /** @param {string | URL} input @param {{count: number, value: string}} metadata
  * @param {import('../models/product-discovery').ProductSourceSelection | null} [selection] */
 export function readCommerceRoute(input, metadata, selection = null) {
@@ -32,18 +42,29 @@ export function readCommerceRoute(input, metadata, selection = null) {
   });
   let url;
   try { url = new URL(input, parsingBase); } catch { return invalid; }
-  if (!['http:', 'https:'].includes(url.protocol) || url.search
+  if (!['http:', 'https:'].includes(url.protocol)
     || metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) return invalid;
   const step = commerceSteps.find(
     (entry) => buildCommerceUrl(entry.id, metadata.value) === url.pathname,
   );
-  if (!step || (selection && (!selection.explicit || selection.source !== metadata.value))) {
+  const checkoutIds = url.searchParams.getAll(checkoutParameter);
+  const checkoutId = step?.id === 'order-confirmation' && checkoutIds.length === 1
+    && /^[A-Za-z0-9_-]{1,100}$/.test(checkoutIds[0]) ? checkoutIds[0] : null;
+  let queryValid = step?.id === 'order-confirmation' ? checkoutId !== null : url.search === '';
+  if (step?.id === 'order-confirmation') {
+    url.searchParams.forEach((value, key) => {
+      if (key !== checkoutParameter || !value) queryValid = false;
+    });
+  }
+  if (!step || !queryValid
+    || (selection && (!selection.explicit || selection.source !== metadata.value))) {
     return invalid;
   }
   return Object.freeze({
     status: 'selected',
     step: step.id,
     source: metadata.value,
+    checkoutId,
     implemented: checkoutConfig.implementedSteps.includes(step.id),
     message: '',
   });

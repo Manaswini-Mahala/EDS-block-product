@@ -79,6 +79,50 @@ test('stores detached immutable records and reuses valid cache identity without 
   assert.equal(provider.loadRates.mock.callCount(), 1);
 });
 
+test('payment refresh bypasses a warm cache while ordinary browsing still reuses it', async (context) => {
+  const { cache, provider } = createCache(context);
+  const first = await cache.loadRates();
+  assert.equal(await cache.loadRates(), first);
+  assert.equal(provider.loadRates.mock.callCount(), 1);
+  const fresh = await cache.loadRates({ refresh: true });
+  assert.notEqual(fresh, first);
+  assert.deepEqual(provider.loadRates.mock.calls[1].arguments, [{ refresh: true }]);
+  assert.equal(await cache.loadRates(), fresh);
+  assert.equal(provider.loadRates.mock.callCount(), 2);
+});
+
+test('payment refresh does not reuse an in-flight browsing result', async (context) => {
+  const pending = [];
+  const { cache, provider } = createCache(context, () => new Promise((resolve) => pending.push(resolve)));
+  const browsing = cache.loadRates();
+  const payment = cache.loadRates({ refresh: true });
+  const duplicate = cache.loadRates({ refresh: true });
+  await Promise.resolve();
+  pending[0](ratesFor());
+  await browsing;
+  await Promise.resolve();
+  const fresh = ratesFor().map((entry) => ({ ...entry, rate: entry.rate + 1 }));
+  pending[1](fresh);
+  assert.deepEqual(await payment, fresh);
+  assert.equal(await duplicate, await payment);
+  assert.equal(provider.loadRates.mock.callCount(), 2);
+});
+
+test('payment refresh bypasses browser HTTP cache through the shared provider', async (context) => {
+  const fetchImpl = context.mock.fn(async () => ({
+    ok: true,
+    json: async () => ratesFor().map((entry) => ({
+      base: entry.base, quote: entry.target, rate: entry.rate, date: entry.asOf,
+    })),
+  }));
+  const provider = createFrankfurterRateProvider({ fetchImpl, now: () => initialTime });
+  const cache = createCurrencyRateCache({ provider, now: () => initialTime });
+  await cache.loadRates();
+  assert.equal(fetchImpl.mock.calls[0].arguments[1].cache, undefined);
+  await cache.loadRates({ refresh: true });
+  assert.equal(fetchImpl.mock.calls[1].arguments[1].cache, 'no-store');
+});
+
 test('deduplicates initial and expired refresh requests with the same promise', async (context) => {
   let finish;
   const { cache, provider, setTime } = createCache(context, () => new Promise((resolve) => {

@@ -446,3 +446,39 @@ main .section.highlight {
   margin: 0;
   padding: var(--ds-space-10) 0;
 }
+
+@media (width >= 900px) {
+  main > .section.payment-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: var(--ds-space-6);
+    align-items: start;
+  }
+
+  main > .section.payment-layout.order-summary-container > .payment-wrapper {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+
+  main > .section.payment-layout.order-summary-container > .order-summary-wrapper {
+    grid-area: 1 / 2 / span 3;
+    min-width: 0;
+  }
+
+  main > .section.payment-layout.order-summary-container > .delivery-address-wrapper {
+    grid-area: 2 / 1;
+  }
+
+  main > .section.payment-layout.order-summary-container > .payment-action-area {
+    grid-area: 3 / 1;
+  }
+}
+
+.payment-layout .payment-summary .order-summary-payable {
+  margin-inline: 0;
+  padding: var(--ds-space-4);
+  border-radius: var(--ds-radius-control);
+  color: var(--ds-color-action-primary);
+  background: #f2e5ff;
+  font-weight: var(--ds-font-weight-bold);
+}

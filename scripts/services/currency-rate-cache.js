@@ -58,9 +58,11 @@ function validateRates(rates, checkedAt) {
 
 /**
  * @param {{ provider?: {
- * loadRates: () => Promise<readonly import('../models/currency').ExchangeRate[]>
+ * loadRates: (options?: {refresh?: boolean}) =>
+ * Promise<readonly import('../models/currency').ExchangeRate[]>
  * }, now?: () => number }} [options]
- * @returns {{ loadRates: () => Promise<readonly import('../models/currency').ExchangeRate[]> }}
+ * @returns {{ loadRates: (options?: {refresh?: boolean}) =>
+ * Promise<readonly import('../models/currency').ExchangeRate[]> }}
  */
 export default function createCurrencyRateCache({ provider, now = Date.now } = {}) {
   const source = provider ?? createFrankfurterRateProvider({ now });
@@ -69,6 +71,7 @@ export default function createCurrencyRateCache({ provider, now = Date.now } = {
   let cached = null;
   /** @type {Promise<readonly import('../models/currency').ExchangeRate[]> | null} */
   let inFlight = null;
+  let refreshing = false;
   /** @type {number | null} */
   let lastObservedAt = null;
 
@@ -80,8 +83,17 @@ export default function createCurrencyRateCache({ provider, now = Date.now } = {
     return time;
   }
 
-  function loadRates() {
-    if (inFlight) return inFlight;
+  function loadRates({ refresh = false } = {}) {
+    if (refresh) cached = null;
+    if (inFlight) {
+      if (refresh && !refreshing) {
+        return inFlight.then(
+          () => loadRates({ refresh: true }),
+          () => loadRates({ refresh: true }),
+        );
+      }
+      return inFlight;
+    }
     let checkedAt;
     try {
       checkedAt = readClock();
@@ -98,7 +110,8 @@ export default function createCurrencyRateCache({ provider, now = Date.now } = {
         cached = null;
       }
     }
-    inFlight = Promise.resolve().then(() => source.loadRates()).then((rates) => {
+    refreshing = refresh;
+    inFlight = Promise.resolve().then(() => source.loadRates({ refresh })).then((rates) => {
       const expiresAt = validateRates(rates, readClock());
       const snapshot = Object.freeze(rates.map((entry) => Object.freeze({
         base: entry.base,
@@ -113,10 +126,12 @@ export default function createCurrencyRateCache({ provider, now = Date.now } = {
       return snapshot;
     }).then((rates) => {
       inFlight = null;
+      refreshing = false;
       return rates;
     }, (error) => {
       cached = null;
       inFlight = null;
+      refreshing = false;
       throw error;
     });
     return inFlight;

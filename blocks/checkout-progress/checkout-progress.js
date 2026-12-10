@@ -3,12 +3,12 @@ import getOrderContext, { resolveCommerceRoute } from '../../scripts/utils/order
 
 const instances = new WeakMap();
 
-export function selectProgressSteps(route, completedSteps = []) {
+export function selectProgressSteps(route, completedSteps = [], orderConfirmed = false) {
   return commerceSteps.map((step) => Object.freeze({
     ...step,
-    current: route.status === 'selected' && route.implemented && route.step === step.id,
+    current: !orderConfirmed && route.status === 'selected' && route.implemented && route.step === step.id,
     completed: route.status === 'selected' && route.implemented && completedSteps.includes(step.id)
-      && route.step !== step.id,
+      && (orderConfirmed || route.step !== step.id),
   }));
 }
 
@@ -23,9 +23,17 @@ export default function decorate(block) {
   content.setAttribute('aria-label', 'Checkout progress');
   const list = doc.createElement('ol');
   function render(snapshot) {
-    const completed = snapshot.cartCompleted ? ['cart'] : [];
+    const confirmedCheckout = route.step === 'order-confirmation'
+      ? snapshot.appState.payment.checkouts[route.checkoutId] : null;
+    const orderConfirmed = confirmedCheckout?.lifecycle === 'completed'
+      && !!confirmedCheckout.completedOrder;
+    let completed = [];
+    if (orderConfirmed) completed = commerceSteps.map((step) => step.id);
+    else if (snapshot.cartCompleted) completed = ['cart'];
+    if (!orderConfirmed && snapshot.checkoutCompleted) completed.push('checkout');
     list.replaceChildren();
-    selectProgressSteps(route, completed).forEach((step, index) => {
+    const steps = selectProgressSteps(route, completed, orderConfirmed);
+    steps.forEach((step, index) => {
       const item = doc.createElement('li');
       item.className = 'checkout-progress-step';
       item.dataset.status = 'upcoming';
@@ -35,7 +43,15 @@ export default function decorate(block) {
       const marker = doc.createElement('span');
       marker.className = 'checkout-progress-marker';
       marker.setAttribute('aria-hidden', 'true');
-      marker.textContent = step.completed ? 'Done' : String(index + 1);
+      if (step.completed) {
+        const check = doc.createElement('img');
+        check.className = 'checkout-progress-check';
+        check.src = '/icons/check.svg';
+        check.alt = '';
+        check.width = 18;
+        check.height = 18;
+        marker.replaceChildren(check);
+      } else marker.textContent = String(index + 1);
       const label = doc.createElement('span');
       label.className = 'checkout-progress-label';
       label.textContent = step.label;

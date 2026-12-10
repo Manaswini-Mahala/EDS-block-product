@@ -17,6 +17,8 @@ export default function decorate(block) {
   const locale = doc.documentElement.lang || undefined;
   const route = resolveCommerceRoute(doc);
   const checkout = route.status === 'selected' && route.step === 'checkout';
+  const payment = route.status === 'selected' && route.step === 'payment';
+  const compact = checkout || payment;
   const rows = new Map();
   function element(tag, name, text) {
     const node = doc.createElement(tag);
@@ -35,7 +37,8 @@ export default function decorate(block) {
   const heading = element('h2', 'heading', 'Order Summary');
   heading.id = `order-summary-heading-${sequence}`;
   content.setAttribute('aria-labelledby', heading.id);
-  block.classList.toggle('compact', checkout);
+  block.classList.toggle('compact', compact);
+  block.classList.toggle('payment-summary', payment);
   const products = element('ul', 'products');
   function renderProducts(order) {
     const ids = new Set(order.cart.lines.map((line) => line.productId));
@@ -155,7 +158,7 @@ export default function decorate(block) {
   if (checkout) {
     const couponInformation = element('div', 'coupon-information');
     couponInformation.append(appliedStatus, remove);
-    const navigation = element('p', 'navigation-status', 'Payment navigation is not available.');
+    const navigation = element('p', 'navigation-status', 'Review and save your details before continuing.');
     navigation.id = `order-summary-navigation-${sequence}`;
     proceed.setAttribute('aria-describedby', `${issues.id} ${navigation.id}`);
     content.append(heading, products, breakdown, total, couponInformation);
@@ -163,8 +166,13 @@ export default function decorate(block) {
     cartLink.href = buildCartUrl(route.source);
     content.append(warning, retry, draftWarning, retryDraft, clearDetails, issues);
     content.append(validate, actionStatus, proceed, navigation, cartLink);
+  } else if (payment) {
+    content.append(heading, products, breakdown, total, appliedStatus, issues);
+    const cartLink = element('a', 'cart-link', 'Return to Cart');
+    cartLink.href = buildCartUrl(route.source);
+    content.append(cartLink);
   } else content.append(heading, breakdown, total, form, warning, retry, issues, proceed);
-  if (!checkout) content.append(actionStatus);
+  if (!compact) content.append(actionStatus);
   block.append(content);
   let connected = false;
   let off;
@@ -174,9 +182,10 @@ export default function decorate(block) {
   let resizeObserver;
   let layoutSection;
   function layout() {
-    if (!checkout || !connected) return;
+    if (!compact || !connected) return;
     const section = block.closest('.section');
-    const roles = ['contact-information', 'delivery-address', 'shipping-method', 'order-summary'];
+    const roles = payment ? ['payment', 'delivery-address[data-address-type="billing"]', 'order-summary']
+      : ['contact-information', 'delivery-address', 'shipping-method', 'order-summary'];
     const valid = section && roles.every((role) => {
       const matches = doc.querySelectorAll(`main .${role}`);
       return matches.length === 1 && matches[0].parentElement?.parentElement === section;
@@ -184,6 +193,7 @@ export default function decorate(block) {
     if (layoutSection && layoutSection !== section) layoutSection.classList.remove('checkout-layout');
     layoutSection = section;
     section?.classList.toggle('checkout-layout', Boolean(valid));
+    section?.classList.toggle('payment-layout', Boolean(valid) && payment);
     const header = doc.querySelector('header .nav-wrapper');
     const clearance = (header?.getBoundingClientRect().height ?? 0) + 16;
     section?.style.setProperty('--checkout-sticky-top', `${clearance}px`);
@@ -217,7 +227,10 @@ export default function decorate(block) {
     try { store.retryCheckoutPersistence(replaceUnreadable); } catch (error) { showError(error); }
   });
   proceed.addEventListener('click', () => {
-    if (!checkout && connected && block.isConnected) getOrderContext(doc).proceedToCheckout();
+    if (connected && block.isConnected) {
+      if (checkout) getOrderContext(doc).proceedToPayment();
+      else if (!payment) getOrderContext(doc).proceedToCheckout();
+    }
   });
   validate.addEventListener('click', () => {
     if (connected && block.isConnected) getOrderContext(doc).attemptValidation();
@@ -242,23 +255,28 @@ export default function decorate(block) {
     const ready = appState.status === 'ready';
     const pending = preferences.coupon.status === 'pending';
     content.setAttribute('aria-busy', String(!ready || pending || snapshot.checking));
-    proceed.disabled = checkout || !order.canProceed || snapshot.checking;
+    proceed.disabled = !order.canProceed || snapshot.checking
+      || (checkout && (!snapshot.checkout.validationReady || !snapshot.paymentEntry.draftReady));
     proceed.textContent = checkout ? 'Proceed to Payment' : 'Proceed to Checkout';
     if (snapshot.checking) proceed.textContent = 'Checking your cart...';
     actionStatus.textContent = snapshot.navigationMessage || '';
     block.dataset.merchandiseEligible = String(order.merchandiseEligible);
     block.dataset.calculationValid = String(order.calculationValid);
     block.dataset.persistenceReady = String(order.persistenceReady);
-    if (checkout) {
+    if (compact) {
       const count = order.calculation.itemCount ?? 0;
       heading.textContent = `Order Summary (${count} ${count === 1 ? 'item' : 'items'})`;
-      block.dataset.validationReady = String(snapshot.checkout.validationReady);
-      block.dataset.navigationAllowed = 'false';
       renderProducts(order);
+      labels.get('shipping').textContent = order.calculation.shipping?.name ?? 'Shipping';
+      labels.get('tax').textContent = `Tax (${checkoutConfig.taxBasisPoints / 100}%)`;
+    }
+    if (checkout) {
+      block.dataset.validationReady = String(snapshot.checkout.validationReady);
+      block.dataset.navigationAllowed = String(!proceed.disabled);
       block.dataset.validationStatus = snapshot.validationStatus;
       if (snapshot.attempted) {
         actionStatus.textContent = snapshot.checkout.validationReady
-          ? 'Checkout validated. Payment is not available.' : 'Review the checkout issues below.';
+          ? 'Checkout validated. Review and save your details before continuing.' : 'Review the checkout issues below.';
         if (snapshot.validationStatus === 'stale') {
           actionStatus.textContent = 'Checkout details changed. Validate Checkout again.';
         }
@@ -305,7 +323,7 @@ export default function decorate(block) {
       const amount = order.display?.[name];
       const prefix = name === 'discount' && amount?.minorUnits > 0 ? '-' : '';
       node.textContent = amount ? prefix + currency.formatMoney(amount, locale) : '--';
-      if (checkout && name === 'shipping' && amount && order.calculation.shipping?.priceMinor === 0) {
+      if (compact && name === 'shipping' && amount && order.calculation.shipping?.priceMinor === 0) {
         node.textContent = 'Free';
       }
     });
@@ -340,7 +358,7 @@ export default function decorate(block) {
     connected = true;
     registration = registerCheckoutSection(block, 'summary');
     registration.update('ready');
-    if (checkout && win.ResizeObserver) {
+    if (compact && win.ResizeObserver) {
       resizeObserver = new win.ResizeObserver(layout);
       resizeObserver.observe(content);
       const header = doc.querySelector('header');

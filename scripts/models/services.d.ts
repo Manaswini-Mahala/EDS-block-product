@@ -19,7 +19,7 @@ export interface NormalizedProductServiceContract extends ProductServiceContract
 
 export interface CurrencyServiceContract {
   /** USD-base only; unavailable target rates return a USD identity quote. */
-  getRate(base: CurrencyCode, target: CurrencyCode): Promise<ExchangeRate>;
+  getRate(base: CurrencyCode, target: CurrencyCode, options?: {refresh?: boolean}): Promise<ExchangeRate>;
   convertAmount(amount: number, quote: ExchangeRate): Money;
   convertMoney(amount: Money, quote: ExchangeRate): Money;
   compareAmounts(amount: number, original: number, quote: ExchangeRate): PriceComparison | null;
@@ -27,7 +27,7 @@ export interface CurrencyServiceContract {
 }
 
 export interface ProductPricingServiceContract {
-  refresh(): void;
+  refresh(options?: {refreshRates?: boolean}): void;
   subscribe(listener: (snapshot: ProductPricingSnapshot) => void): () => void;
   setAuthoredCurrency(currency: string | null): void;
   getSnapshot(): ProductPricingSnapshot;

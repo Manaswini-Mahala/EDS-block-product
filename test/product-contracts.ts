@@ -25,6 +25,18 @@ const paymentService: PaymentService = createPaymentService();
 const pendingPayment: PaymentStatus = 'Pending';
 declare const paymentState: PaymentState;
 declare const paymentAttempt: PaymentAttempt;
+const currentPaymentBinding: string | null = paymentState.binding?.attemptId ?? null;
+const replacedLifecycle: import('../scripts/models/payment').PaymentCheckout['lifecycle'] = 'replaced';
+void replacedLifecycle;
+paymentService.execute('createCheckout', { previousCheckoutId: 'old', replacement: {
+  quoteId: 'fresh', expectedMoney: { currency: 'INR', fractionDigits: 2, minorUnits: 100 },
+  expectedVersion: 1, acknowledged: true,
+} }, { operationId: 'explicit-replacement' });
+// @ts-expect-error Replacement approval must be explicit, not false.
+paymentService.execute('createCheckout', { previousCheckoutId: 'old', replacement: { quoteId: 'fresh', expectedMoney: paymentAttempt.money, expectedVersion: 1, acknowledged: false } });
+void currentPaymentBinding;
+// @ts-expect-error Current payment bindings are readonly and never persistence payloads.
+paymentState.binding = null;
 paymentService.execute('history', {});
 paymentService.execute('getAttempt', { attemptId: paymentAttempt.attemptId });
 // @ts-expect-error Payment capabilities are never exposed in State.
@@ -130,6 +142,7 @@ const state: ProductDiscoveryState = {
   checkoutDetails: {
     contact: { fullName: '', dynamicCheckbox: false },
     deliveryAddress: { country: '', landmark: '', leaveWithReception: false },
+    billingAddress: {}, billingSameAsDelivery: true,
   },
   cart: [], wishlistIds: [], savedForLaterIds: [],
   catalogueRefresh: { status: 'ready', error: null },

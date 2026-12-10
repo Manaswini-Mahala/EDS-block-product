@@ -135,6 +135,50 @@ test(
   },
 );
 
+test('payment refresh updates the shared Money snapshot and passes through strict rate refresh', async (context) => {
+  const { pricing, rateCache } = setup(context);
+  const off = pricing.subscribe(() => {});
+  const first = await settled(pricing);
+  rateCache.loadRates.mock.mockImplementation(async () => ['INR', 'EUR', 'GBP'].map((target) => ({
+    base: 'USD', target, rate: 2, provider: 'frankfurter', asOf: '2026-11-29',
+    fetchedAt: time, expiresAt: time + currencyConfig.rateCacheDurationMs,
+  })));
+  pricing.refresh({ refreshRates: true });
+  assert.equal(pricing.getSnapshot().status, 'loading');
+  assert.deepEqual(pricing.getSnapshot().amounts, {});
+  const fresh = await settled(pricing);
+  assert.equal(fresh.amounts.one.minorUnits, 2000);
+  assert.notEqual(fresh.amounts.one.minorUnits, first.amounts.one.minorUnits);
+  assert.deepEqual(rateCache.loadRates.mock.calls.at(-1).arguments, [{ refresh: true }]);
+  rateCache.loadRates.mock.mockImplementation(async () => { throw Error('Offline'); });
+  pricing.refresh({ refreshRates: true });
+  const failed = await settled(pricing);
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.quote, null);
+  assert.deepEqual(failed.amounts, {});
+  off();
+});
+
+test('payment fresh FX requirement survives overtaking product and automatic refreshes', async (context) => {
+  const { pricing, loadCurrency, rateCache, update } = setup(context);
+  const off = pricing.subscribe(() => {});
+  await settled(pricing);
+  let release;
+  loadCurrency.mock.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  pricing.refresh({ refreshRates: true });
+  await Promise.resolve();
+  update({ products: [...products] });
+  pricing.refresh();
+  await settled(pricing);
+  assert.deepEqual(rateCache.loadRates.mock.calls.at(-1).arguments, [{ refresh: true }]);
+  const current = pricing.getSnapshot();
+  release({ currency: 'EUR', expiresAt: time + currencyConfig.rateCacheDurationMs });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(pricing.getSnapshot(), current);
+  off();
+});
+
 test('missing rates fail closed without losing canonical USD threshold formatting', async (context) => {
   const { pricing } = setup(context, async () => { throw Error('Offline'); });
   const off = pricing.subscribe(() => {});

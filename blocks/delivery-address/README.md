@@ -1,5 +1,26 @@
 # Delivery Address (Block 12.2)
 
+## Block 13.4 Configuration
+
+The existing block now supports an optional unique `Address type` row: `delivery`
+(default when absent) or `billing`. Unknown/duplicate settings reject explicitly.
+Keep the Delivery Address table/block name for both modes. Keep the existing Heading,
+Description, Schema version 1 and actual Fields hyperlink rows. For Billing use
+Heading `Billing Address`, an authored description and the same address Fields sheet.
+
+Billing adds a checked-by-default `Same as delivery address` checkbox. Checked uses
+current delivery values for validation without copying them into billing; unchecked
+shows the same form bound to independent billing values. Toggling preserves those
+values. Invalid inherited delivery is corrected in Checkout; independent errors focus
+the first invalid billing field on Pay / Place Order for every method.
+
+App State's existing Address APIs accept an optional final `delivery`/`billing`
+argument, defaulting to delivery. `setBillingSameAsDelivery(boolean)` owns the preference.
+Both modes retain the same schema, geography, renderer, validation and lifecycle.
+Customer drafts use the existing source-scoped sessionStorage infrastructure, now v3
+with v1/v2 read compatibility and unchanged fixed expiry; see the Checkout contract.
+These current rules supersede historical Billing/persistence exclusions below.
+
 An independently authorable Address block using the existing form foundation and
 App State. It does not compose Checkout, implement Billing/Shipping/Payment, enable
 Proceed/navigation, submit details or persist customer drafts. No dependencies added.

@@ -118,3 +118,18 @@
     grid-column: span var(--form-span, 12);
   }
 }
+
+.delivery-address .delivery-address-same-label {
+  display: flex;
+  gap: var(--ds-space-3);
+  align-items: center;
+  min-height: 44px;
+  margin-bottom: var(--ds-space-4);
+}
+
+.delivery-address .delivery-address-same {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  accent-color: var(--ds-color-action-primary);
+}

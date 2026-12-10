@@ -43,6 +43,9 @@ export function checkout(overrides = {}) {
     completedAt: null,
     canComplete: false,
     canClose: true,
+    replacementAvailable: false,
+    paymentBlocked: false,
+    manualReviewRequired: false,
     attempts: [],
     ...overrides,
   };
@@ -75,6 +78,57 @@ export function fixture(handler = () => response(attempt()), settings = {}) {
   return { service, calls };
 }
 
+test('COD transport validates unpaid acceptance, strict contact scenarios and lost-response uncertainty', async () => {
+  const accepted = attempt({ kind: 'cod-simulated', status: 'Successful', provider: null,
+    reconciliationRequired: false, successfulAttemptId: attemptId });
+  const input = { kind: 'cod-simulated', quoteId: 'fictional-quote', expectedMoney: money,
+    cod: { contactCheck: 'pass' } };
+  const { service, calls } = fixture(() => response(accepted));
+  const result = await service.execute('createAttempt', input, { operationId: 'fictional-cod-operation' });
+  assert.equal(result.data.kind, 'cod-simulated');
+  assert.equal(result.data.paymentVerified, false);
+  assert.deepEqual(JSON.parse(calls[1].body), input);
+  for (const patch of [{ cod: { contactCheck: 'invalid' } }, { contact: { mobile: 'private' } }]) {
+    await assert.rejects(service.execute('createAttempt', { ...input, ...patch },
+      { operationId: 'fictional-cod-invalid' }), { code: 'INVALID_DATA' });
+  }
+  for (const patch of [{ paymentVerified: true }, { provider: attempt().provider }, { providerOrderStatus: 'paid' }]) {
+    const invalid = fixture(() => response({ ...accepted, ...patch }));
+    await assert.rejects(invalid.service.execute('getAttempt', { attemptId }), { code: 'INVALID_DATA' });
+  }
+  const lost = fixture((url) => {
+    if (url.endsWith('/attempts')) throw new Error('fictional lost response');
+    return response(accepted);
+  });
+  await assert.rejects(lost.service.execute('createAttempt', input,
+    { operationId: 'fictional-cod-uncertain' }), (error) => error.uncertain);
+  assert.equal((await lost.service.execute('getAttempt', { attemptId })).recoveryRequired, true);
+  await assert.rejects(lost.service.execute('createAttempt', input,
+    { operationId: 'fictional-cod-duplicate' }), { code: 'RECOVERY_REQUIRED' });
+});
+
+test('UPI transport distinguishes simulation, rejects provider evidence and keeps QR read-only', async () => {
+  const inr = { ...money, currency: 'INR' };
+  const simulated = attempt({ kind: 'upi-simulated', money: inr, status: 'Successful',
+    provider: null, reconciliationRequired: false, successfulAttemptId: attemptId });
+  const input = { kind: 'upi-simulated', quoteId: 'fictional-quote', expectedMoney: inr,
+    upi: { option: 'id', id: 'demo@poc', outcome: 'success' } };
+  const { service, calls } = fixture(() => response(simulated));
+  assert.equal((await service.execute('createAttempt', input, { operationId: 'fictional-upi-operation' })).data.paymentVerified, false);
+  for (const patch of [{ paymentVerified: true }, { provider: attempt().provider }, { money }, { paymentAuthorization: {} }]) {
+    const invalid = fixture(() => response({ ...simulated, ...patch }));
+    await assert.rejects(invalid.service.execute('getAttempt', { attemptId }), { code: 'INVALID_DATA' });
+  }
+  await assert.rejects(service.execute('createAttempt', { ...input, expectedMoney: money }, { operationId: 'bad-upi-currency' }), { code: 'INVALID_DATA' });
+  await assert.rejects(service.execute('createAttempt', { ...input, upi: { ...input.upi, id: 'bad id' } }, { operationId: 'bad-upi-format' }), { code: 'INVALID_DATA' });
+  assert.equal(calls.length, 2);
+  const imageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAAA';
+  const qr = fixture(() => response({ imageDataUrl }));
+  assert.equal((await qr.service.execute('getUpiQr', {})).data.imageDataUrl, imageDataUrl);
+  assert.equal(qr.calls[1].method, 'GET');
+  assert.equal(qr.calls[1].body, undefined);
+});
+
 test('payment transport is lazy, local-only and strips session capabilities from recovery', async () => {
   const { service, calls } = fixture();
   assert.equal(calls.length, 0);
@@ -87,6 +141,57 @@ test('payment transport is lazy, local-only and strips session capabilities from
   const disabled = fixture(undefined, { origin: () => 'https://published.example' });
   await assert.rejects(disabled.service.initialize(), { code: 'PAYMENT_DISABLED' });
   assert.equal(disabled.calls.length, 0);
+});
+
+test('session recovery accepts a version-zero successor with a historical unresolved timeout', async () => {
+  const historical = attempt({
+    checkoutId: 'local-test-checkout',
+    status: 'Timed out',
+    version: 10,
+    quoteExpired: true,
+    localTimeoutReason: 'RECONCILIATION_UNRESOLVED',
+    providerOrderStatus: null,
+    paymentAuthorization: null,
+    reconciliationRequired: true,
+    retryAllowed: false,
+  });
+  for (const version of [1, 0]) {
+    const data = session({
+      checkoutId: 'fictional-successor',
+      checkout: checkout({
+        checkoutId: 'fictional-successor', version, predecessorId: 'local-test-checkout',
+      }),
+      attempts: [historical],
+    });
+    const { service, calls } = fixture(undefined, {
+      fetchImpl: async (url, init) => {
+        calls.push({ url, ...init });
+        assert.equal(new URL(url).pathname, '/v1/session');
+        return response(data);
+      },
+    });
+    const result = await service.initialize();
+    assert.equal(result.recovery.checkout.version, version);
+    assert.equal(result.recovery.checkout.predecessorId, 'local-test-checkout');
+    assert.deepEqual(result.recovery.checkout.attempts, []);
+    assert.deepEqual(result.recovery.attempts, [historical]);
+    assert.equal(Object.isFrozen(result.recovery.attempts[0]), true);
+    assert.equal(Object.hasOwn(result, 'token'), false);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test('session recovery still rejects invalid checkout versions and version-zero attempts', async () => {
+  for (const version of [-1, 0.5, '0', null, Number.MAX_SAFE_INTEGER + 1]) {
+    const { service } = fixture(undefined, {
+      fetchImpl: async () => response(session({ checkout: checkout({ version }) })),
+    });
+    await assert.rejects(service.initialize(), { code: 'INVALID_DATA' });
+  }
+  const { service } = fixture(undefined, {
+    fetchImpl: async () => response(session({ attempts: [attempt({ version: 0 })] })),
+  });
+  await assert.rejects(service.initialize(), { code: 'INVALID_DATA' });
 });
 
 for (const status of ['Pending', 'Processing', 'Successful', 'Failed', 'Cancelled', 'Timed out']) {
@@ -246,6 +351,132 @@ test('checkout lifecycle and owner-wide paginated historical recovery preserve b
   assert.equal((await service.execute('completeCheckout', { checkoutId: 'fictional-checkout' })).data.lifecycle, 'completed');
   assert.equal((await service.execute('closeCheckout', { checkoutId: 'fictional-checkout' })).data.lifecycle, 'closed');
   await service.execute('createCheckout', { previousCheckoutId: 'history' }, { operationId: 'next-checkout' });
+});
+
+test('completed-order snapshots preserve quote Money and distinguish verified, simulated and unpaid methods', async () => {
+  const totals = (total) => {
+    const zero = { currency: total.currency, fractionDigits: 2, minorUnits: 0 };
+    return { subtotal: total, discount: zero, shipping: zero, tax: zero, total };
+  };
+  const cases = [
+    {
+      kind: 'razorpay-test',
+      currency: 'USD',
+      paymentVerified: true,
+    },
+    {
+      kind: 'upi-simulated',
+      currency: 'INR',
+      paymentVerified: false,
+    },
+    {
+      kind: 'cod-simulated',
+      currency: 'USD',
+      paymentVerified: false,
+    },
+  ];
+  for (const { kind, currency, paymentVerified } of cases) {
+    const lineMoney = {
+      currency, fractionDigits: 2, minorUnits: 300,
+    };
+    const canonical = {
+      currency: 'USD', fractionDigits: 2, minorUnits: 300,
+    };
+    const attemptValue = attempt({
+      kind,
+      status: 'Successful',
+      successfulAttemptId: attemptId,
+      paymentVerified,
+      providerOrderStatus: paymentVerified ? 'paid' : null,
+      provider: paymentVerified ? {
+        orderId: 'order_fictional', keyId: 'rzp_test_fictional',
+      } : null,
+      paymentAuthorization: null,
+      reconciliationRequired: false,
+      retryAllowed: false,
+      money: lineMoney,
+    });
+    const completedOrder = {
+      checkoutId: 'fictional-checkout',
+      orderReference: 'ORD-FICTIONAL-CHECKOUT',
+      source: 'local',
+      completedAt: new Date(10).toISOString(),
+      lines: [{
+        productId: 'item',
+        name: 'Fictional Item',
+        quantity: 1,
+        unitPrice: lineMoney,
+        lineTotal: lineMoney,
+      }],
+      canonicalTotals: totals(canonical),
+      displayedTotals: totals(lineMoney),
+      shippingMethodId: 'standard',
+      couponCode: null,
+      paymentMethod: kind,
+      paymentVerified,
+    };
+    const completed = checkout({
+      lifecycle: 'completed',
+      completedAt: 10,
+      canClose: false,
+      attempts: [attemptValue],
+      completedOrder,
+    });
+    const { service } = fixture(() => response(completed));
+    const result = await service.execute('getCheckout', { checkoutId: completed.checkoutId });
+    assert.deepEqual(result.data.completedOrder, completedOrder);
+    assert(Object.isFrozen(result.data.completedOrder.lines[0].unitPrice));
+    const invalidVerification = {
+      ...completed,
+      completedOrder: {
+        ...completedOrder,
+        paymentVerified: !paymentVerified,
+      },
+    };
+    const checkoutInput = { checkoutId: completed.checkoutId };
+    const invalidVerificationService = fixture(
+      () => response(checkout(invalidVerification)),
+    ).service;
+    const invalidVerificationRequest = invalidVerificationService.execute('getCheckout', checkoutInput);
+    await assert.rejects(invalidVerificationRequest, { code: 'INVALID_DATA' });
+    const invalidLineTotal = {
+      ...completed,
+      completedOrder: {
+        ...completedOrder,
+        lines: [Object.freeze({
+          ...completedOrder.lines[0],
+          lineTotal: Object.freeze({
+            ...lineMoney, minorUnits: 301,
+          }),
+        })],
+      },
+    };
+    const invalidLineService = fixture(
+      () => response(checkout(invalidLineTotal)),
+    ).service;
+    const invalidLineRequest = invalidLineService.execute('getCheckout', checkoutInput);
+    await assert.rejects(invalidLineRequest, { code: 'INVALID_DATA' });
+  }
+});
+
+test('replacement checkout accepts only the strict acknowledged envelope and preserves keyed replay', async () => {
+  const { service, calls } = fixture(() => response(checkout({
+    checkoutId: 'successor', predecessorId: 'fictional-checkout', canClose: true,
+  })));
+  const input = { previousCheckoutId: 'fictional-checkout', replacement: {
+    quoteId: 'updated-quote', expectedMoney: money, expectedVersion: 2, acknowledged: true,
+  } };
+  const first = await service.execute('createCheckout', input, { operationId: 'replacement-intent' });
+  const repeated = await service.execute('createCheckout', input, { operationId: 'replacement-intent' });
+  assert.equal(first.data.checkoutId, repeated.data.checkoutId);
+  assert.equal(calls[1].headers['Idempotency-Key'], calls[2].headers['Idempotency-Key']);
+  assert.deepEqual(JSON.parse(calls[1].body), input);
+  await assert.rejects(service.execute('createCheckout', {
+    ...input, replacement: { ...input.replacement, acknowledged: false },
+  }, { operationId: 'invalid-approval' }), { code: 'INVALID_DATA' });
+  await assert.rejects(service.execute('createCheckout', {
+    ...input, replacement: { ...input.replacement, price: 1 },
+  }, { operationId: 'invalid-price' }), { code: 'INVALID_DATA' });
 });
 
 test('resume preserves original quote and distinct authorization dimensions', async () => {

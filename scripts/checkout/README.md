@@ -1,4 +1,45 @@
-# Block 13.0 Gate 3 Payment Foundation
+# Checkout And Payment (Blocks 13.1-13.4)
+
+## Block 13.4 Address And Draft Extension
+
+`checkoutDetails` adds independent `billingAddress` and `billingSameAsDelivery: true`.
+Existing Address APIs take an optional final mode (`delivery` by default, or `billing`);
+`setBillingSameAsDelivery(boolean)` updates the preference. Effective billing is derived
+from delivery when checked, never copied over the independent draft. Payment requires
+exactly one mounted billing-configured Address and validates its effective values for
+all methods through Order Context, revealing/focusing independent errors on submission.
+Checkout's existing delivery-only composition is unchanged.
+
+Writes now use `product-discovery.checkout-draft.v3.<source>` with exact envelope
+`{version:3,source,checkoutId,createdAt,expiresAt,contact,deliveryAddress,billingAddress,billingSameAsDelivery}`.
+Address branches share the existing positive ID/type allowlist. Read valid v1/v2 only when
+v3 is absent, defaulting billing to empty/true and checkoutId to null; restoration never
+writes or renews expiry. Payment associates the current checkout ID without adding PII.
+Invalid newer drafts cannot fall back to older versions. Clear/expiry removes all versions.
+Retain the fixed 30-minute lifetime,
+schema-aware parent-first restoration, newer-edit protection and storage failure rules.
+No new storage service, localStorage/customer network data or payment payload fields.
+These rules supersede historical v1-only/Billing exclusions below.
+
+The approved 13.1 implementation supersedes historical Payment UI/navigation
+exclusions below. See the [current Payment contract](../../blocks/payment/README.md)
+for exact DA tables/full-page composition, source/schema recovery, hosted Cards,
+shared four-step Progress, APIs, preview/test instructions, limitations and the
+historical 13.1 manifest and current INR-only simulated UPI contract.
+State/Context remain the owners. Recovery does not imply a current Cart binding;
+only an explicitly accepted create/resume response can establish that association.
+Block 13.2 adds `kind:'upi-simulated'` attempts and `getUpiQr({})`, with its validated
+PNG held in memory-only `payment.upiQr`. Order Context is reused unchanged.
+Simulated success is not provider verification but permits eventual POC checkout
+completion. Existing Card/uncertainty protections remain; there are no DA,
+publishing or actual provider operations. Private migration/restart is not performed.
+
+Block 13.3 adds `createAttempt` with `kind:'cod-simulated'` and
+`cod:{contactCheck:'pass'|'fail'}`. Existing contact/mobile and quote checks apply;
+no contact data is submitted. COD acceptance is unpaid and Confirmation-eligible,
+never provider-verified. App State and Order Context need no new APIs or stores.
+
+## Block 13.0 Gate 3 Payment Foundation (Historical Baseline)
 
 This approved foundation supersedes earlier Block 13 exclusions only for shared
 frontend APIs. Payment navigation and `implementedSteps` remain unchanged. No
@@ -14,7 +55,7 @@ No backend, database, dependency, authoring or published-content changes are mad
 	`{data, expiresAt, recoveryRequired}`. DTOs and exact input/output mappings are in
 	`scripts/models/payment.d.ts`. Supported operations are `quote`, `createAttempt`,
 	`getAttempt`, `verifyAttempt`, `cancelAttempt`, `reconcileAttempt`, `resumeAttempt`,
-	`getCheckout`, `history`, `createCheckout`, `completeCheckout`, `closeCheckout`.
+	`getCheckout`, `history`, `createCheckout`, `completeCheckout`, `closeCheckout`, `getUpiQr`.
 	Only explicit calls perform these actions; recovery never invokes them implicitly.
 - `createAttempt`, `resumeAttempt` and `createCheckout` require `operationId`.
 	The service reserves one random key and detached payload per operation ID,
@@ -43,7 +84,8 @@ No backend, database, dependency, authoring or published-content changes are mad
 	units; `selectPaymentReview(quote,order,source,checkoutId,now)` returns
 	`{matches,reason}`; `selectPayment(payment,source,now)` derives source-filtered
 	attempts, cross-source exposure, expiry, authorization readiness and uncertainty.
-	`currentCartAttemptId` is deliberately always null: recovery alone is no association.
+	The 13.0 `currentCartAttemptId` was always null. In 13.1 it requires an explicit
+	accepted binding; recovery alone remains no association.
 
 ## Financial And Recovery Contract
 
@@ -162,16 +204,18 @@ Modified (10): `scripts/state/app-state.js`,
 `scripts/checkout/README.md`, `README.md`,
 `.github/skills/product-discovery-development/SKILL.md`.
 
-Block 13.1 requires separate approval: cross-page validation/re-entry, method UI,
-billing, SDK/PCI decisions and hosted backend/CORS are not established by this gate.
+At Gate 3, Block 13.1 required separate approval. The approved current contract
+above now covers cross-page recovery and hosted Cards UI; Billing and hosted
+backend/CORS remain outside this implementation and verification.
 
-# Block 12.5: Final Checkout Integration
+# Block 12.5: Final Checkout Integration (Historical Baseline)
 
 This current contract supersedes the historical Block 12.4 exclusions below.
 Listing, PDP, Add to Cart, Cart and Checkout use production decorators and ordinary
 commerce v2 / checkout-preferences v1 hydration. No product/customer State seeding
-is required. Payment, Billing, Razorpay, backend submission, orders and Confirmation
-remain unimplemented. Proceed to Payment is always disabled. Do not start Block 13.
+is required. At this baseline Payment navigation remained disabled. The approved
+13.1 contract above supersedes that exclusion; Billing, backend changes and
+Confirmation remain excluded. Stop before 13.2 acceptance work.
 
 ## Production Composition
 
@@ -429,9 +473,9 @@ stock, discounts or USD fallback. Canonical USD BigInt/half-up arithmetic, 18% t
 discounted merchandise excluding shipping and displayed reconciliation are unchanged.
 
 Checkout mounts no coupon input/replacement form. Applied-coupon removal uses State
-and retains stale-result protection. Proceed to Payment is always disabled with an
-explicit accessible availability message. Only the test preview enables Validate
-Checkout, which previews validation and never navigates.
+and retains stale-result protection. In this historical baseline Proceed to Payment
+was disabled and only the preview enabled Validate Checkout. Current 13.1 uses
+guarded handoff, including fixed-lifetime recoverable-draft checks.
 Checkout alone displays canonically zero-cost Shipping as Free when prices are ready,
 and labels tax using authoritative `taxBasisPoints / 100`. The purple Total Payable
 section, calculations and Cart Summary presentation are unchanged.
@@ -481,7 +525,7 @@ Checkout 236/76 after final UI corrections, Forms 44, Contact 161/41, Address 25
 Cart 81 and Summary 203. All seven journeys pass with empty error arrays. Combined
 Checkout records no customer submissions. Four captures (Local/DummyJSON, 390/1280px)
 were inspected: mobile stacks, desktop uses a 2:1 layout, text/controls fit, the
-Summary fallback and singular item count render, and Payment remains disabled.
+Summary fallback and singular item count render. Payment was disabled at that baseline.
 The standalone Address regression also confirms no forbidden requests.
 
 ## Final Manual Review Corrections

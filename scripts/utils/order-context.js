@@ -4,14 +4,15 @@ import createCurrencyService from '../services/currency-service.js';
 import { getDiscoveryPricing, registerCommerceLifecycle } from './product-discovery-context.js';
 import { readCommerceRoute, buildCommerceUrl } from './product-navigation.js';
 import { selectOrder } from '../selectors/order-selectors.js';
-import validateCheckout from '../checkout/validation.js';
+import validateCheckout, { validateCheckoutDetails } from '../checkout/validation.js';
+import createPaymentEntry, { paymentDraftReady } from '../checkout/payment-entry.js';
 import { selectPayment, selectPaymentReview } from '../selectors/payment-selectors.js';
 import { PaymentServiceError } from '../services/payment-service.js';
 
 const contexts = new WeakMap();
 const sectionSelectors = {
   contact: '.contact-information',
-  address: '.delivery-address',
+  address: '.delivery-address:not([data-address-type="billing"])',
   shipping: '.shipping-method',
   summary: '.order-summary',
 };
@@ -54,18 +55,28 @@ export function createOrderContext({
   let paymentRequest;
   let paymentInputs;
   let paymentController;
+  let paymentEntryLoader;
+  let entryRequest;
   const registrations = new Map();
   const checkoutRoute = route.status === 'selected' && route.step === 'checkout';
+  const paymentRoute = route.status === 'selected' && route.implemented && route.step === 'payment';
+  const confirmationRoute = route.status === 'selected' && route.implemented
+    && route.step === 'order-confirmation';
   const calculationAvailable = route.status === 'selected' && (route.implemented || checkoutRoute);
   function authoredSections() {
-    return Object.fromEntries(Object.entries(sectionSelectors).map(([role, selector]) => [
+    const selectors = paymentRoute
+      ? { billing: '.delivery-address[data-address-type="billing"]' } : sectionSelectors;
+    return Object.fromEntries(Object.entries(selectors).map(([role, selector]) => [
       role, [...(lifecycle?.querySelectorAll(`main ${selector}`) ?? [])],
     ]));
   }
   function validationInputs(app, price) {
     return [app.checkoutDetails.contact, app.checkoutDetails.deliveryAddress,
+      app.checkoutDetails.billingAddress, app.checkoutDetails.billingSameAsDelivery,
+      state.getDeliveryAddressSchema('billing'),
       state.getContactSchema(), state.getDeliveryAddressSchema(), app.cart, app.products,
-      app.catalogueRefresh, app.commercePersistence, app.checkout, price,
+      app.catalogueRefresh, app.commercePersistence, app.checkout, app.checkoutDraft, price,
+      paymentEntryLoader?.getStatus(),
       ...Object.entries(authoredSections()).flatMap(([role, elements]) => [
         role, elements.length, ...elements.flatMap((element) => [
           element, registrations.get(element), registrations.get(element)?.status,
@@ -87,13 +98,33 @@ export function createOrderContext({
   }
   function getSnapshot() {
     const app = state.getState();
-    if (!calculationAvailable) {
+    if (!calculationAvailable || confirmationRoute) {
       return Object.freeze({
-        route, appState: app, pricing: null, order: null,
+        route,
+        appState: app,
+        pricing: null,
+        order: null,
+        ...(app.payment ? { payment: selectPayment(app.payment, route.source, Date.now()) } : {}),
       });
     }
     const price = pricing.getSnapshot();
     const order = selectOrder(app, price, app.checkout, currencyService);
+    const details = paymentRoute ? validateCheckoutDetails({
+      billingRequired: true,
+      billingSchema: state.getDeliveryAddressSchema('billing'),
+      billingValues: app.checkoutDetails.billingSameAsDelivery
+        ? app.checkoutDetails.deliveryAddress : app.checkoutDetails.billingAddress,
+      contactSchema: state.getContactSchema(),
+      addressSchema: state.getDeliveryAddressSchema(),
+      contactValues: app.checkoutDetails.contact,
+      addressValues: app.checkoutDetails.deliveryAddress,
+      shippingMethodId: app.checkout.shippingMethodId,
+      order,
+      couponStatus: app.checkout.coupon.status,
+    }) : null;
+    const paymentReady = !!details?.valid && paymentEntryLoader?.getStatus() === 'ready'
+      && sectionStatuses(authoredSections()).billing === 'ready'
+      && paymentDraftReady(state, Date.now(), true);
     return Object.freeze({
       route,
       appState: app,
@@ -101,7 +132,16 @@ export function createOrderContext({
       order,
       checking,
       navigationMessage,
-      cartCompleted: checkoutRoute && order.canProceed,
+      cartCompleted: (checkoutRoute || paymentRoute) && order.canProceed,
+      checkoutCompleted: paymentReady,
+      ...((checkoutRoute || paymentRoute) ? {
+        paymentEntry: {
+          status: paymentEntryLoader?.getStatus() ?? 'idle',
+          ready: paymentReady,
+          details,
+          draftReady: paymentDraftReady(state, Date.now(), paymentRoute),
+        },
+      } : {}),
       ...(app.payment ? { payment: selectPayment(app.payment, route.source, Date.now()) } : {}),
       ...(checkoutRoute ? {
         checkout: validateCheckout({
@@ -123,10 +163,13 @@ export function createOrderContext({
   function update() {
     if (!active) return;
     let app = state.getState();
-    if (app.status === 'ready') { state.initializeCheckoutPreferences(); app = state.getState(); }
-    const price = pricing.getSnapshot();
-    const sections = checkoutRoute ? authoredSections() : {};
+    if (!confirmationRoute && app.status === 'ready') {
+      state.initializeCheckoutPreferences(); app = state.getState();
+    }
+    const price = confirmationRoute ? null : pricing.getSnapshot();
+    const sections = checkoutRoute || paymentRoute ? authoredSections() : {};
     const inputs = [app, price, attempted, validatedInputs, checking, navigationMessage,
+      paymentEntryLoader?.getStatus(),
       ...(checkoutRoute ? [state.getContactSchema(), state.getDeliveryAddressSchema()] : []),
       ...Object.entries(sections).flatMap(([role, elements]) => [
         role, elements.length, ...elements.flatMap((element) => [
@@ -139,18 +182,40 @@ export function createOrderContext({
     previousInputs = inputs;
     snapshot = getSnapshot();
     [...listeners].forEach((listener) => {
-      try { return listener(snapshot); } catch { return undefined; }
+      try { return listener(snapshot); } catch (error) {
+        console.warn('[Payment Debug] Reactive listener caught exception', {
+          code: typeof error.code === 'string' && /^[A-Z][A-Z0-9_]{0,60}$/.test(error.code)
+            ? error.code : 'UNCLASSIFIED',
+          typeError: error instanceof TypeError,
+          paymentRoute,
+        });
+        return undefined;
+      }
     });
+  }
+  function preparePaymentEntry() {
+    if (!active || !paymentRoute || !lifecycle?.documentElement) {
+      return Promise.reject(new PaymentServiceError('CHECKOUT_INVALID'));
+    }
+    if (entryRequest) return entryRequest;
+    paymentEntryLoader ??= createPaymentEntry({ state, document: lifecycle, source: route.source });
+    entryRequest = paymentEntryLoader.load().then(() => {
+      update();
+      return getSnapshot().paymentEntry;
+    }).finally(() => { entryRequest = null; update(); });
+    update();
+    return entryRequest;
   }
   function resume(event) {
     const returning = event.type === 'pageshow' ? event.persisted : lifecycle.visibilityState === 'visible';
     if (!returning) return;
     if (state.getState().status === 'ready') state.initializeCheckoutPreferences(true);
-    if (checkoutRoute) {
+    if (checkoutRoute || paymentRoute) {
       state.initializeCheckoutDraft();
       state.resumeCommerce();
       state.refreshProducts().catch(() => {});
     }
+    if (paymentRoute) preparePaymentEntry().catch(() => {});
     if (paymentActive) {
       paymentInputs = null;
       state.invalidatePaymentReview();
@@ -167,27 +232,30 @@ export function createOrderContext({
     listeners.add(notify);
     if (!active) {
       active = true;
-      if (checkoutRoute) state.initializeCheckoutDraft?.();
-      offPricing = pricing.subscribe(update);
+      if (checkoutRoute || paymentRoute) state.initializeCheckoutDraft?.();
+      if (!confirmationRoute) offPricing = pricing.subscribe(update);
       offState = state.subscribe(update);
-      if (calculationAvailable) {
+      if (calculationAvailable && !confirmationRoute) {
         if (lifecycle) {
-          if (!checkoutRoute) offLifecycle = registerCommerceLifecycle(lifecycle);
+          if (!checkoutRoute && !paymentRoute) offLifecycle = registerCommerceLifecycle(lifecycle);
           else {
             lifecycle.addEventListener('visibilitychange', resume);
-            observer = new lifecycle.defaultView.MutationObserver((records) => {
-              const nodes = records.flatMap(({ addedNodes, removedNodes }) => [
-                ...addedNodes, ...removedNodes,
-              ]);
-              const structural = nodes.some((node) => node.nodeType === 1
+            if (checkoutRoute || paymentRoute) {
+              observer = new lifecycle.defaultView.MutationObserver((records) => {
+                const nodes = records.flatMap(({ addedNodes, removedNodes }) => [
+                  ...addedNodes, ...removedNodes,
+                ]);
+                const structural = nodes.some((node) => node.nodeType === 1
                 && (node.matches(requiredSelector) || node.querySelector(requiredSelector)));
-              if (structural) update();
-            });
-            observer.observe(lifecycle.body, { childList: true, subtree: true });
+                if (structural) update();
+              });
+            }
+            observer?.observe(lifecycle.body, { childList: true, subtree: true });
           }
           lifecycle.defaultView.addEventListener('pageshow', resume);
         }
-        state.refreshProducts().catch(() => {});
+        if (!confirmationRoute) state.refreshProducts().catch(() => {});
+        if (paymentRoute) preparePaymentEntry().catch(() => {});
       }
     }
     update();
@@ -204,6 +272,8 @@ export function createOrderContext({
       paymentActive = false;
       paymentInputs = null;
       paymentController?.abort();
+      paymentEntryLoader?.dispose();
+      paymentEntryLoader = null;
       offState?.();
       offPricing?.();
       offLifecycle?.();
@@ -214,7 +284,8 @@ export function createOrderContext({
     };
   }
   function registerSection(element, role, handlers = {}) {
-    if (!checkoutRoute || !element.closest('main')) return { update() {}, dispose() {} };
+    if ((!checkoutRoute && !(paymentRoute && role === 'billing'))
+      || !element.closest('main')) return { update() {}, dispose() {} };
     const entry = { role, status: 'loading', handlers };
     registrations.set(element, entry);
     update();
@@ -335,23 +406,120 @@ export function createOrderContext({
     navigationRequest = checkCart().finally(() => { navigationRequest = null; });
     return navigationRequest;
   }
+  async function checkCheckout() {
+    if (!active || !checkoutRoute || !attemptValidation()?.validationReady) return false;
+    checking = true;
+    navigationMessage = 'Checking checkout details...';
+    update();
+    const before = reviewedOrder(getSnapshot());
+    try {
+      state.initializeCheckoutDraft();
+      await state.refreshProducts();
+      pricing.refresh?.();
+      const { coupon } = state.getState().checkout;
+      if (coupon.code && ['idle', 'pending'].includes(coupon.status)) await state.applyCoupon(coupon.code);
+      await settledChecks();
+      const current = resolveCommerceRoute(lifecycle);
+      if (!active || current.status !== 'selected' || current.source !== route.source
+        || current.step !== 'checkout' || !attemptValidation()?.validationReady) return false;
+      if (!paymentDraftReady(state)) {
+        navigationMessage = 'Save valid checkout details before leaving. Additional required fields must support approved draft recovery.';
+        return false;
+      }
+      if (before !== reviewedOrder(getSnapshot())) {
+        navigationMessage = 'Prices updated. Review your order before continuing to Payment.';
+        return false;
+      }
+      lifecycle.defaultView.location.assign(buildCommerceUrl('payment', route.source));
+      return true;
+    } catch {
+      navigationMessage = 'Checkout could not be verified. Your details remain here; please retry.';
+      return false;
+    } finally { checking = false; update(); }
+  }
+  function proceedToPayment() {
+    if (navigationRequest) return navigationRequest;
+    navigationRequest = checkCheckout().finally(() => { navigationRequest = null; });
+    return navigationRequest;
+  }
   function requirePayment() {
-    if (!active || !checkoutRoute) throw new PaymentServiceError('PAYMENT_DISABLED');
+    if (!active || (!checkoutRoute && !paymentRoute)) {
+      console.warn('[Payment Debug] Payment guard rejected', {
+        code: 'PAYMENT_DISABLED', active, checkoutRoute, paymentRoute,
+      });
+      throw new PaymentServiceError('PAYMENT_DISABLED');
+    }
     if (lifecycle?.documentElement) {
       const current = resolveCommerceRoute(lifecycle);
-      if (current.status !== 'selected' || current.source !== route.source || current.step !== 'checkout') {
+      if (current.status !== 'selected' || current.source !== route.source || current.step !== route.step) {
+        console.warn('[Payment Debug] Payment guard rejected', { code: 'SOURCE_MISMATCH' });
         throw new PaymentServiceError('SOURCE_MISMATCH');
       }
     }
   }
   function initializePayment(service) {
+    console.warn('[Payment Debug] Session recovery start');
     requirePayment();
     paymentController ??= new AbortController();
     if (paymentController.signal.aborted) paymentController = new AbortController();
     paymentActive = true;
     paymentInputs = null;
     state.invalidatePaymentReview();
-    return state.initializePayment(service);
+    return state.initializePayment(service).then((result) => {
+      const { payment } = state.getState();
+      console.warn('[Payment Debug] Session recovery result', {
+        status: payment.session.status,
+        hasActiveCheckout: !!payment.activeCheckoutId,
+        recoveryRequired: !!payment.recoveryRequired,
+      });
+      return result;
+    }).catch((error) => {
+      console.warn('[Payment Debug] Session recovery failed', {
+        code: typeof error.code === 'string' && /^[A-Z][A-Z0-9_]{0,60}$/.test(error.code)
+          ? error.code : 'UNCLASSIFIED',
+      });
+      throw error;
+    });
+  }
+  function logPaymentValidation(stage) {
+    const current = getSnapshot();
+    const details = current.paymentEntry?.details;
+    const contactInvalid = !details || !!Object.keys(details.errors.contact).length;
+    const addressInvalid = !details || !!Object.keys(details.errors.address).length;
+    const shippingInvalid = !details || !!Object.keys(details.errors.shipping).length;
+    const reasons = [
+      ...(!state.getContactSchema() ? ['CONTACT_CONFIGURATION_UNAVAILABLE'] : []),
+      ...(!state.getDeliveryAddressSchema() ? ['ADDRESS_CONFIGURATION_UNAVAILABLE'] : []),
+      ...(contactInvalid ? ['CONTACT_INVALID'] : []),
+      ...(addressInvalid ? ['DELIVERY_ADDRESS_INVALID'] : []),
+      ...(shippingInvalid ? ['SHIPPING_INVALID'] : []),
+      ...(!current.appState.cart.length ? ['CART_EMPTY'] : []),
+      ...(!current.order?.merchandiseEligible ? ['CART_INELIGIBLE'] : []),
+      ...(!current.order?.calculationValid ? ['PRICING_UNAVAILABLE'] : []),
+      ...(!current.order?.persistenceReady ? ['SELECTIONS_NOT_SAVED'] : []),
+      ...(current.appState.checkout.coupon.status === 'pending' ? ['COUPON_PENDING'] : []),
+      ...(!current.paymentEntry?.draftReady ? ['DRAFT_NOT_READY'] : []),
+    ];
+    console.warn('[Payment Debug] Checkout validation result', {
+      stage,
+      ready: !!current.paymentEntry?.ready,
+      valid: !!details?.valid,
+      contactValid: !contactInvalid,
+      deliveryAddressValid: !addressInvalid,
+      shippingValid: !shippingInvalid,
+      cartEligible: !!current.order?.merchandiseEligible,
+      calculationValid: !!current.order?.calculationValid,
+      persistenceReady: !!current.order?.persistenceReady,
+      reasons,
+    });
+  }
+  function revealBillingErrors() {
+    if (!paymentRoute || state.getState().checkoutDetails.billingSameAsDelivery) return;
+    const errors = getSnapshot().paymentEntry.details.errors.billing;
+    const elements = authoredSections().billing;
+    elements.forEach((element) => registrations.get(element)?.handlers.reveal?.(errors));
+    if (!Object.keys(errors).length) return;
+    elements.some((element) => registrations.get(element)?.handlers.focus?.(errors));
   }
   function paymentReview() {
     const current = getSnapshot();
@@ -364,22 +532,51 @@ export function createOrderContext({
     );
   }
   async function prepareReview() {
+    console.warn('[Payment Debug] Review preparation entered');
     requirePayment();
-    if (!paymentActive) throw new PaymentServiceError('SESSION_REQUIRED');
+    const before = reviewedOrder(getSnapshot());
     paymentInputs = null;
     state.invalidatePaymentReview();
-    if (!attemptValidation()?.validationReady) throw new PaymentServiceError('CHECKOUT_INVALID');
-    const before = reviewedOrder(getSnapshot());
+    console.warn('[Payment Debug] Local checkout validation start');
+    if (paymentRoute) await preparePaymentEntry();
+    logPaymentValidation('before-session');
+    if (!(paymentRoute ? getSnapshot().paymentEntry.ready : attemptValidation()?.validationReady)
+      && pricing.getSnapshot().status !== 'error') {
+      console.warn('[Payment Debug] Review stopped before session', { code: 'CHECKOUT_INVALID' });
+      revealBillingErrors();
+      throw new PaymentServiceError('CHECKOUT_INVALID');
+    }
+    await initializePayment();
+    console.warn('[Payment Debug] Product refresh start');
     await state.refreshProducts();
-    pricing.refresh?.();
+    console.warn('[Payment Debug] Product refresh completed; fresh pricing start');
+    pricing.refresh?.({ refreshRates: true });
     const { coupon } = state.getState().checkout;
     if (coupon.code && ['idle', 'pending'].includes(coupon.status)) await state.applyCoupon(coupon.code);
     await settledChecks();
+    console.warn('[Payment Debug] Fresh pricing result', {
+      status: pricing.getSnapshot().status,
+      couponPending: state.getState().checkout.coupon.status === 'pending',
+    });
     requirePayment();
-    if (!attemptValidation()?.validationReady) throw new PaymentServiceError('CHECKOUT_INVALID');
-    if (before !== reviewedOrder(getSnapshot())) throw new PaymentServiceError('REVIEW_REQUIRED');
+    if (pricing.getSnapshot().status !== 'ready') {
+      console.warn('[Payment Debug] Review stopped after pricing', { code: 'FX_REFRESH_FAILED' });
+      throw new PaymentServiceError('FX_REFRESH_FAILED');
+    }
+    state.initializeCheckoutDraft();
+    if (!state.associateCheckoutDraft(state.getState().payment.activeCheckoutId)) {
+      throw new PaymentServiceError('CHECKOUT_INVALID');
+    }
+    logPaymentValidation('after-fresh-pricing');
+    if (!(paymentRoute ? getSnapshot().paymentEntry.ready : attemptValidation()?.validationReady)) {
+      console.warn('[Payment Debug] Review stopped after validation', { code: 'CHECKOUT_INVALID' });
+      revealBillingErrors();
+      throw new PaymentServiceError('CHECKOUT_INVALID');
+    }
+    const pricesChanged = before !== reviewedOrder(getSnapshot());
     const app = state.getState();
     const inputs = validationInputs(app, pricing.getSnapshot());
+    console.warn('[Payment Debug] Backend quote request start');
     await state.executePayment('quote', {
       checkoutId: app.payment.activeCheckoutId,
       source: route.source,
@@ -387,11 +584,18 @@ export function createOrderContext({
       shippingMethodId: app.checkout.shippingMethodId,
       couponCode: app.checkout.appliedCoupon?.definition.code ?? null,
     }, { signal: paymentController.signal });
+    console.warn('[Payment Debug] Backend quote request completed');
     requirePayment();
     if (!sameInputs(inputs, validationInputs(state.getState(), pricing.getSnapshot()))) {
+      console.warn('[Payment Debug] Quote reconciliation stopped: inputs changed', {
+        code: 'REVIEW_REQUIRED',
+      });
       throw new PaymentServiceError('REVIEW_REQUIRED');
     }
     const review = paymentReview();
+    console.warn('[Payment Debug] Backend quote reconciliation result', {
+      matches: review.matches, reason: review.reason,
+    });
     if (!review.matches) throw new PaymentServiceError(review.reason);
     paymentInputs = inputs;
     state.reviewPaymentQuote(JSON.stringify({
@@ -400,11 +604,21 @@ export function createOrderContext({
       shippingMethodId: app.checkout.shippingMethodId,
       couponCode: app.checkout.appliedCoupon?.definition.code ?? null,
     }));
-    return review;
+    return { ...review, pricesChanged };
   }
   function preparePaymentReview() {
-    if (paymentRequest) return paymentRequest;
-    paymentRequest = prepareReview().finally(() => { paymentRequest = null; });
+    if (paymentRequest) {
+      console.warn('[Payment Debug] Review early return: existing preparation in flight');
+      return paymentRequest;
+    }
+    paymentRequest = prepareReview().catch((error) => {
+      console.warn('[Payment Debug] Review preparation caught exception', {
+        code: typeof error.code === 'string' && /^[A-Z][A-Z0-9_]{0,60}$/.test(error.code)
+          ? error.code : 'UNCLASSIFIED',
+        typeError: error instanceof TypeError,
+      });
+      throw error;
+    }).finally(() => { paymentRequest = null; });
     return paymentRequest;
   }
   function acceptPaymentReview(quoteId) {
@@ -413,16 +627,40 @@ export function createOrderContext({
     const { review } = app.payment;
     if (!review || quoteId !== review.quoteId || !paymentReview().matches
       || !sameInputs(paymentInputs, validationInputs(app, pricing.getSnapshot()))
-      || !getSnapshot().checkout.validationReady) {
+      || !(paymentRoute ? getSnapshot().paymentEntry.ready
+        : getSnapshot().checkout.validationReady)) {
       state.invalidatePaymentReview();
       throw new PaymentServiceError('REVIEW_REQUIRED');
     }
     return state.reviewPaymentQuote(review.fingerprint, true);
   }
+  async function replacePaymentCheckout({ acknowledged, operationId }) {
+    requirePayment();
+    const current = getSnapshot();
+    const app = current.appState;
+    const previous = app.payment.checkouts[app.payment.activeCheckoutId];
+    if (acknowledged !== true || !previous?.replacementAvailable || previous.paymentBlocked
+      || !current.paymentEntry?.ready || !paymentReview().matches
+      || !sameInputs(paymentInputs, validationInputs(app, pricing.getSnapshot()))) {
+      throw new PaymentServiceError('REPLACEMENT_BLOCKED');
+    }
+    await state.executePayment('createCheckout', {
+      previousCheckoutId: previous.checkoutId,
+      replacement: {
+        quoteId: app.payment.quote.quoteId,
+        expectedMoney: app.payment.quote.money,
+        expectedVersion: previous.version,
+        acknowledged: true,
+      },
+    }, { operationId, signal: paymentController.signal });
+    paymentInputs = null;
+    await preparePaymentReview();
+  }
   function executePayment(operation, input, options = {}) {
     requirePayment();
     if (!paymentActive) return Promise.reject(new PaymentServiceError('SESSION_REQUIRED'));
-    if (['createAttempt', 'resumeAttempt', 'createCheckout'].includes(operation)
+    if ((['createAttempt', 'resumeAttempt'].includes(operation)
+      || (operation === 'createCheckout' && !input.replacement))
       && selectPayment(state.getState().payment, route.source, Date.now()).otherSourceUnresolved) {
       return Promise.reject(new PaymentServiceError('RECOVERY_REQUIRED'));
     }
@@ -441,16 +679,54 @@ export function createOrderContext({
     const signal = options.signal ?? paymentController.signal;
     return state.executePayment(operation, input, { ...options, signal });
   }
+  async function completePaymentOrder(checkoutId, attemptId) {
+    requirePayment();
+    const app = state.getState();
+    const attempt = app.payment.attempts[attemptId];
+    if (app.payment.activeCheckoutId !== checkoutId || !attempt
+      || attempt.checkoutId !== checkoutId || attempt.successfulAttemptId !== attemptId
+      || attempt.status !== 'Successful'
+      || (attempt.kind === 'razorpay-test'
+        ? !attempt.paymentVerified || attempt.providerOrderStatus !== 'paid'
+        : attempt.paymentVerified || attempt.provider !== null
+          || !['card-simulated', 'upi-simulated', 'cod-simulated'].includes(attempt.kind))) {
+      throw new PaymentServiceError('PAYMENT_BLOCKED');
+    }
+    await state.executePayment('getCheckout', { checkoutId });
+    let checkout = state.getState().payment.checkouts[checkoutId];
+    if (checkout?.lifecycle === 'completed') return checkout;
+    if (!checkout || checkout.lifecycle !== 'open' || !checkout.canComplete
+      || !checkout.attemptIds.includes(attemptId)) throw new PaymentServiceError('PAYMENT_BLOCKED');
+    await state.executePayment('completeCheckout', { checkoutId });
+    checkout = state.getState().payment.checkouts[checkoutId];
+    if (checkout?.lifecycle !== 'completed') throw new PaymentServiceError('PAYMENT_BLOCKED');
+    return checkout;
+  }
+  async function loadCompletedOrder(checkoutId) {
+    if (!confirmationRoute || route.checkoutId !== checkoutId) {
+      throw new PaymentServiceError('CHECKOUT_INVALID');
+    }
+    state.initializeCheckoutDraft();
+    await state.initializePayment();
+    await state.executePayment('getCheckout', { checkoutId });
+    return state.getState().payment.checkouts[checkoutId] ?? null;
+  }
   return {
     subscribe,
     getSnapshot,
     registerSection,
     attemptValidation,
     proceedToCheckout,
+    proceedToPayment,
+    preparePaymentEntry,
     initializePayment,
     preparePaymentReview,
     acceptPaymentReview,
+    replacePaymentCheckout,
+    invalidatePaymentReview() { paymentInputs = null; return state.invalidatePaymentReview(); },
     executePayment,
+    completePaymentOrder,
+    loadCompletedOrder,
   };
 }
 
@@ -466,6 +742,8 @@ export default function getOrderContext(doc = document) {
 export function registerCheckoutSection(element, role, handlers) {
   const doc = element.ownerDocument;
   const route = readCommerceRoute(doc.location.href, readProductSource(doc));
-  if (route.status !== 'selected' || route.step !== 'checkout') return { update() {}, dispose() {} };
+  if (route.status !== 'selected' || !['checkout', 'payment'].includes(route.step)) {
+    return { update() {}, dispose() {} };
+  }
   return getOrderContext(doc).registerSection(element, role, handlers);
 }

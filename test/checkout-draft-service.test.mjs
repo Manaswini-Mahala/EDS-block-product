@@ -5,9 +5,11 @@ import createDraftService from '../scripts/services/checkout-draft-service.js';
 import { draftLifetimeMs } from '../scripts/config/checkout.js';
 
 const payload = () => ({
-  version: 1, source: 'local', createdAt: 100, expiresAt: 100 + draftLifetimeMs,
+  version: 3, source: 'local', checkoutId: null,
+  createdAt: 100, expiresAt: 100 + draftLifetimeMs,
   contact: { fieldTypes: { fullName: 'text' }, values: { fullName: 'Incomplete' } },
   deliveryAddress: null,
+  billingAddress: null, billingSameAsDelivery: true,
 });
 function fixture() {
   const entries = new Map();
@@ -48,7 +50,7 @@ test('fixed expiry is not extended by writes and expires at the exact boundary',
 test('unreviewed dynamic fields, wrong types, versions, sources and timestamps never persist', () => {
   const { service, writes } = fixture();
   const invalid = [
-    { ...payload(), version: 2 }, { ...payload(), source: 'dummyjson' },
+    { ...payload(), version: 4 }, { ...payload(), source: 'dummyjson' },
     { ...payload(), createdAt: 101 }, { ...payload(), expiresAt: 200 },
     { ...payload(), total: 1 },
     { ...payload(), contact: { fieldTypes: { secret: 'text' }, values: { secret: 'No' } } },
@@ -61,7 +63,7 @@ test('unreviewed dynamic fields, wrong types, versions, sources and timestamps n
 });
 test('malformed stored drafts are discarded without returning their values', () => {
   const { service, entries } = fixture();
-  const key = 'product-discovery.checkout-draft.v1.local';
+  const key = 'product-discovery.checkout-draft.v3.local';
   ['{', JSON.stringify({ ...payload(), extra: true }), 'x'.repeat(65537)].forEach((raw) => {
     entries.set(key, raw);
     assert.deepEqual(service.read('local'), { status: 'invalid-data', data: null });
@@ -73,4 +75,27 @@ test('storage denial is nonthrowing and diagnostics contain no customer values',
   assert.deepEqual(service.read('local'), { status: 'storage-error', data: null });
   assert.deepEqual(service.write('local', payload()), { status: 'storage-error' });
   assert.deepEqual(service.clear('local'), { status: 'storage-error' });
+});
+
+test('v1 and v2 restore without writes or renewed expiry; v3 takes precedence', () => {
+  const { service, entries, writes } = fixture();
+  const legacy = { ...payload(), version: 1 };
+  delete legacy.checkoutId;
+  delete legacy.billingAddress;
+  delete legacy.billingSameAsDelivery;
+  entries.set('product-discovery.checkout-draft.v1.local', JSON.stringify(legacy));
+  assert.deepEqual(service.read('local').data, payload());
+  assert.equal(writes(), 0);
+  const versionTwo = { ...payload(), version: 2 };
+  delete versionTwo.checkoutId;
+  entries.delete('product-discovery.checkout-draft.v1.local');
+  entries.set('product-discovery.checkout-draft.v2.local', JSON.stringify(versionTwo));
+  assert.deepEqual(service.read('local').data, { ...payload(), billingSameAsDelivery: true });
+  const current = { ...payload(), checkoutId: 'checkout_123', billingSameAsDelivery: false };
+  assert.equal(service.write('local', current).status, 'success');
+  assert.deepEqual(service.read('local').data, current);
+  assert.equal(current.expiresAt, payload().expiresAt);
+  entries.set('product-discovery.checkout-draft.v3.local', '{');
+  assert.equal(service.read('local').status, 'invalid-data');
+  assert.equal(entries.size, 0);
 });

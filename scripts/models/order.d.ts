@@ -7,12 +7,15 @@ export interface CheckoutDraftBranch {
   readonly values: import('./forms').FormValues;
 }
 export interface CheckoutDraft {
-  readonly version: 1;
+  readonly version: 3;
   readonly source: ProductSource;
+  readonly checkoutId: string | null;
   readonly createdAt: number;
   readonly expiresAt: number;
   readonly contact: CheckoutDraftBranch | null;
   readonly deliveryAddress: CheckoutDraftBranch | null;
+  readonly billingAddress: CheckoutDraftBranch | null;
+  readonly billingSameAsDelivery: boolean;
 }
 export type ShippingIcon = 'truck' | 'zap' | 'clock';
 export interface ShippingPresentation {
@@ -100,6 +103,9 @@ export interface CheckoutSectionResult {
   readonly errors: import('./forms').FormErrors;
 }
 export interface CheckoutValidationInput {
+  readonly billingRequired?: boolean;
+  readonly billingSchema?: import('./forms').FormSchema | null;
+  readonly billingValues?: import('./forms').FormValues;
   readonly contactSchema: import('./forms').FormSchema | null;
   readonly addressSchema: import('./forms').FormSchema | null;
   readonly contactValues: import('./forms').FormValues;
@@ -117,15 +123,46 @@ export interface CheckoutValidationResult {
   readonly navigationAllowed: false;
 }
 
+export type CheckoutDetailsInput = Omit<CheckoutValidationInput, 'sections'>;
+export interface CheckoutDetailsResult {
+  readonly errors: Readonly<Record<'contact' | 'address' | 'shipping' | 'billing', import('./forms').FormErrors>>;
+  readonly reasons: readonly string[];
+  readonly valid: boolean;
+}
+
+export interface PaymentEntryState {
+  getState(): Pick<import('./product-discovery').ProductDiscoveryState, 'checkoutDraft' | 'checkoutDetails'>;
+  getContactSchema(): import('./forms').FormSchema | null;
+  getDeliveryAddressSchema(type?: 'delivery' | 'billing'): import('./forms').FormSchema | null;
+  initializeCheckoutDraft(): unknown;
+  initializeContactDetails(schema: import('./forms').FormSchema, owner: symbol): unknown;
+  initializeDeliveryAddressDetails(schema: import('./forms').FormSchema, owner: symbol): unknown;
+  releaseContactDetails(owner: symbol): void;
+  releaseDeliveryAddressDetails(owner: symbol): void;
+}
+export interface PaymentEntryOptions {
+  readonly state: PaymentEntryState;
+  readonly document: Document;
+  readonly source: ProductSource;
+  readonly fetchImpl?: typeof fetch;
+  readonly loadFields?: typeof import('../forms/loader').default;
+  readonly loadShipping?: typeof import('../config/shipping-presentation').default;
+}
+
 export interface CompletedOrderLine {
   readonly productId: string;
   readonly name: string;
+  readonly image?: string | null;
   readonly quantity: number;
   readonly unitPrice: Money;
   readonly lineTotal: Money;
 }
 
+export type CompletedOrderPaymentMethod = 'razorpay-test' | 'card-simulated' | 'upi-simulated' | 'cod-simulated';
+
 export interface CompletedOrderSnapshot {
+  readonly checkoutId: string;
+  readonly orderReference: string;
   readonly source: ProductSource;
   readonly completedAt: string;
   readonly lines: readonly CompletedOrderLine[];
@@ -133,4 +170,6 @@ export interface CompletedOrderSnapshot {
   readonly displayedTotals: OrderTotals;
   readonly shippingMethodId: ShippingMethodId;
   readonly couponCode: string | null;
+  readonly paymentMethod: CompletedOrderPaymentMethod;
+  readonly paymentVerified: boolean;
 }

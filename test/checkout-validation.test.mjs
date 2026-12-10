@@ -1,7 +1,7 @@
 /* eslint-env node */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import validateCheckout from '../scripts/checkout/validation.js';
+import validateCheckout, { validateCheckoutDetails } from '../scripts/checkout/validation.js';
 import { prepareContactSchema } from '../scripts/checkout/contact.js';
 import { prepareAddressSchema } from '../scripts/checkout/address.js';
 import { normalizeConfigurationDocuments } from '../scripts/forms/loader.js';
@@ -94,4 +94,24 @@ test('commerce, pricing, coupon and persistence readiness fail independently', (
   assert.equal(validateCheckout({ ...input(), order: null }).validationReady, false);
   assert.equal(validateCheckout({ ...input(), couponStatus: 'pending' }).validationReady, false);
   assert.equal(validateCheckout({ ...input(), couponStatus: 'invalid' }).validationReady, true);
+});
+
+test('headless business validation needs real schemas and values, not mounted sections', () => {
+  const source = input();
+  delete source.sections;
+  assert.equal(validateCheckoutDetails(source).valid, true);
+  assert.equal(validateCheckoutDetails({ ...source, contactSchema: null }).valid, false);
+  source.addressValues.landmark = '';
+  assert(validateCheckoutDetails(source).errors.address.landmark);
+  assert.equal(validateCheckoutDetails(source).valid, false);
+});
+
+test('billing reuses address validation only when required and validates the effective values', () => {
+  const source = { ...input(), billingRequired: true, billingSchema: addressSchema, billingValues: {} };
+  assert.equal(validateCheckoutDetails(source).valid, false);
+  assert(validateCheckoutDetails(source).errors.billing.addressLine1);
+  source.billingValues = source.addressValues;
+  assert.equal(validateCheckoutDetails(source).valid, true);
+  assert.equal(validateCheckoutDetails({ ...source, billingSchema: null }).valid, false);
+  assert.equal(validateCheckoutDetails({ ...source, billingRequired: false, billingValues: {} }).valid, true);
 });

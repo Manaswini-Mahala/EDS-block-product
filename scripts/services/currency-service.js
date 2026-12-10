@@ -70,7 +70,8 @@ function roundedMinorUnits(amount, rate, fractionDigits) {
 
 /**
  * @param {object} [options]
- * @param {{ loadRates: () => Promise<readonly ExchangeRate[]> }} [options.rateCache]
+ * @param {{ loadRates: (options?: {refresh?: boolean}) =>
+ * Promise<readonly ExchangeRate[]> }} [options.rateCache]
  * @param {() => number} [options.now]
  * @returns {import('../models/services').CurrencyServiceContract}
  */
@@ -99,19 +100,24 @@ export default function createCurrencyService({
     });
   }
 
-  /** @param {CurrencyCode} base @param {CurrencyCode} target @returns {Promise<ExchangeRate>} */
-  async function getRate(base, target) {
+  /** @param {CurrencyCode} base @param {CurrencyCode} target
+   * @param {{refresh?: boolean}} [options] @returns {Promise<ExchangeRate>} */
+  async function getRate(base, target, { refresh = false } = {}) {
     definitionFor(base);
     definitionFor(target);
     if (base !== currencyConfig.canonicalCurrency) invalid('non-USD base');
     if (target === currencyConfig.canonicalCurrency) return identityQuote();
     try {
-      const rates = await rateCache.loadRates();
+      const rates = await rateCache.loadRates({ refresh });
       const quote = rates.find((entry) => entry?.base === base && entry.target === target);
-      if (!quote) return identityQuote();
+      if (!quote) {
+        if (refresh) invalid('requested rate unavailable');
+        return identityQuote();
+      }
       validateQuote(quote, readTime());
       return Object.freeze({ ...quote });
-    } catch {
+    } catch (error) {
+      if (refresh) throw error;
       return identityQuote();
     }
   }

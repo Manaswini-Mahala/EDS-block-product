@@ -51,9 +51,13 @@ const server = createServer(async (request, response) => {
     }
     const cart = pathname === '/cart' || pathname === '/local/cart';
     const checkout = pathname === '/checkout' || pathname === '/local/checkout';
+    const payment = pathname === '/payment' || pathname === '/local/payment';
+    const confirmation = pathname === '/order-confirmation' || pathname === '/local/order-confirmation';
     let file = resolve(root, `.${pathname}`);
     if (cart) file = resolve(root, production ? 'test/cart-page.html' : 'test/order-summary.html');
     if (checkout) file = resolve(root, production ? 'test/checkout-page.html' : 'test/checkout-integration.html');
+    if (payment) file = resolve(root, 'test/payment-page.html');
+    if (confirmation) file = resolve(root, 'test/order-confirmation.html');
     if (production && ['/', '/local', '/local/'].includes(pathname)) {
       file = resolve(root, 'test/pdp-journey-listing.html');
     }
@@ -74,7 +78,9 @@ const server = createServer(async (request, response) => {
     if (production && (pathname === '/' || (pathname === '/product' && url.searchParams.get('source') === 'dummyjson'))) {
       data = Buffer.from(data.toString().replace('content="local"', 'content="dummyjson"'));
     }
-    if ((cart && pathname === '/local/cart') || (checkout && pathname === '/local/checkout')) {
+    if ((cart && pathname === '/local/cart') || (checkout && pathname === '/local/checkout')
+      || (payment && pathname === '/local/payment')
+      || (confirmation && pathname === '/local/order-confirmation')) {
       data = Buffer.from(data.toString().replace('content="dummyjson"', 'content="local"'));
     }
     response.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream');
