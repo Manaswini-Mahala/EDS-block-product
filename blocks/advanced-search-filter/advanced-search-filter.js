@@ -494,8 +494,19 @@ export default function decorate(block) {
   function responsivePanel() {
     if (desktop.matches) closePanel();
     else closeOptions();
-    if (desktop.matches) panel.append(applied);
-    else block.insertBefore(applied, opener);
+    if (desktop.matches) {
+      panel.append(applied);
+      applied.removeAttribute('inert');
+      [...applied.querySelectorAll('button')].forEach((control) => {
+        control.removeAttribute('tabindex');
+      });
+    } else {
+      block.insertBefore(applied, opener);
+      applied.setAttribute('inert', '');
+      [...applied.querySelectorAll('button')].forEach((control) => {
+        control.tabIndex = -1;
+      });
+    }
     panel.open = desktop.matches;
     opener.hidden = desktop.matches || Boolean(pairedListing);
     presentOptions();
@@ -575,6 +586,7 @@ export default function decorate(block) {
       button.setAttribute('aria-label', `Remove ${text}`);
       button.title = `Remove ${text}`;
       button.disabled = Boolean(warning);
+      button.tabIndex = desktop.matches ? 0 : -1;
     });
     const keys = items.map(([key]) => key);
     if (keys.length !== chipKeys.length || keys.some((key, index) => key !== chipKeys[index])) {

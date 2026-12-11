@@ -120,7 +120,7 @@ test('commerce routes require exact explicit source metadata and never claim com
     const confirmation = buildOrderConfirmationUrl(source, 'confirmed-checkout');
     const route = readCommerceRoute(confirmation, { count: 1, value: source }, { source, explicit: true });
     assert.equal(route.step, 'order-confirmation');
-    assert.equal(route.checkoutId, 'confirmed-checkout');
+    assert.equal(route.orderId, 'confirmed-checkout');
     assert.equal(route.implemented, true);
   });
 });
@@ -203,16 +203,14 @@ test('independent and future-route registrations do not enforce Checkout composi
   const handle = context.registerSection({ closest: () => true }, 'contact');
   handle.update('ready'); handle.dispose();
   assert.equal(context.attemptValidation(), null);
-  assert.throws(() => context.initializePayment(), { code: 'PAYMENT_DISABLED' });
-  assert.throws(() => context.executePayment('history', {}), { code: 'PAYMENT_DISABLED' });
+  assert.throws(() => context.submitPayment({}, '11111111-1111-4111-8111-111111111111'),
+    { code: 'PAYMENT_DISABLED' });
 });
 
 test('payment foundation cannot activate from Cart or bypass mounted Checkout validation', async () => {
   const { context } = await cartContext();
-  assert.throws(() => context.initializePayment(), { code: 'PAYMENT_DISABLED' });
   await assert.rejects(context.preparePaymentReview(), { code: 'PAYMENT_DISABLED' });
-  await assert.rejects(context.replacePaymentCheckout({ acknowledged: true, operationId: 'replacement' }),
-    { code: 'PAYMENT_DISABLED' });
+  assert.equal(context.replacePaymentCheckout, undefined);
 });
 
 test('Pay preparation coalesces before rejection and preserves customer state on an invalid route', async () => {

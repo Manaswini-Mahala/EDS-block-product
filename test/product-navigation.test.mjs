@@ -2,15 +2,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-test('Payment and Order Confirmation routes are source-safe and require one checkout ID', () => {
+test('Payment and Order Confirmation routes are source-safe and require one order ID', () => {
   ['local', 'dummyjson'].forEach((source) => {
     const metadata = { count: 1, value: source };
     assert.equal(readCommerceRoute(buildCommerceUrl('payment', source), metadata).implemented, true);
     assert.equal(readCommerceRoute(buildCommerceUrl('order-confirmation', source), metadata).status, 'invalid');
     const confirmation = buildOrderConfirmationUrl(source, 'fictional-checkout_1');
-    assert.equal(readCommerceRoute(confirmation, metadata).checkoutId, 'fictional-checkout_1');
+    assert.equal(readCommerceRoute(confirmation, metadata).orderId, 'fictional-checkout_1');
     assert.equal(readCommerceRoute(confirmation, metadata).implemented, true);
-    assert.equal(readCommerceRoute(`${confirmation}&checkoutId=again`, metadata).status, 'invalid');
+    assert.equal(readCommerceRoute(`${confirmation}&orderId=again`, metadata).status, 'invalid');
     assert.equal(readCommerceRoute(`${confirmation}&other=x`, metadata).status, 'invalid');
   });
 });

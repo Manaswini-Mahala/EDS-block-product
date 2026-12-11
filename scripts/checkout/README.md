@@ -14,37 +14,40 @@ Writes now use `product-discovery.checkout-draft.v3.<source>` with exact envelop
 `{version:3,source,checkoutId,createdAt,expiresAt,contact,deliveryAddress,billingAddress,billingSameAsDelivery}`.
 Address branches share the existing positive ID/type allowlist. Read valid v1/v2 only when
 v3 is absent, defaulting billing to empty/true and checkoutId to null; restoration never
-writes or renews expiry. Payment associates the current checkout ID without adding PII.
+writes or renews expiry. The POC Payment flow associates the current order ID through
+the existing source-scoped draft reference without adding PII.
 Invalid newer drafts cannot fall back to older versions. Clear/expiry removes all versions.
 Retain the fixed 30-minute lifetime,
 schema-aware parent-first restoration, newer-edit protection and storage failure rules.
 No new storage service, localStorage/customer network data or payment payload fields.
 These rules supersede historical v1-only/Billing exclusions below.
 
-The approved 13.1 implementation supersedes historical Payment UI/navigation
-exclusions below. See the [current Payment contract](../../blocks/payment/README.md)
-for exact DA tables/full-page composition, source/schema recovery, hosted Cards,
-shared four-step Progress, APIs, preview/test instructions, limitations and the
-historical 13.1 manifest and current INR-only simulated UPI contract.
-State/Context remain the owners. Recovery does not imply a current Cart binding;
-only an explicitly accepted create/resume response can establish that association.
-Block 13.2 adds `kind:'upi-simulated'` attempts and `getUpiQr({})`, with its validated
-PNG held in memory-only `payment.upiQr`. Order Context is reused unchanged.
-Simulated success is not provider verification but permits eventual POC checkout
-completion. Existing Card/uncertainty protections remain; there are no DA,
-publishing or actual provider operations. Private migration/restart is not performed.
+## Block 13 Simplified POC Payment (Current)
 
-Block 13.3 adds `createAttempt` with `kind:'cod-simulated'` and
-`cod:{contactCheck:'pass'|'fail'}`. Existing contact/mobile and quote checks apply;
-no contact data is submitted. COD acceptance is unpaid and Confirmation-eligible,
-never provider-verified. App State and Order Context need no new APIs or stores.
+Retain the shared App State, Order Context, mounted Checkout/Billing validation,
+catalogue, pricing, currency, shipping, coupons and checkout draft. Pay refreshes
+these shared inputs, compares the current payable Money with the backend calculation,
+and stops for review if the amount changed.
 
-## Block 13.0 Gate 3 Payment Foundation (Historical Baseline)
+Mock mode uses `POST /v1/orders` with a UUID idempotency key,
+`GET /v1/submissions/{submissionId}`, `GET /v1/orders/{orderId}`, and the existing
+fixed non-payable `GET /v1/upi/qr`. Card and both UPI options call the backend's
+configured MockAPI adapter; it sends only `{}`. Card values and UPI IDs never enter
+requests or storage. COD is accepted locally, unpaid, and never sent to MockAPI.
 
-This approved foundation supersedes earlier Block 13 exclusions only for shared
-frontend APIs. Payment navigation and `implementedSteps` remain unchanged. No
-Payment/Billing UI, provider SDK, Card/UPI/COD behavior or Confirmation is provided.
-No backend, database, dependency, authoring or published-content changes are made.
+App State contains only the current submission status and identifiers, its result,
+and transient QR data. Uncertain responses reuse the same submission ID for a status
+check. Processing expires to `unknown` after 30 seconds; prior failed, timed-out, or
+abandoned submissions do not block a new purchase. Completed snapshots are stored in
+the isolated `payments-poc.sqlite`; Confirmation uses `?orderId=...`, loads by ID,
+and subtracts purchased cart quantities once. No customer data enters the order API.
+
+The legacy Gate 3 contract below is historical and inactive for mock mode. Do not
+restore session creation, persisted quote/attempt history, checkout predecessor
+relationships, reconciliation, or Razorpay in the active POC flow. See the
+[Payment block contract](../../blocks/payment/README.md).
+
+## Legacy Block 13.0 Architecture (Historical, Inactive)
 
 ## Ownership And APIs
 
@@ -189,7 +192,7 @@ image fixtures or assertions were changed to suppress them. Investigation or fix
 outside the approved manifest require separate approval. No private backend, provider,
 real order or database was exercised by this verification.
 
-## Exact Gate 3 Manifest
+## Historical Gate 3 Manifest (Inactive)
 
 Created (8), repository-relative:
 `scripts/config/payment.js`, `scripts/models/payment.d.ts`,
@@ -213,9 +216,8 @@ backend/CORS remain outside this implementation and verification.
 This current contract supersedes the historical Block 12.4 exclusions below.
 Listing, PDP, Add to Cart, Cart and Checkout use production decorators and ordinary
 commerce v2 / checkout-preferences v1 hydration. No product/customer State seeding
-is required. At this baseline Payment navigation remained disabled. The approved
-13.1 contract above supersedes that exclusion; Billing, backend changes and
-Confirmation remain excluded. Stop before 13.2 acceptance work.
+is required. The current Block 13 POC contract above adds Payment, Billing validation,
+order persistence and Confirmation without changing the existing checkout composition.
 
 ## Production Composition
 

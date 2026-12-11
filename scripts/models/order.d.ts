@@ -158,10 +158,10 @@ export interface CompletedOrderLine {
   readonly lineTotal: Money;
 }
 
-export type CompletedOrderPaymentMethod = 'razorpay-test' | 'card-simulated' | 'upi-simulated' | 'cod-simulated';
+export type CompletedOrderPaymentMethod = 'card' | 'upi' | 'cod';
 
 export interface CompletedOrderSnapshot {
-  readonly checkoutId: string;
+  readonly orderId: string;
   readonly orderReference: string;
   readonly source: ProductSource;
   readonly completedAt: string;
@@ -171,5 +171,5 @@ export interface CompletedOrderSnapshot {
   readonly shippingMethodId: ShippingMethodId;
   readonly couponCode: string | null;
   readonly paymentMethod: CompletedOrderPaymentMethod;
-  readonly paymentVerified: boolean;
+  readonly outcome: 'simulated' | 'accepted';
 }

@@ -1,5 +1,65 @@
-# Your Project's Title...
-Your project's description...
+# EDS Block Product Application
+
+## Current architecture
+
+This is a vanilla Adobe Edge Delivery Services storefront with reusable blocks under `blocks/`, shared runtime code under `scripts/`, catalogue data under `data/`, and browser/native fixtures under `test/`. The application supports Local JSON and DummyJSON sources, exact source-matched routes, and shared immutable App State.
+
+## Key application areas
+
+- `blocks/`: reusable Header, Product Listing, PDP-related blocks, Shopping Cart, Checkout sections, Checkout Progress, Payment, Order Summary and Order Confirmation.
+- `scripts/state/app-state.js`: commerce, checkout, wishlist, saved-for-later, payment, draft and persisted collection state.
+- `scripts/services/`: catalogue, product pricing, currency, checkout draft, payment transport and persisted-commerce services.
+- `scripts/selectors/`: cart, order, payment, product and pricing projections.
+- `scripts/utils/order-context.js`: shared route, state, pricing, checkout, payment and confirmation orchestration.
+- `scripts/checkout/`: checkout entry, validation and mounted billing/contact/address composition.
+- `data/products.json`: Local catalogue presentation and stock data.
+- `data/product-enrichment.json`: approved enrichment that is API-first for DummyJSON and additive for missing presentation fields.
+
+## Catalogue, pricing and checkout
+
+Local products come from `data/products.json`. DummyJSON uses API-first normalization and approved enrichment. Currency authority is the homepage Product Listing `Currency` row. Canonical totals remain USD; displayed totals are reconciled through the existing Currency and order selectors. The Cart, Checkout, Payment and Order Confirmation journey reuses App State, exact checkout drafts, shipping configuration, coupons and immutable completed-order Money snapshots.
+
+Checkout Progress derives Cart, Checkout, Payment and confirmation completion from validated state, not URL state. Completed circles show an accessible white checkmark and retain existing navigation/connectors. Billing address, independent billing values and delivery address remain part of the checkout draft and expire with the existing 30-minute draft lifetime.
+
+## DA.live authoring
+
+Authors compose the existing page shell and blocks through DA.live. Keep one explicit `custom-meta-key=product-source`/`custom-meta-value=local|dummyjson` metadata pair on source-matched commerce pages. Do not add source overrides in queries or content. Hero, Header and Checkout Progress are composed as normal authored sections. No DA.live content is changed by local implementation work.
+
+## MockAPI payments
+
+Mock mode targets `http://localhost:3002`. Card and UPI use `card-simulated` and `upi-simulated`; COD uses `cod-simulated`. Fictional Card details stay browser-local and are not sent to the backend. UPI QR fetches QuickChart only for `EDS-UPI-DEMO-NOT-PAYABLE`. No real Razorpay checkout or card transfer occurs in mock mode.
+
+## Local startup
+
+```bat
+cd /d C:\Users\mahala\EDS-block\EDS-block-product
+npx.cmd aem up --port 3000
+
+cd /d C:\Users\mahala\EDS-block\EDS-payment-backend
+set PAYMENT_MODE=mock
+set PORT=3002
+set MOCKAPI_BASE_URL=https://api.mockapi.com
+"C:\Program Files\nodejs\node.exe" --env-file="%USERPROFILE%\.eds-payment-private\backend.env" src\server.mjs
+```
+
+The browser preview may use `node test/order-summary-preview.mjs 4191 --production`.
+
+## Verification
+
+- Frontend native suite: `node --experimental-vm-modules --test test/*.test.mjs`
+- Product-discovery strict types: `npm run typecheck:product-discovery`
+- Forms strict types: `npm run typecheck:forms` if the script is present
+- JavaScript lint: `npm run lint:js`
+- CSS lint: `npm run lint:css`
+
+## POC limitations
+
+Mock Card/UPI success is simulation evidence, not provider verification. COD is unpaid acceptance. QuickChart and estimated delivery are demonstrations. Email/receipt delivery is not implemented. The original Razorpay mode and private Razorpay database remain separate and untouched.
+
+---
+
+## Historical implementation notes
+
 
 ## Environments
 - Preview: https://main--EDS-block-product--Manaswini-Mahala.aem.page/

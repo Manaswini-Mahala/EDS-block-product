@@ -122,7 +122,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
           await page.locator('[data-field-id="landmark"] input').fill('Main gate');
         }
       };
-      const review = () => page.locator('#validate-checkout').click();
+      const review = () => page.locator('.order-summary-proceed').click();
       const inspect = async (label) => {
         const layout = await page.evaluate(() => {
           const blocks = [...document.querySelectorAll('main .contact-information, main .delivery-address, main .shipping-method, main .order-summary')];

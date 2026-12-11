@@ -150,7 +150,6 @@ export default function decorate(block) {
   const actionStatus = element('p', 'action-status');
   actionStatus.setAttribute('role', 'status');
   actionStatus.setAttribute('aria-live', 'polite');
-  const validate = button('validate', 'Validate Checkout', true);
   const draftWarning = element('p', 'draft-warning');
   draftWarning.setAttribute('role', 'status');
   const retryDraft = button('retry-draft', 'Retry saving checkout details');
@@ -158,14 +157,12 @@ export default function decorate(block) {
   if (checkout) {
     const couponInformation = element('div', 'coupon-information');
     couponInformation.append(appliedStatus, remove);
-    const navigation = element('p', 'navigation-status', 'Review and save your details before continuing.');
-    navigation.id = `order-summary-navigation-${sequence}`;
-    proceed.setAttribute('aria-describedby', `${issues.id} ${navigation.id}`);
+    proceed.setAttribute('aria-describedby', issues.id);
     content.append(heading, products, breakdown, total, couponInformation);
     const cartLink = element('a', 'cart-link', 'Return to Cart');
     cartLink.href = buildCartUrl(route.source);
     content.append(warning, retry, draftWarning, retryDraft, clearDetails, issues);
-    content.append(validate, actionStatus, proceed, navigation, cartLink);
+    content.append(actionStatus, proceed, cartLink);
   } else if (payment) {
     content.append(heading, products, breakdown, total, appliedStatus, issues);
     const cartLink = element('a', 'cart-link', 'Return to Cart');
@@ -232,9 +229,6 @@ export default function decorate(block) {
       else if (!payment) getOrderContext(doc).proceedToCheckout();
     }
   });
-  validate.addEventListener('click', () => {
-    if (connected && block.isConnected) getOrderContext(doc).attemptValidation();
-  });
   retryDraft.addEventListener('click', () => {
     if (connected && block.isConnected) store.retryCheckoutDraft();
   });
@@ -258,7 +252,7 @@ export default function decorate(block) {
     proceed.disabled = !order.canProceed || snapshot.checking
       || (checkout && (!snapshot.checkout.validationReady || !snapshot.paymentEntry.draftReady));
     proceed.textContent = checkout ? 'Proceed to Payment' : 'Proceed to Checkout';
-    if (snapshot.checking) proceed.textContent = 'Checking your cart...';
+    if (snapshot.checking) proceed.textContent = 'Checking checkout...';
     actionStatus.textContent = snapshot.navigationMessage || '';
     block.dataset.merchandiseEligible = String(order.merchandiseEligible);
     block.dataset.calculationValid = String(order.calculationValid);
@@ -274,12 +268,8 @@ export default function decorate(block) {
       block.dataset.validationReady = String(snapshot.checkout.validationReady);
       block.dataset.navigationAllowed = String(!proceed.disabled);
       block.dataset.validationStatus = snapshot.validationStatus;
-      if (snapshot.attempted) {
-        actionStatus.textContent = snapshot.checkout.validationReady
-          ? 'Checkout validated. Review and save your details before continuing.' : 'Review the checkout issues below.';
-        if (snapshot.validationStatus === 'stale') {
-          actionStatus.textContent = 'Checkout details changed. Validate Checkout again.';
-        }
+      if (!snapshot.checkout.validationReady && snapshot.validationStatus !== 'idle') {
+        actionStatus.textContent = 'Complete the required checkout details to continue.';
       }
       const draft = appState.checkoutDraft;
       const readFailed = ['storage-error', 'storage-unavailable'].includes(draft.readStatus)

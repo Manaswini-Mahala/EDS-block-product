@@ -105,12 +105,14 @@
   height: var(--ds-icon-size);
 }
 
-.ds-button:where(:hover):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])),
-:where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation) button:where(:hover):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])),
-.hero-banner a.button:hover:where(:not([aria-disabled='true'], [aria-busy='true'])),
-:where(header .nav-hamburger button, header .nav-drop > button):where(:hover):where(:not(:disabled, [aria-disabled='true'])) {
-  --ds-button-background: var(--ds-button-hover-background);
-  --ds-button-text: var(--ds-button-hover-text);
+@media (hover: hover) {
+  .ds-button:where(:hover):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])),
+  :where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation) button:where(:hover):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])),
+  .hero-banner a.button:hover:where(:not([aria-disabled='true'], [aria-busy='true'])),
+  :where(header .nav-hamburger button, header .nav-drop > button):where(:hover):where(:not(:disabled, [aria-disabled='true'])) {
+    --ds-button-background: var(--ds-button-hover-background);
+    --ds-button-text: var(--ds-button-hover-text);
+  }
 }
 
 .ds-button:where(:active, [aria-pressed='true'], [aria-current='page']):where(:not(:disabled, [aria-disabled='true'], [aria-busy='true'])),

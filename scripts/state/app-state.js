@@ -15,8 +15,7 @@ import { contactSchemaKey, prepareContactSchema, validateContactDetails } from '
 import {
   prepareAddressSchema, assertAddressGeography, applyAddressPatch, validateAddressDetails,
 } from '../checkout/address.js';
-import createPaymentService, { freezePaymentData, PaymentServiceError } from '../services/payment-service.js';
-import { samePaymentMoney } from '../selectors/payment-selectors.js';
+import createPaymentService, { PaymentServiceError } from '../services/payment-service.js';
 
 const productServiceResolver = createProductServiceResolver(readProductSource);
 const currencyPreference = createCurrencyPreferenceService();
@@ -27,7 +26,7 @@ const draftPersistence = createCheckoutDraftService();
 let draftSource = null;
 let pendingDraft = null;
 let draftCreatedAt = null;
-let draftCheckoutId = null;
+let draftOrderId = null;
 let draftTimer;
 let draftSuppressed = false;
 let lastDraft = '';
@@ -67,8 +66,6 @@ let savedCouponCode = null;
 let couponRevision = 0;
 let couponRequest = null;
 let paymentService;
-let paymentSequence = 0;
-const paymentVersions = new Map();
 const paymentRequests = new Map();
 let state = Object.freeze({
   products: emptyValues,
@@ -89,18 +86,14 @@ let state = Object.freeze({
   commercePersistence: Object.freeze({ readStatus: 'idle', writeStatus: 'idle' }),
   selectedCurrency: currencyConfig.fallbackCurrency,
   currencySource: 'fallback',
-  payment: freezePaymentData({
+  payment: Object.freeze({
     upiQr: null,
-    recoveryRequired: false,
-    session: { status: 'idle', expiresAt: null },
-    quote: null,
-    attempts: {},
-    checkouts: {},
-    activeCheckoutId: null,
-    binding: null,
-    history: { checkoutIds: [], nextCursor: null },
-    review: null,
-    operation: { name: null, status: 'idle', code: null },
+    status: 'idle',
+    method: null,
+    submissionId: null,
+    orderId: null,
+    order: null,
+    errorCode: null,
   }),
   checkoutDraft: Object.freeze({ readStatus: 'idle', writeStatus: 'idle', expiresAt: null }),
   checkoutDetails: Object.freeze({
@@ -143,14 +136,6 @@ function persistCommerce(snapshot) {
 function publish(changes, persist = false) {
   if (!Object.keys(changes).some((key) => changes[key] !== state[key])) return state;
   const next = { ...state, ...changes };
-  if (state.payment.binding && ['cart', 'products', 'selectedCurrency', 'checkout', 'checkoutDetails']
-    .some((key) => Object.hasOwn(changes, key) && changes[key] !== state[key])) {
-    next.payment = freezePaymentData({ ...next.payment, binding: null });
-  }
-  if (state.payment.review && ['cart', 'products', 'catalogueRefresh', 'selectedCurrency', 'checkout', 'checkoutDetails']
-    .some((key) => Object.hasOwn(changes, key) && changes[key] !== state[key])) {
-    next.payment = freezePaymentData({ ...next.payment, review: null });
-  }
   if (persist && commerceHydrated) next.commercePersistence = persistCommerce(next);
   state = Object.freeze(next);
   if (publishing) return state;
@@ -245,171 +230,124 @@ export function getState() {
 }
 
 function publishPayment(changes) {
-  return publish({ payment: freezePaymentData({ ...state.payment, ...changes }) });
-}
-
-function mergePaymentData(data, sequence) {
-  const attempts = { ...state.payment.attempts };
-  const checkouts = { ...state.payment.checkouts };
-  function mergeAttempt(attempt) {
-    const previous = attempts[attempt.attemptId];
-    const key = `attempt:${attempt.attemptId}`;
-    const observed = paymentVersions.get(key) ?? 0;
-    if (previous && (attempt.version < previous.version
-      || (attempt.version === previous.version && sequence < observed))) return;
-    if (previous && (previous.source !== attempt.source
-      || previous.checkoutId !== attempt.checkoutId
-      || previous.quoteId !== attempt.quoteId || !samePaymentMoney(previous.money, attempt.money)
-      || previous.kind !== attempt.kind
-      || (previous.paymentVerified && !attempt.paymentVerified)
-      || (previous.provider && previous.provider.orderId !== attempt.provider?.orderId)
-      || (previous.status === 'Successful' && attempt.status !== 'Successful'))) return;
-    paymentVersions.set(key, sequence);
-    attempts[attempt.attemptId] = attempt;
-  }
-  function mergeCheckout(checkout) {
-    checkout.attempts.forEach(mergeAttempt);
-    const previous = checkouts[checkout.checkoutId];
-    const key = `checkout:${checkout.checkoutId}`;
-    const observed = paymentVersions.get(key) ?? 0;
-    if (previous && (checkout.version < previous.version
-      || (checkout.version === previous.version && sequence < observed))) return;
-    const { attempts: entries, ...rest } = checkout;
-    paymentVersions.set(key, sequence);
-    checkouts[checkout.checkoutId] = {
-      ...rest,
-      attemptIds: entries.map((entry) => entry.attemptId),
-    };
-  }
-  if (data.attemptId) mergeAttempt(data);
-  if (data.attempts) {
-    data.attempts.forEach(mergeAttempt);
-    if (data.lifecycle) mergeCheckout(data);
-  }
-  if (data.checkout) mergeCheckout(data.checkout);
-  data.checkouts?.forEach(mergeCheckout);
-  return { attempts, checkouts };
-}
-
-export function initializePayment(service = null) {
-  const selection = productServiceResolver.resolveSourceSelection();
-  if (!selection.explicit) return Promise.reject(new PaymentServiceError('SOURCE_MISMATCH'));
-  if (service && paymentService && service !== paymentService) {
-    return Promise.reject(new PaymentServiceError('PAYMENT_BUSY'));
-  }
-  if (paymentRequests.has('session')) return paymentRequests.get('session');
-  paymentService ??= service ?? createPaymentService();
-  paymentSequence += 1;
-  const sequence = paymentSequence;
-  const request = paymentService.initialize().then(({ recovery, expiresAt, recoveryRequired }) => {
-    const changes = mergePaymentData(recovery, sequence);
-    if (sequence >= (paymentVersions.get('activeCheckout') ?? 0)) {
-      changes.activeCheckoutId = recovery.checkoutId;
-      paymentVersions.set('activeCheckout', sequence);
-    }
-    return publishPayment({
-      ...changes,
-      recoveryRequired: recoveryRequired ?? state.payment.recoveryRequired,
-      session: { status: 'ready', expiresAt },
-      ...(sequence === paymentSequence ? {
-        operation: { name: 'recovery', status: 'ready', code: null },
-      } : {}),
-    });
-  }, (error) => {
-    publishPayment({
-      session: { status: 'error', expiresAt: null },
-      operation: { name: 'recovery', status: 'error', code: error.code ?? 'PAYMENT_UNAVAILABLE' },
-    });
-    throw error;
-  }).finally(() => paymentRequests.delete('session'));
-  paymentRequests.set('session', request);
-  publishPayment({ session: { status: 'pending', expiresAt: null } });
-  return request;
-}
-
-export function reviewPaymentQuote(fingerprint, accepted = false) {
-  if (!state.payment.quote || typeof fingerprint !== 'string' || typeof accepted !== 'boolean') {
-    throw new PaymentServiceError('REVIEW_REQUIRED');
-  }
-  return publishPayment({
-    review: { fingerprint, quoteId: state.payment.quote.quoteId, accepted },
+  return publish({
+    payment: Object.freeze({ ...state.payment, ...changes }),
   });
 }
 
-export function invalidatePaymentReview() {
-  return state.payment.review ? publishPayment({ review: null }) : state;
+function paymentClient(service) {
+  if (service && paymentService && service !== paymentService) {
+    throw new PaymentServiceError('PAYMENT_BUSY');
+  }
+  paymentService ??= service ?? createPaymentService();
+  return paymentService;
 }
 
-export function executePayment(operation, input, options = {}) {
-  if (!paymentService || state.payment.session.status !== 'ready') {
-    return Promise.reject(new PaymentServiceError('SESSION_REQUIRED'));
-  }
-  const selection = productServiceResolver.getSourceSelection();
-  if (operation === 'quote' && input.source !== selection?.source) {
-    return Promise.reject(new PaymentServiceError('SOURCE_MISMATCH'));
-  }
-  if (['createAttempt', 'resumeAttempt'].includes(operation)
-    && (!state.payment.review?.accepted || state.payment.review.quoteId !== input.quoteId
-      || !state.payment.quote || state.payment.quote.expiresAt <= Date.now())) {
-    return Promise.reject(new PaymentServiceError('REVIEW_REQUIRED'));
-  }
-  const identity = operation === 'verifyAttempt' ? Symbol('verification')
-    : `${operation}:${JSON.stringify(input)}:${options.operationId ?? ''}`;
+function applySubmission(result) {
+  const payment = Object.freeze({
+    ...state.payment,
+    status: result.status,
+    submissionId: result.submissionId,
+    orderId: result.orderId,
+    order: result.order ?? null,
+    errorCode: null,
+  });
+  publish({ payment });
+  return result;
+}
+
+export function submitPayment(input, submissionId, {
+  service,
+  signal,
+} = {}) {
+  const selection = productServiceResolver.resolveSourceSelection();
+  if (!selection.explicit) return Promise.reject(new PaymentServiceError('PAYMENT_DISABLED'));
+  const identity = `submit:${submissionId}`;
   if (paymentRequests.has(identity)) return paymentRequests.get(identity);
-  const reviewed = state.payment.review;
-  paymentSequence += 1;
-  const sequence = paymentSequence;
-  const request = paymentService.execute(operation, input, options).then((result) => {
-    const { data, expiresAt, recoveryRequired } = result;
-    const changes = mergePaymentData(data, sequence);
-    if (['createAttempt', 'resumeAttempt'].includes(operation) && reviewed?.accepted
-      && state.payment.review === reviewed && data.checkoutId === state.payment.activeCheckoutId
-      && data.source === selection?.source && changes.attempts[data.attemptId] === data) {
-      changes.binding = {
-        attemptId: data.attemptId,
-        checkoutId: data.checkoutId,
-        source: data.source,
-        fingerprint: reviewed.fingerprint,
-      };
-    }
-    if (operation === 'quote' && sequence === paymentSequence) {
-      changes.quote = data; changes.review = null;
-    }
-    if (operation === 'getUpiQr') changes.upiQr = data.imageDataUrl;
-    if (operation === 'history' && sequence === paymentSequence) {
-      changes.history = {
-        checkoutIds: data.checkouts.map((entry) => entry.checkoutId),
-        nextCursor: data.nextCursor,
-      };
-    }
-    const checkoutOperation = ['createCheckout', 'completeCheckout', 'closeCheckout'].includes(operation);
-    if (checkoutOperation && sequence === paymentSequence) {
-      changes.activeCheckoutId = data.lifecycle === 'open' ? data.checkoutId : null;
-      changes.binding = null;
-      changes.quote = null;
-      changes.review = null;
-      paymentVersions.set('activeCheckout', sequence);
-    }
-    return publishPayment({
-      ...changes,
-      session: { status: 'ready', expiresAt },
-      recoveryRequired: recoveryRequired ?? state.payment.recoveryRequired,
-      ...(sequence === paymentSequence ? { operation: { name: operation, status: 'ready', code: null } } : {}),
-    });
-  }, (error) => {
-    if (error.uncertain) publishPayment({ recoveryRequired: true });
-    if (sequence === paymentSequence) {
+  paymentClient(service);
+  publishPayment({
+    status: 'processing',
+    method: input.payment.method,
+    submissionId,
+    orderId: null,
+    order: null,
+    errorCode: null,
+  });
+  const request = paymentService.submitOrder(input, submissionId, { signal })
+    .then(applySubmission)
+    .catch((error) => {
       publishPayment({
-        operation: {
-          name: operation, status: error.uncertain ? 'uncertain' : 'error', code: error.code ?? 'PAYMENT_UNAVAILABLE',
-        },
+        status: error.uncertain ? 'unknown' : 'failed',
+        submissionId,
+        errorCode: error.code ?? 'PAYMENT_UNAVAILABLE',
       });
-    }
-    throw error;
-  }).finally(() => paymentRequests.delete(identity));
+      throw error;
+    }).finally(() => paymentRequests.delete(identity));
   paymentRequests.set(identity, request);
-  publishPayment({ operation: { name: operation, status: 'pending', code: null } });
   return request;
+}
+
+export function checkPaymentSubmission(submissionId, {
+  service,
+  signal,
+} = {}) {
+  const identity = `submission:${submissionId}`;
+  if (paymentRequests.has(identity)) return paymentRequests.get(identity);
+  const request = paymentClient(service).getSubmission(submissionId, { signal })
+    .then(applySubmission);
+  paymentRequests.set(identity, request.finally(() => paymentRequests.delete(identity)));
+  return paymentRequests.get(identity);
+}
+
+export function loadCompletedOrder(orderId, {
+  service,
+  signal,
+} = {}) {
+  const identity = `order:${orderId}`;
+  if (paymentRequests.has(identity)) return paymentRequests.get(identity);
+  const request = paymentClient(service).getOrder(orderId, { signal }).then((order) => {
+    publishPayment({
+      status: 'successful',
+      method: order.paymentMethod,
+      orderId,
+      order,
+      submissionId: null,
+      errorCode: null,
+    });
+    return order;
+  });
+  paymentRequests.set(identity, request.finally(() => paymentRequests.delete(identity)));
+  return paymentRequests.get(identity);
+}
+
+export function loadUpiQr({
+  service,
+  signal,
+} = {}) {
+  const identity = 'upi-qr';
+  if (paymentRequests.has(identity)) return paymentRequests.get(identity);
+  const request = paymentClient(service).getUpiQr({ signal })
+    .then((upiQr) => {
+      publishPayment({ upiQr });
+      return upiQr;
+    });
+  paymentRequests.set(identity, request.finally(() => paymentRequests.delete(identity)));
+  return paymentRequests.get(identity);
+}
+
+export function resetPayment() {
+  paymentRequests.clear();
+  return publish({
+    payment: Object.freeze({
+      upiQr: state.payment.upiQr,
+      status: 'idle',
+      method: null,
+      submissionId: null,
+      orderId: null,
+      order: null,
+      errorCode: null,
+    }),
+  });
 }
 
 function draftDiagnostic(changes) {
@@ -422,7 +360,7 @@ function expireDraft() {
   draftClearPending = result.status !== 'success';
   pendingDraft = null;
   draftCreatedAt = null;
-  draftCheckoutId = null;
+  draftOrderId = null;
   lastDraft = '';
   draftDiagnostic({ readStatus: 'expired', writeStatus: result.status, expiresAt: null });
 }
@@ -450,7 +388,7 @@ function saveCustomerDraft() {
   const value = {
     version: 3,
     source: draftSource,
-    checkoutId: draftCheckoutId,
+    checkoutId: draftOrderId,
     createdAt: draftCreatedAt,
     expiresAt: draftCreatedAt + draftLifetimeMs,
     contact: draftBranch('contact', contactSchema),
@@ -476,7 +414,7 @@ export function initializeCheckoutDraft() {
   const result = draftPersistence.read(draftSource);
   pendingDraft = result.data;
   draftCreatedAt = pendingDraft?.createdAt ?? null;
-  draftCheckoutId = pendingDraft?.checkoutId ?? null;
+  draftOrderId = pendingDraft?.checkoutId ?? null;
   draftDiagnostic({ readStatus: result.status, expiresAt: pendingDraft?.expiresAt ?? null });
   restoreDraftBranch('contact', contactSchema);
   if (pendingDraft && !editedBranches.has('billingSameAsDelivery')) {
@@ -507,19 +445,19 @@ export function retryCheckoutDraft() {
   return state;
 }
 
-export function associateCheckoutDraft(checkoutId) {
-  if (typeof checkoutId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(checkoutId)) return false;
+export function associateOrderDraft(orderId) {
+  if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(orderId)) return false;
   if (!draftSource || draftCreatedAt === null) return false;
   expireDraft();
   if (draftCreatedAt === null) return false;
-  if (draftCheckoutId === checkoutId) return true;
-  draftCheckoutId = checkoutId;
+  if (draftOrderId === orderId) return true;
+  draftOrderId = orderId;
   saveCustomerDraft();
   return state.checkoutDraft.writeStatus === 'success' || state.checkoutDraft.writeStatus === 'idle';
 }
 
-export function getConfirmedDeliveryDetails(checkoutId) {
-  if (!draftSource || draftCheckoutId !== checkoutId || draftCreatedAt === null) return null;
+export function getConfirmedDeliveryDetails(orderId) {
+  if (!draftSource || draftOrderId !== orderId || draftCreatedAt === null) return null;
   expireDraft();
   if (draftCreatedAt === null) return null;
   const branch = addressConfigurations.delivery.schema
@@ -528,8 +466,8 @@ export function getConfirmedDeliveryDetails(checkoutId) {
   return branch?.values ?? null;
 }
 
-export function getConfirmedContactDetails(checkoutId) {
-  if (!draftSource || draftCheckoutId !== checkoutId || draftCreatedAt === null) return null;
+export function getConfirmedContactDetails(orderId) {
+  if (!draftSource || draftOrderId !== orderId || draftCreatedAt === null) return null;
   expireDraft();
   if (draftCreatedAt === null) return null;
   const branch = contactSchema ? draftBranch('contact', contactSchema) : pendingDraft?.contact;
@@ -713,8 +651,7 @@ export function clearCheckoutDetails() {
   clearTimeout(draftTimer);
   pendingDraft = null;
   draftCreatedAt = null;
-  draftCheckoutId = null;
-  draftCheckoutId = null;
+  draftOrderId = null;
   lastDraft = '';
   editedBranches.clear();
   const result = draftPersistence.clear(draftSource);
@@ -975,8 +912,8 @@ export function removeFromCart(productId) {
   }, true);
 }
 
-export function clearPurchasedCartOnce(checkoutId, lines) {
-  if (typeof checkoutId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(checkoutId)
+export function clearPurchasedCartOnce(orderId, lines) {
+  if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(orderId)
     || !Array.isArray(lines) || !lines.length
     || lines.some((line) => typeof line?.productId !== 'string'
       || !Number.isSafeInteger(line.quantity) || line.quantity < 1)) return false;
@@ -997,7 +934,7 @@ export function clearPurchasedCartOnce(checkoutId, lines) {
   if (saved && !['success', 'empty'].includes(saved.status)) return false;
   const sourceCart = commerceHydrated ? state.cart : (saved?.data?.cart ?? []);
   const sameCart = (first, second) => JSON.stringify(first) === JSON.stringify(second);
-  let order = marker.orders[checkoutId];
+  let order = marker.orders[orderId];
   if (order) {
     if (!isRecord(order) || Object.keys(order).length !== 3
       || typeof order.completed !== 'boolean'
@@ -1016,19 +953,17 @@ export function clearPurchasedCartOnce(checkoutId, lines) {
       return remaining > 0 ? [Object.freeze({ ...entry, quantity: remaining })] : [];
     });
     order = { before: [...sourceCart], after: nextCart, completed: false };
-    marker.orders[checkoutId] = order;
+    marker.orders[orderId] = order;
     try { storage.setItem(markerKey, JSON.stringify(marker)); } catch { return false; }
   }
 
   if (!sameCart(sourceCart, order.after)) {
-    const persisted = commerceHydrated ? commercePersistence.read(selection.source) : saved;
     const wishlistIds = commerceHydrated
-      ? (state.wishlistIds.length ? state.wishlistIds : (persisted?.data?.wishlistIds ?? []))
-      : (saved?.data?.wishlistIds ?? []);
+      ? state.wishlistIds
+      : (saved?.status === 'success' ? (saved.data?.wishlistIds ?? []) : []);
     const savedForLaterIds = commerceHydrated
-      ? (state.savedForLaterIds.length
-        ? state.savedForLaterIds : (persisted?.data?.savedForLaterIds ?? []))
-      : (saved?.data?.savedForLaterIds ?? []);
+      ? state.savedForLaterIds
+      : (saved?.status === 'success' ? (saved.data?.savedForLaterIds ?? []) : []);
     const payload = {
       version: 2,
       source: selection.source,

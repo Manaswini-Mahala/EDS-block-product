@@ -39,101 +39,42 @@ Do not introduce parallel catalogues, ad hoc search/comparison stores, or sugges
 service files without a real requirement. Preserve production data and existing
 shared APIs unless an approved change requires them; assess all affected consumers.
 
-## Block 13.3 Cash on Delivery
+## Block 13 Simplified POC Payments
 
-- COD reuses the Payment panel, Checkout contact/mobile validation, quote review,
-  App State and Order Context. Place Order uses keyed createAttempt with
-  kind:'cod-simulated' and cod:{contactCheck:'pass'|'fail'}, no contact data or SMS.
-- Successful means unpaid COD acceptance only: paymentVerified false, no provider
-  evidence, canComplete for eventual POC Confirmation. Display "Order accepted.
-  Payment due on delivery." Confirmed failure permits retry; unknown writes and
-  genuine unresolved exposure block. Never send COD to Razorpay paths.
-- Reuse local simulation transactions and styles, all existing quote currencies.
-  Extend only the still-unapplied schema-4 CHECK; no schema 5 or private migration.
-  Use focused fictional tests; defer full regression to final integration.
+This contract replaces the historical Block 13.0-13.3 session, quote, attempt,
+checkout-lifecycle and provider-reconciliation architecture.
 
-## Block 13.2 Simulated UPI
-
-- Extend the existing Payment block only. Reuse Order Context, App State, exact
-  quote reconciliation and keyed `createAttempt`; INR only on both ends.
-- `kind:'upi-simulated'` distinguishes local Success/Failure/Timeout from Cards.
-  Never invent Razorpay IDs/evidence or set paymentVerified for simulated success.
-  Backend canComplete supports eventual POC Confirmation without provider evidence.
-- `getUpiQr({})` returns a validated PNG; State owns memory-only payment.upiQr.
-  The authenticated backend uses QuickChart with fixed non-payable demo text only.
-  ID entry checks format, not ownership; never persist/log it or forward it to QuickChart.
-- Only Pay submits a simulation. Confirmed simulated failure/timeout permits retry;
-  unknown HTTP writes and genuine Card exposure still block. Simulated records
-  cannot enter Razorpay verify/reconcile/resume. Cart/details/history are retained.
-- Schema 4 migration code is additive and approval-gated. Do not apply it to the
-  private database or restart the backend without separate operational approval.
-  Use existing fictional fixtures and focused tests, no actual provider operations.
-
-## Block 13.1 Payment
-
-The approved implementation supersedes the historical UI/navigation exclusions
-below; the approved 13.2 extension above supersedes its UPI/backend exclusions.
-The current contract, exact 35-file manifest and authoring are in
-[Payment](../../../blocks/payment/README.md).
-
-- Preserve the shared four steps on Cart, Checkout and Payment: Cart, Checkout,
-  Payment, Order Confirmation. Derive completion from validated state, never URL.
-- Use pure `validateCheckoutDetails` plus `createPaymentEntry` to recover matching
-  authored Checkout schemas and existing fixed-lifetime allowlisted drafts. Do not
-  duplicate schemas/validators or expand storage to newly required field types.
-- `proceedToPayment` owns final mounted validation, settled catalogue/pricing/coupon
-  refresh and recoverable-draft checks. Payment revalidates independently.
-- Hosted Standard Checkout handles Cards; UPI/COD cannot submit. No fake card fields,
-  Billing, backend/DA writes, provider operations or real SDK loading in verification.
-- Only accepted explicit create/resume responses bind an attempt to current Cart;
-  recovery/history never infer association. Relevant edits stale review/binding.
-- Keep SDK/modal ownership and transient callbacks outside observable State. Stale
-  loads/callbacks, dismissal, removal and BFCache must fail closed, retain safe Back
-  navigation and restore focus. Dismissal does not invent provider cancellation.
-- Payment Summary is read-only; reuse exact Money and fit-only sticky layout. Keep
-  acceptance explicit after return/recovery. Never clear Cart/customer on success.
-
-## Block 13.0 Gate 3 Payment Foundation (Historical Baseline)
-
-This approved shared frontend foundation supersedes historical Block 13 exclusions
-only for these APIs. Block 13.1, Payment/Billing UI, SDK/method behavior, hosted
-deployment and production Payment navigation remain deferred.
-
-- App State is the sole observable owner: frozen `payment` DTO projections, session
-  availability/expiry, normalized attempts/checkouts, history page, uncertainty and
-  review. No parallel store/context. Existing persistence payloads are unchanged;
-  never persist payment state or clear commerce/customer drafts on payment outcomes.
-- `createPaymentService({fetchImpl?,configuration?,origin?,now?})` is lazy and
-  rendering-independent. `initialize()` returns sanitized recovery/expiry/uncertainty;
-  `execute(operation,input,{operationId?,signal?})` returns validated data/expiry/
-  uncertainty; `dispose()` aborts and permanently disables it. Exact DTO/input/output
-  mappings live in `scripts/models/payment.d.ts`; see `scripts/checkout/README.md`.
-- Operations: quote, createAttempt, getAttempt, verifyAttempt, cancelAttempt,
-  reconcileAttempt, resumeAttempt, getCheckout, history, createCheckout,
-  completeCheckout, closeCheckout. The three create/resume keyed operations require
-  an operation ID and retain original key/payload; uncertain writes block new intents.
-  Reads/recovery do not erase uncertainty. No automatic financial operation or polling.
-- State exposes `initializePayment(service?)`, `executePayment`,
-  `reviewPaymentQuote(fingerprint,accepted=false)`, `invalidatePaymentReview`.
-  Existing Order Context adds initializePayment, preparePaymentReview,
-  acceptPaymentReview(quoteId), executePayment. Require an active source-matched
-  Checkout consumer; reuse existing refresh/pricing/coupon/section validation.
-  Relevant changes invalidate review, and create/resume recheck it. No cross-page
-  validation flag. Existing production blocks never activate payment APIs.
-- Pure Payment Selectors compare exact Money and all displayed components without
-  recalculation. Recovery never associates an attempt to live Cart by amount/source.
-  Preserve six exact backend states independently of lifecycle, authorization,
-  quote expiry, order-level verification and unknown/null provider status.
-  Reject stale versions; equal-version authorization observations use request order.
-- Defaults permit only approved localhost 3000/4191 to backend 3001. Other origins
-  make zero requests. Fetch is bounded through body consumption, exact validated,
-  credential-free/no-store/no-redirect. Capability/signature stay transient/private,
-  never State/storage/URLs/logs. Renew once only on explicit 401 session failure.
-- Test fictional native transports and isolated browser fixture for both sources,
-  plus existing Checkout/Cart/discovery regressions and both strict gates. Never
-  invoke the private backend/provider during frontend tests. The browser fixture
-  lives at `test/payment-foundation.html?source=local` or `source=dummyjson`.
-  Distinguish simulated recovery from real restart/provider/published evidence.
+- Keep the existing Payment UI, Checkout/Billing validation, shared App State,
+  Order Context, pricing, currency, shipping, coupons, and checkout draft. Final
+  submission refreshes the existing catalogue/pricing/coupon pipeline and compares
+  the displayed Money with the backend's current trusted calculation. Stop on change.
+- The active mock API is sessionless: `POST /v1/orders` with an idempotency key,
+  `GET /v1/submissions/{id}`, and `GET /v1/orders/{orderId}`. QR uses the bounded
+  fixed-text `/v1/upi/qr` endpoint. Keep exact response validation and approved
+  Origin/loopback restrictions; do not add login, sessions, order listings, or PII.
+- Card and both UPI options call the configured external MockAPI through the backend.
+  The provider receives only `{}` plus its backend-held key. Card credentials never
+  leave the browser; UPI ID is browser-validated and never enters a request or storage.
+  COD is locally accepted and is never sent to MockAPI. All outcomes are labelled
+  simulated; COD is unpaid and says payment is due on delivery.
+- App State holds only the current submission status, identifiers, result and QR.
+  A unique submission ID coalesces local duplicate activation and is the backend's
+  durable idempotency key. A lost response checks that same submission before any
+  retry. Processing expires to `unknown` after 30 seconds; a new submission is never
+  globally blocked by an old failed, timed-out, or abandoned request.
+- The mock journey uses a new isolated `payments-poc.sqlite`; preserve existing mock
+  and Razorpay databases, credentials, rows, migration code, files and dependencies.
+  Legacy Razorpay paths stay inactive, not deleted. The POC stores completed order
+  snapshots and only the submission data needed for dedupe; no payment attempt history.
+- Confirmation uses `?orderId=...`, loads the persisted order directly, and reuses
+  the source-scoped checkout draft for delivery/contact display. `clearPurchasedCartOnce`
+  removes purchased quantities by order ID and is safe to repeat on Confirmation refresh.
+  Do not author new DA content or put customer data in backend requests/order records.
+- For changed contracts, update `scripts/models/payment.d.ts`, the Payment service,
+  App State, Order Context, payment selector, Payment/Confirmation blocks, route helper,
+  backend API/storage and focused native tests together. Preserve both catalogue sources
+  and existing block markup. No production recovery, Razorpay operations, new dependency,
+  DB reset, browser automation, or full regression is part of the POC implementation.
 
 ## Block 12.5 Current Checkout Contract
 

@@ -19,36 +19,28 @@ import type { CheckoutValidationInput, CheckoutValidationResult } from '../scrip
 import type { CheckoutDraft } from '../scripts/models/order';
 import createCheckoutDraftService from '../scripts/services/checkout-draft-service.js';
 import createPaymentService from '../scripts/services/payment-service.js';
-import type { PaymentService, PaymentState, PaymentStatus, PaymentAttempt } from '../scripts/models/payment';
+import type { PaymentService, PaymentState, PaymentStatus, PaymentSubmissionInput } from '../scripts/models/payment';
 
 const paymentService: PaymentService = createPaymentService();
-const pendingPayment: PaymentStatus = 'Pending';
+const pendingPayment: PaymentStatus = 'processing';
 declare const paymentState: PaymentState;
-declare const paymentAttempt: PaymentAttempt;
-const currentPaymentBinding: string | null = paymentState.binding?.attemptId ?? null;
-const replacedLifecycle: import('../scripts/models/payment').PaymentCheckout['lifecycle'] = 'replaced';
-void replacedLifecycle;
-paymentService.execute('createCheckout', { previousCheckoutId: 'old', replacement: {
-  quoteId: 'fresh', expectedMoney: { currency: 'INR', fractionDigits: 2, minorUnits: 100 },
-  expectedVersion: 1, acknowledged: true,
-} }, { operationId: 'explicit-replacement' });
-// @ts-expect-error Replacement approval must be explicit, not false.
-paymentService.execute('createCheckout', { previousCheckoutId: 'old', replacement: { quoteId: 'fresh', expectedMoney: paymentAttempt.money, expectedVersion: 1, acknowledged: false } });
-void currentPaymentBinding;
-// @ts-expect-error Current payment bindings are readonly and never persistence payloads.
-paymentState.binding = null;
-paymentService.execute('history', {});
-paymentService.execute('getAttempt', { attemptId: paymentAttempt.attemptId });
-// @ts-expect-error Payment capabilities are never exposed in State.
-paymentState.session.token;
-// @ts-expect-error Payment signatures are not transaction projections.
-paymentAttempt.signature;
-// @ts-expect-error Payment status preserves the exact six backend states.
+const currentPaymentStatus: PaymentStatus = paymentState.status;
+const paymentInput: PaymentSubmissionInput = {
+  source: 'local', items: [{ productId: 'P001', quantity: 1 }], shippingMethodId: 'standard',
+  couponCode: null, expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
+  payment: { method: 'card', outcome: 'success' },
+};
+paymentService.submitOrder(paymentInput, '11111111-1111-4111-8111-111111111111');
+paymentService.getSubmission('11111111-1111-4111-8111-111111111111');
+paymentService.getOrder('22222222-2222-4222-8222-222222222222');
+// @ts-expect-error UPI IDs must stay in the browser and are never transmitted.
+const upiIdSubmission: PaymentSubmissionInput = { ...paymentInput, expectedMoney: { currency: 'INR', fractionDigits: 2, minorUnits: 100 }, payment: { method: 'upi', option: 'id', id: 'demo@poc', outcome: 'success' } };
+void upiIdSubmission;
+// @ts-expect-error Payment status is a small POC outcome contract.
 const inventedPaymentStatus: PaymentStatus = 'Paid';
-// @ts-expect-error Customer details cannot enter quote inputs.
-paymentService.execute('quote', { email: 'private@example.test' });
-// @ts-expect-error Payment projections are readonly.
-paymentState.attempts.example.status = pendingPayment;
+// @ts-expect-error Payment state projections are readonly.
+paymentState.status = 'successful';
+void currentPaymentStatus;
 
 declare const draftPayload: CheckoutDraft;
 const draftService = createCheckoutDraftService();

@@ -124,9 +124,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
       let snapshot = await snap();
       assert(snapshot.order.cart.lines.length === 1 && snapshot.appState.checkout.appliedCoupon?.definition.code === 'TECH10', `${source}: normal hydration carries cart and coupon`);
       assert(!await page.locator('.preview-tools').count(), `${source}: no preview toolbar initialization`);
-      const validate = page.getByRole('button', { name: 'Validate Checkout', exact: true });
-      await validate.click();
-      assert((await snap()).attempted && !(await snap()).checkout.validationReady, `${source}: production validation reveals incomplete fields`);
+      assert(await page.getByRole('button', { name: 'Proceed to Payment' }).isDisabled(), `${source}: incomplete fields keep Payment disabled`);
       for (const [id, value] of [['fullName', 'Test Person'], ['email', 'test@example.com'], ['mobile', '9876543210'], ['addressLine1', '12 Main Road'], ['postalCode', '560001']]) {
         await page.locator(`[data-field-id="${id}"] input`).fill(value);
       }
@@ -134,15 +132,14 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
         await page.locator(`[data-field-id="${id}"] select`).selectOption(value);
       }
       await page.locator('.shipping-method input[value="express"]').check();
-      await validate.click();
       snapshot = await snap();
       assert(snapshot.checkout.validationReady && snapshot.validationStatus === 'current', `${source}: valid production combined validation`);
       assert(await page.getByRole('button', { name: 'Proceed to Payment' }).isEnabled(), `${source}: valid Checkout permits guarded Payment navigation`);
-      const draft = await page.evaluate((selected) => JSON.parse(sessionStorage.getItem(`product-discovery.checkout-draft.v1.${selected}`)), source);
-      assert(draft.version === 1 && draft.expiresAt - draft.createdAt === 1800000, `${source}: fixed thirty-minute draft envelope`);
+      const draft = await page.evaluate((selected) => JSON.parse(sessionStorage.getItem(`product-discovery.checkout-draft.v3.${selected}`)), source);
+      assert(draft.version === 3 && draft.expiresAt - draft.createdAt === 1800000, `${source}: fixed thirty-minute draft envelope`);
       assert(draft.contact.values.email === 'test@example.com' && !('total' in draft), `${source}: allowlisted customer draft only`);
       await page.locator('[data-field-id="email"] input').fill('incomplete@');
-      assert((await snap()).validationStatus === 'stale', `${source}: edits make validation stale`);
+      assert(await page.getByRole('button', { name: 'Proceed to Payment' }).isDisabled(), `${source}: invalid edits disable Payment`);
       await page.reload(); await checkoutReady();
       assert(await page.locator('[data-field-id="email"] input').inputValue() === 'incomplete@', `${source}: refresh restores incomplete customer values`);
       assert(await page.locator('[data-field-id="city"] select').inputValue() === 'IN-KA-BLR', `${source}: geography restored parent-first`);
@@ -161,7 +158,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
       }
       await page.getByRole('button', { name: 'Clear checkout details', exact: true }).click();
       assert(await page.locator('[data-field-id="fullName"] input').inputValue() === '', `${source}: clear resets customer branches`);
-      assert(await page.evaluate((selected) => sessionStorage.getItem(`product-discovery.checkout-draft.v1.${selected}`), source) === null, `${source}: clear removes draft without recreation`);
+      assert(await page.evaluate((selected) => sessionStorage.getItem(`product-discovery.checkout-draft.v3.${selected}`), source) === null, `${source}: clear removes draft without recreation`);
       assert((await snap()).appState.cart.length === 1 && (await snap()).appState.checkout.shippingMethodId === 'express', `${source}: clear preserves cart and Shipping`);
       await page.setViewportSize({ width: 1440, height: 1100 });
       for (const index of [1, 2, 3]) {
@@ -223,7 +220,6 @@ async function inspectDeliveredCheckout(browser, { checkoutPath = '/checkout' } 
     await page.waitForFunction(() => document.querySelector('.contact-information')?.dataset.contactStatus === 'ready'
       && document.querySelector('.delivery-address')?.dataset.addressStatus === 'ready'
       && document.querySelector('.shipping-method')?.dataset.preferencesStatus === 'ready');
-    await page.getByRole('button', { name: 'Validate Checkout', exact: true }).click();
     const pricingSettled = await page.waitForFunction(async () => {
       const { getDiscoveryPricing } = await import(new URL('/scripts/utils/product-discovery-context.js', window.location.href).href);
       return ['ready', 'error'].includes(getDiscoveryPricing(document).getSnapshot().status);
@@ -252,7 +248,7 @@ async function inspectDeliveredCheckout(browser, { checkoutPath = '/checkout' } 
       return readProductSource(doc);
     }, await localPage.text());
     const summaryCode = await context.request.get(`${publicOrigin}/blocks/order-summary/order-summary.js`);
-    result.publishedSummaryHasValidationControl = (await summaryCode.text()).includes('Validate Checkout');
+
     result.screenshots = [];
     for (const [width, height] of [[1440, 1100], [390, 844]]) {
       await page.setViewportSize({ width, height });

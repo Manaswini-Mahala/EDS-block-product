@@ -23,10 +23,10 @@ export default function decorate(block) {
   content.setAttribute('aria-label', 'Checkout progress');
   const list = doc.createElement('ol');
   function render(snapshot) {
-    const confirmedCheckout = route.step === 'order-confirmation'
-      ? snapshot.appState.payment.checkouts[route.checkoutId] : null;
-    const orderConfirmed = confirmedCheckout?.lifecycle === 'completed'
-      && !!confirmedCheckout.completedOrder;
+    const confirmedOrder = snapshot.appState.payment.order;
+    const orderConfirmed = route.step === 'order-confirmation'
+      && snapshot.appState.payment.status === 'successful'
+      && confirmedOrder?.orderId === route.orderId;
     let completed = [];
     if (orderConfirmed) completed = commerceSteps.map((step) => step.id);
     else if (snapshot.cartCompleted) completed = ['cart'];

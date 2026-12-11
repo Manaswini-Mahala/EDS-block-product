@@ -51,21 +51,6 @@ function mount() {
     decorateShipping(shipping); decorateSummary(summary);
   });
 }
-let offValidation;
-function showValidation(result) {
-  document.getElementById('validation-result').textContent = result?.validationReady
-    ? 'Checkout validation passed. Payment navigation performs fresh verification.'
-    : result?.reasons.join(' ') ?? 'Use a source-matched Checkout preview route.';
-}
-document.getElementById('validate-checkout').addEventListener('click', () => {
-  const context = getOrderContext(document);
-  showValidation(context.attemptValidation());
-  if (!offValidation) {
-    offValidation = context.subscribe((snapshot) => {
-      if (snapshot.attempted) showValidation(snapshot.checkout);
-    });
-  }
-});
 window.addEventListener('pagehide', (event) => { if (!event.persisted) offValidation?.(); });
 document.getElementById('add-product').addEventListener('click', () => {
   const product = store.getState().products.find((item) => item.availability !== false

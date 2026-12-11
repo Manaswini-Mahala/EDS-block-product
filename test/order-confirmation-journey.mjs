@@ -34,7 +34,10 @@ async function run(browser, origin = 'http://localhost:4191') {
           && document.querySelector('[data-checkout-ready="true"]'));
         if (method === 'card') {
           await page.locator('.payment-methods input[value="card"]').check();
-          await page.locator('.payment-use-test-card').click();
+          await page.locator('.payment-card-number').fill('4242 4242 4242 4242');
+          await page.locator('.payment-card-name').fill('TEST USER');
+          await page.locator('.payment-card-expiry').fill('12/30');
+          await page.locator('.payment-card-cvv').fill('123');
           await page.locator('.payment-simulation-outcome:visible').selectOption('success');
           await page.locator('.payment-pay').click();
         } else if (method === 'upi') {
@@ -46,10 +49,6 @@ async function run(browser, origin = 'http://localhost:4191') {
           await page.locator('.payment-cod-contact-check').selectOption('pass');
           await page.locator('.payment-pay').click();
         }
-        await page.locator('.payment-continue-order').waitFor({ state: 'visible' });
-        await page.locator('.payment-continue-order').evaluate((button) => {
-          button.click(); button.click();
-        });
         await page.waitForURL(/\/order-confirmation\?checkoutId=/);
         await page.locator('.order-confirmation-success-heading').waitFor();
         const reference = await page.locator('.order-confirmation-reference').textContent();
@@ -59,7 +58,7 @@ async function run(browser, origin = 'http://localhost:4191') {
         })));
         check(confirmationImages.every((image) => image.loaded
           && image.src && !image.src.endsWith('/icons/cart.svg')),
-          `${source}/${method}: catalogue or snapshot thumbnails load (${JSON.stringify(confirmationImages)})`);
+          `${source}/${method}: catalogue or snapshot thumbnails load`);
         check(
           await page.locator('.order-confirmation-items').textContent().then((text) => text.includes('Fictional Laptop') && /Qty:\s*3/.test(text)),
           `${source}/${method}: quote-time product and quantity`,
@@ -89,7 +88,7 @@ async function run(browser, origin = 'http://localhost:4191') {
         const wishlistProductId = source === 'local' ? 'item' : '1';
         check(
           cartAfter.wishlistIds.includes(wishlistProductId),
-          `${source}/${method}: Wishlist is preserved (${JSON.stringify(cartAfter.wishlistIds)})`,
+          `${source}/${method}: Wishlist is preserved`,
         );
         const clearMarker = await page.evaluate(
           (key) => sessionStorage.getItem(key),

@@ -100,22 +100,19 @@ export default function decorate(block) {
     const order = snapshot.completedOrder;
     const { appState } = snapshot;
     const statusCopy = {
-      'cod-simulated': 'Order accepted. Payment is due on delivery.',
-      'card-simulated': 'Card Test Mode simulation successful. Payment was not provider-verified.',
-      'upi-simulated': 'UPI simulation successful. Payment was not provider-verified.',
-      'razorpay-test': 'Your Card payment was verified and your order has been placed.',
+      cod: 'Order accepted. Payment is due on delivery.',
+      card: 'Card Test Mode simulation successful. No money was transferred.',
+      upi: 'UPI simulation successful. No money was transferred.',
     }[order.paymentMethod];
     const paymentName = {
-      'razorpay-test': 'Credit / Debit Card',
-      'card-simulated': 'Credit / Debit Card (Test Mode)',
-      'upi-simulated': 'UPI',
-      'cod-simulated': 'Cash on Delivery',
+      card: 'Credit / Debit Card (Test Mode)',
+      upi: 'UPI (Test Mode)',
+      cod: 'Cash on Delivery',
     }[order.paymentMethod];
     const statusName = {
-      'razorpay-test': 'Payment verified',
-      'card-simulated': 'Simulation successful',
-      'upi-simulated': 'Simulation successful',
-      'cod-simulated': 'Payment due on delivery',
+      card: 'Simulation successful',
+      upi: 'Simulation successful',
+      cod: 'Payment due on delivery',
     }[order.paymentMethod];
 
     heading.hidden = true;
@@ -184,7 +181,8 @@ export default function decorate(block) {
       const presentationImage = line.image
         ?? product?.image ?? product?.thumbnail ?? '/icons/laptop.svg';
       const specifications = product?.specifications
-        ? Object.entries(product.specifications).slice(0, 3).map(([, value]) => value).filter(Boolean)
+        ? Object.entries(product.specifications).slice(0, 3)
+          .map(([, value]) => value).filter(Boolean)
           .join(' / ')
         : product?.subtitle ?? product?.description ?? 'Store product';
       const item = add('li', 'order-confirmation-item');
@@ -204,8 +202,11 @@ export default function decorate(block) {
         add('h3', 'order-confirmation-item-name', line.name),
         add('p', 'order-confirmation-item-spec', specifications),
       );
-      const unit = add('p', 'order-confirmation-item-unit',
-        `Qty: ${line.quantity} × ${money(line.unitPrice)}`);
+      const unit = add(
+        'p',
+        'order-confirmation-item-unit',
+        `Qty: ${line.quantity} × ${money(line.unitPrice)}`,
+      );
       item.append(
         image,
         copyColumn,
@@ -222,7 +223,7 @@ export default function decorate(block) {
       ? 'Free' : money(order.displayedTotals.shipping);
     const taxLabel = `Tax (${checkoutConfig.taxBasisPoints / 100}%)`;
     const discountLabel = order.couponCode ? `Discount (${order.couponCode})` : 'Discount';
-    const totalLabel = order.paymentMethod === 'cod-simulated' ? 'Order Total' : 'Total Paid';
+    const totalLabel = order.paymentMethod === 'cod' ? 'Order Total' : 'Simulated Total';
     const financialRows = [
       [subtotalLabel, money(order.displayedTotals.subtotal)],
       ['Shipping', shippingLabel],
@@ -304,7 +305,7 @@ export default function decorate(block) {
 
   async function load(current) {
     if (route.status !== 'selected' || route.step !== 'order-confirmation'
-      || !route.checkoutId) {
+      || !route.orderId) {
       unavailable('This order reference is missing or invalid. Return to Payment and try again.');
       return;
     }
@@ -313,18 +314,13 @@ export default function decorate(block) {
     status.textContent = 'Checking your order...';
     try {
       const context = getOrderContext(doc);
-      const checkout = await context.loadCompletedOrder(route.checkoutId);
+      const order = await context.getCompletedOrder(route.orderId);
       if (!connected || current !== generation || !block.isConnected) return;
-      if (checkout?.lifecycle !== 'completed') {
-        unavailable('Order completion could not be confirmed. Your cart and details are preserved.');
-        return;
-      }
-      const order = checkout.completedOrder;
-      if (!order || order.checkoutId !== route.checkoutId || order.source !== route.source) {
+      if (!order || order.orderId !== route.orderId || order.source !== route.source) {
         unavailable('This order is completed, but its historical order details are unavailable.');
         return;
       }
-      const cartUpdated = store.clearPurchasedCartOnce(order.checkoutId, order.lines);
+      const cartUpdated = store.clearPurchasedCartOnce(order.orderId, order.lines);
       let catalogueState = store.getState();
       if (order.lines.some((line) => !line.image
         && !catalogueState.products.some((product) => product.id === line.productId))) {
@@ -333,8 +329,8 @@ export default function decorate(block) {
       }
       render(
         { completedOrder: order, appState: catalogueState },
-        store.getConfirmedDeliveryDetails(order.checkoutId),
-        store.getConfirmedContactDetails(order.checkoutId),
+        store.getConfirmedDeliveryDetails(order.orderId),
+        store.getConfirmedContactDetails(order.orderId),
         cartUpdated,
       );
     } catch {

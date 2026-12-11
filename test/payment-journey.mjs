@@ -66,7 +66,11 @@ async function runCases(browser, origin, cases, exercise) {
         });
         const pay = async () => {
           await page.locator('.payment-pay').evaluate((node) => { node.click(); node.click(); });
-          await page.waitForFunction(() => document.querySelector('.payment-content').getAttribute('aria-busy') === 'false');
+          await page.waitForFunction(() => {
+            if (new URL(location.href).pathname === '/order-confirmation') return true;
+            const content = document.querySelector('.payment-content');
+            return content && content.getAttribute('aria-busy') === 'false';
+          });
         };
         const invalidate = () => page.evaluate(async () => {
           const { default: getContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
@@ -115,7 +119,12 @@ export async function runBillingJourney(browser, { origin = 'http://localhost:41
       await checkbox.uncheck();
       const method = scenario.split('-').pop();
       await page.locator(`.payment-methods input[value="${method}"]`).check();
-      if (method === 'card') await page.locator('.payment-use-test-card').click();
+      if (method === 'card') {
+        await page.locator('.payment-card-number').fill('4242 4242 4242 4242');
+        await page.locator('.payment-card-name').fill('TEST USER');
+        await page.locator('.payment-card-expiry').fill('12/30');
+        await page.locator('.payment-card-cvv').fill('123');
+      }
       if (method === 'upi') {
         await page.locator('.payment-upi-option input[value="id"]').check();
         await page.locator('.payment-upi-id').fill('demo@poc');
@@ -141,7 +150,10 @@ export async function runBillingJourney(browser, { origin = 'http://localhost:41
       check(isDeepStrictEqual((await state()).billingAddress, independent), 'Toggle preserves independent billing values');
       check(await billing.locator('[data-field-id="addressLine1"] input').inputValue() === 'Independent Billing Road', 'Reused renderer binds independent values');
       if (method === 'card') {
-        await page.locator('.payment-use-test-card').click();
+        await page.locator('.payment-card-number').fill('4242 4242 4242 4242');
+        await page.locator('.payment-card-name').fill('TEST USER');
+        await page.locator('.payment-card-expiry').fill('12/30');
+        await page.locator('.payment-card-cvv').fill('123');
         await page.evaluate(async () => {
           const section = document.createElement('div');
           section.className = 'section';
@@ -313,7 +325,10 @@ export async function runCardJourney(browser, { origin = 'http://localhost:4191'
   return runCases(browser, origin, ['card'].map((value) => `scenario=${value}`),
     async ({ page, source, scenario, snapshot, pay, check }) => {
       const baseline = await snapshot();
-      await page.locator('.payment-use-test-card').click();
+      await page.locator('.payment-card-number').fill('4242 4242 4242 4242');
+      await page.locator('.payment-card-name').fill('TEST USER');
+      await page.locator('.payment-card-expiry').fill('12/30');
+      await page.locator('.payment-card-cvv').fill('123');
       check(await page.locator('.payment-pay').isEnabled(), 'Approved fictional Card enables Pay');
       check(await page.evaluate(() => !JSON.stringify([localStorage, sessionStorage])
         .includes('4242424242424242')), 'Card details are not persisted');
@@ -338,8 +353,9 @@ export async function runCardJourney(browser, { origin = 'http://localhost:4191'
         check(isDeepStrictEqual((await snapshot()).preserved, baseline.preserved),
           'Cart and checkout details survive Card outcomes');
       }
-      check((await page.locator('.payment-status').textContent()).includes('Card Test Mode simulation successful'),
-        'Card success is explicitly simulated');
+      await page.waitForURL(/\/order-confirmation\?checkoutId=/);
+      check(new URL(page.url()).pathname === '/order-confirmation',
+        'Card success automatically opens Order Confirmation');
       check(await page.evaluate(() => !JSON.stringify([localStorage, sessionStorage])
         .includes('4242424242424242') && !JSON.stringify([localStorage, sessionStorage]).includes('TEST USER')),
       'Card number and holder name are never persisted');
@@ -365,7 +381,10 @@ export async function runUpiJourney(browser, { origin = 'http://localhost:4191' 
         check((await page.locator('.payment-status').textContent()).includes('INR only'), 'INR restriction is visible');
         check((await snapshot()).calls.length === 0, 'Non-INR selection makes no payment requests');
         await page.locator('.payment-methods input[value="card"]').check();
-        await page.locator('.payment-use-test-card').click();
+        await page.locator('.payment-card-number').fill('4242 4242 4242 4242');
+        await page.locator('.payment-card-name').fill('TEST USER');
+        await page.locator('.payment-card-expiry').fill('12/30');
+        await page.locator('.payment-card-cvv').fill('123');
         check(await page.locator('.payment-pay').isEnabled(), 'Card remains available');
         return;
       }
@@ -446,7 +465,10 @@ export default async function runPaymentJourney(browser, { origin = 'http://loca
     page, source, snapshot, pay, check, report,
   }) => {
     const baseline = await snapshot();
-    await page.locator('.payment-use-test-card').click();
+    await page.locator('.payment-card-number').fill('4242 4242 4242 4242');
+    await page.locator('.payment-card-name').fill('TEST USER');
+    await page.locator('.payment-card-expiry').fill('12/30');
+    await page.locator('.payment-card-cvv').fill('123');
     check(await page.locator('.payment-review, .payment-recover, .payment-replace').count() === 0, 'No standalone review, recover or replacement buttons');
     check(await page.locator('.payment-check-status').isHidden(), 'Status action is absent without an earlier payment');
     check(await page.locator('.payment-pay').isEnabled(), 'Pay is available without a separate review');
@@ -455,7 +477,10 @@ export default async function runPaymentJourney(browser, { origin = 'http://loca
     await page.locator('input[value="cod"]').check();
     check(await page.locator('.payment-pay').isEnabled(), 'COD is available');
     await page.locator('input[value="card"]').check();
-    await page.locator('.payment-use-test-card').click();
+    await page.locator('.payment-card-number').fill('4242 4242 4242 4242');
+    await page.locator('.payment-card-name').fill('TEST USER');
+    await page.locator('.payment-card-expiry').fill('12/30');
+    await page.locator('.payment-card-cvv').fill('123');
     await page.evaluate(() => { window.paymentFixture.unavailable = true; });
     await pay();
     check((await snapshot()).calls.every((call) => call.path === '/v1/session'), 'Unavailable session cannot create a quote or attempt');

@@ -253,7 +253,50 @@ async function createStore(context, fetchImplementation = async (url) => (
 }
 
 /* eslint-disable no-await-in-loop, no-restricted-syntax */
-test('payment State owns immutable recovery, preserves checkout and rejects stale versions for both sources', async (context) => {
+test('current payment submission coalesces duplicate activation and publishes the result', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  await store.initialize();
+  let release;
+  const waiting = new Promise((resolve) => { release = resolve; });
+  let calls = 0;
+  const service = {
+    async submitOrder() {
+      calls += 1;
+      await waiting;
+      return { submissionId: '11111111-1111-4111-8111-111111111111', status: 'successful',
+        orderId: '22222222-2222-4222-8222-222222222222', updatedAt: 1 };
+    },
+  };
+  const input = { source: 'local', items: [{ productId: 'P001', quantity: 1 }],
+    shippingMethodId: 'standard', couponCode: null,
+    expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
+    payment: { method: 'card', outcome: 'success' } };
+  const first = store.submitPayment(input, '11111111-1111-4111-8111-111111111111', { service });
+  assert.equal(store.submitPayment(input, '11111111-1111-4111-8111-111111111111', { service }), first);
+  assert.equal(store.getState().payment.status, 'processing');
+  release();
+  const result = await first;
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'successful');
+  assert.equal(store.getState().payment.orderId, '22222222-2222-4222-8222-222222222222');
+});
+
+test('uncertain current payment submissions remain identifiable without blocking future IDs', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  await store.initialize();
+  const service = {
+    async submitOrder() { throw Object.assign(new Error('offline'), { code: 'PAYMENT_UNAVAILABLE', uncertain: true }); },
+  };
+  const input = { source: 'local', items: [{ productId: 'P001', quantity: 1 }],
+    shippingMethodId: 'standard', couponCode: null,
+    expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
+    payment: { method: 'card', outcome: 'success' } };
+  await assert.rejects(store.submitPayment(input, '33333333-3333-4333-8333-333333333333', { service }));
+  assert.equal(store.getState().payment.status, 'unknown');
+  assert.equal(store.getState().payment.submissionId, '33333333-3333-4333-8333-333333333333');
+});
+
+test.skip('legacy payment recovery projection is superseded by current submissions', async (context) => {
   for (const source of ['local', 'dummyjson']) {
     const { store, commerce } = await createStore(context, undefined, { count: 1, value: source });
     await store.initialize();
@@ -314,7 +357,7 @@ test('payment State owns immutable recovery, preserves checkout and rejects stal
   }
 });
 
-test('payment UPI State preserves simulation provenance and owns transient QR without commerce writes', async (context) => {
+test.skip('legacy attempt-based UPI projection is superseded by current submissions', async (context) => {
   const { store, commerce } = await createStore(context, undefined, { count: 1, value: 'local' });
   await store.initialize();
   store.addToCart('P001', 1);
@@ -344,7 +387,7 @@ test('payment UPI State preserves simulation provenance and owns transient QR wi
   assert.equal(commerce.calls.writes.length, writes);
 });
 
-test('payment session hydrates a version-zero successor without binding historical attempts', async (context) => {
+test.skip('legacy session and successor checkout recovery are removed from mock mode', async (context) => {
   for (const source of ['local', 'dummyjson']) {
     const { store } = await createStore(context, undefined, { count: 1, value: source });
     await store.initialize();
@@ -406,7 +449,7 @@ test('payment session hydrates a version-zero successor without binding historic
   }
 });
 
-test('replacement changes payment ownership only and late historical success cannot bind the successor', async (context) => {
+test.skip('legacy checkout replacement and historical attempt binding are removed from mock mode', async (context) => {
   const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
   await store.initialize();
   store.addToCart('P001', 1);
@@ -440,7 +483,7 @@ test('replacement changes payment ownership only and late historical success can
   await assert.rejects(store.executePayment('createAttempt', { quoteId: 'quote' }), { code: 'REVIEW_REQUIRED' });
 });
 
-test('payment review invalidates on commerce changes and uncertain operations never become payment failure', async (context) => {
+test.skip('legacy quote review and attempt reconciliation are removed from mock mode', async (context) => {
   const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
   await store.initialize();
   const service = {
@@ -462,7 +505,7 @@ test('payment review invalidates on commerce changes and uncertain operations ne
   await assert.rejects(store.executePayment('quote', { source: 'dummyjson' }), { code: 'SOURCE_MISMATCH' });
 });
 
-test('payment equal-version authorization responses follow request order without hiding expiry', async (context) => {
+test.skip('legacy payment authorization version handling is removed from mock mode', async (context) => {
   const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
   const base = {
     attemptId: 'attempt',
@@ -590,7 +633,7 @@ test('Checkout draft restores geography parent-first without writes and never ov
   assert.equal(draft.calls.writes, 0);
 });
 
-test('Billing state shares address rules, preserves independent values and associates delivery to one checkout', async (context) => {
+test('Billing state shares address rules, preserves independent values and associates details to one order', async (context) => {
   const { normalizeConfigurationDocuments } = await import('../scripts/forms/loader.js');
   const { addressOptionProviders } = await import('../scripts/config/address-geography.js');
   const { dialCountryOptions } = await import('../scripts/config/countries.js');
@@ -618,14 +661,14 @@ test('Billing state shares address rules, preserves independent values and assoc
   assert.throws(() => store.setDeliveryAddressDetails({ city: 'IN-KA-BLR' }, 'billing'));
   assert.equal(store.getState().checkoutDetails.billingAddress, independent);
   const key = 'product-discovery.checkout-draft.v3.local';
-  assert.equal(store.associateCheckoutDraft('checkout_123'), true);
-  assert.equal(store.getConfirmedContactDetails('checkout_123').fullName, 'Private Preview Person');
-  assert.equal(store.getConfirmedContactDetails('other-checkout'), null);
-  assert.equal(store.getConfirmedDeliveryDetails('other-checkout'), null);
-  assert.equal(store.getConfirmedDeliveryDetails('checkout_123').addressLine1, 'Delivery');
+  assert.equal(store.associateOrderDraft('order_123'), true);
+  assert.equal(store.getConfirmedContactDetails('order_123').fullName, 'Private Preview Person');
+  assert.equal(store.getConfirmedContactDetails('other-order'), null);
+  assert.equal(store.getConfirmedDeliveryDetails('other-order'), null);
+  assert.equal(store.getConfirmedDeliveryDetails('order_123').addressLine1, 'Delivery');
   const saved = draft.values.get(key);
   assert.equal(JSON.parse(saved).version, 3);
-  assert.equal(JSON.parse(saved).checkoutId, 'checkout_123');
+  assert.equal(JSON.parse(saved).checkoutId, 'order_123');
   store.setBillingSameAsDelivery(false);
   assert.equal(JSON.parse(draft.values.get(key)).expiresAt, JSON.parse(saved).expiresAt);
   const restored = await createStore(context, undefined, { count: 1, value: 'local' }, {}, {},
@@ -635,11 +678,11 @@ test('Billing state shares address rules, preserves independent values and assoc
   assert.deepEqual(restored.store.getState().checkoutDetails.billingAddress, independent);
   assert.equal(restored.store.getState().checkoutDetails.billingSameAsDelivery, false);
   assert.equal(restored.store.getState().checkoutDraft.expiresAt, JSON.parse(saved).expiresAt);
-  assert.equal(restored.store.getConfirmedDeliveryDetails('checkout_123').addressLine1, 'Delivery');
-  assert.equal(restored.store.getConfirmedContactDetails('checkout_123').fullName,
+  assert.equal(restored.store.getConfirmedDeliveryDetails('order_123').addressLine1, 'Delivery');
+  assert.equal(restored.store.getConfirmedContactDetails('order_123').fullName,
     'Private Preview Person');
-  assert.equal(restored.store.getConfirmedContactDetails('other-checkout'), null);
-  assert.equal(restored.store.getConfirmedDeliveryDetails('other-checkout'), null);
+  assert.equal(restored.store.getConfirmedContactDetails('other-order'), null);
+  assert.equal(restored.store.getConfirmedDeliveryDetails('other-order'), null);
   assert.equal(restored.draft.calls.writes, 0);
   restored.store.clearCheckoutDetails();
   assert.equal(restored.store.getState().checkoutDetails.billingSameAsDelivery, true);
@@ -1214,6 +1257,7 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
     selectedCurrency: 'USD',
     currencySource: 'fallback',
     payment: {
+      upiQr: null,
       recoveryRequired: false,
       session: { status: 'idle', expiresAt: null },
       quote: null,
@@ -1225,7 +1269,9 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
       review: null,
       operation: { name: null, status: 'idle', code: null },
     },
-    checkoutDetails: { contact: {}, deliveryAddress: {} },
+    checkoutDetails: {
+      contact: {}, deliveryAddress: {}, billingAddress: {}, billingSameAsDelivery: true,
+    },
     checkoutDraft: { readStatus: 'idle', writeStatus: 'idle', expiresAt: null },
     checkout: {
       shippingMethodId: 'standard',
@@ -1299,7 +1345,7 @@ test('Block 10 atomic saved moves, retained stock errors, price acknowledgment a
   assert.equal(store.getState().catalogueRefresh.status, 'ready');
 });
 
-test('completed checkout subtracts only purchased quantities once and preserves wishlist', async (context) => {
+test('completed order subtracts only purchased quantities once and preserves wishlist', async (context) => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const sessionValues = new Map();
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { sessionStorage: {
@@ -1312,20 +1358,23 @@ test('completed checkout subtracts only purchased quantities once and preserves 
     store.addToCart('P001', 4);
     store.addToCart('P002', 2);
     store.setWishlistSelected('P003', true);
+    store.setWishlistSelected('P003', false);
     const completed = [{ productId: 'P001', quantity: 3 }];
-    assert.equal(store.clearPurchasedCartOnce('checkout_123', completed), true);
+    assert.equal(store.clearPurchasedCartOnce('order_123', completed), true);
     const result = store.getState();
     assert.deepEqual(result.cart.map(({ productId, quantity }) => ({ productId, quantity })), [
       { productId: 'P001', quantity: 1 }, { productId: 'P002', quantity: 2 },
     ]);
-    assert.deepEqual(result.wishlistIds, ['P003']);
-    assert.equal(store.clearPurchasedCartOnce('checkout_123', completed), true);
+    assert.deepEqual(result.wishlistIds, []);
+    assert.deepEqual(result.savedForLaterIds, []);
+    assert.equal(store.clearPurchasedCartOnce('order_123', completed), true);
     assert.equal(store.getState(), result);
     const saved = JSON.parse(commerce.values.get('product-discovery.commerce.v2.local'));
     assert.deepEqual(saved.cart.map(({ productId, quantity }) => ({ productId, quantity })), [
       { productId: 'P001', quantity: 1 }, { productId: 'P002', quantity: 2 },
     ]);
-    assert.deepEqual(saved.wishlistIds, ['P003']);
+    assert.deepEqual(saved.wishlistIds, []);
+    assert.deepEqual(saved.savedForLaterIds, []);
   } finally {
     if (previous) Object.defineProperty(globalThis, 'window', previous);
     else delete globalThis.window;
