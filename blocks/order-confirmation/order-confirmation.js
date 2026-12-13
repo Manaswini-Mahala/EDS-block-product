@@ -1,7 +1,7 @@
 import * as store from '../../scripts/state/app-state.js';
 import getOrderContext, { resolveCommerceRoute } from '../../scripts/utils/order-context.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
-import { buildCartUrl } from '../../scripts/utils/product-navigation.js';
+import { buildHomepageUrl } from '../../scripts/utils/product-navigation.js';
 import checkoutConfig, { shippingMethods } from '../../scripts/config/checkout.js';
 import { countries } from '../../scripts/config/countries.js';
 import { states, cities } from '../../scripts/config/address-geography.js';
@@ -180,11 +180,12 @@ export default function decorate(block) {
         ?.find((entry) => entry.id === line.productId);
       const presentationImage = line.image
         ?? product?.image ?? product?.thumbnail ?? '/icons/laptop.svg';
-      const specifications = product?.specifications
+      let specifications = product?.specifications
         ? Object.entries(product.specifications).slice(0, 3)
           .map(([, value]) => value).filter(Boolean)
           .join(' / ')
         : product?.subtitle ?? product?.description ?? 'Store product';
+      if (line.variantLabel) specifications = `${line.variantLabel} / SKU: ${line.sku}`;
       const item = add('li', 'order-confirmation-item');
       const image = doc.createElement('img');
       image.className = 'order-confirmation-item-image';
@@ -292,7 +293,7 @@ export default function decorate(block) {
     layout.append(left, right);
     right.append(deliveryCard, next, actions);
     details.replaceChildren(success, summary, layout);
-    shopping.href = buildCartUrl(route.source);
+    shopping.href = buildHomepageUrl(route.source);
     shopping.hidden = false;
 
     if (!deliveryDetails) {

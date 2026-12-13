@@ -54,7 +54,8 @@ test('requests all configured non-USD targets once and normalizes immutable orde
   assert.equal(url.origin + url.pathname, 'https://api.frankfurter.dev/v2/rates');
   assert.equal(url.searchParams.get('base'), 'USD');
   assert.equal(url.searchParams.get('quotes'), 'INR,EUR,GBP');
-  assert.deepEqual([...url.searchParams.keys()], ['base', 'quotes']);
+  assert.equal(url.searchParams.get('date'), '2026-11-27');
+  assert.deepEqual([...url.searchParams.keys()], ['base', 'quotes', 'date']);
   assert.ok(options.signal instanceof AbortSignal);
   assert.deepEqual(rates, ['INR', 'EUR', 'GBP'].map((target) => {
     const row = rows.find((entry) => entry.quote === target);
@@ -75,7 +76,7 @@ test('requests all configured non-USD targets once and normalizes immutable orde
   });
   assert.throws(() => rates.push({}), TypeError);
   assert.equal(fetchImpl.mock.callCount(), 1);
-  assert.equal(now.mock.callCount(), 1);
+  assert.equal(now.mock.callCount(), 2);
 });
 
 test('returns detached records and discards unrelated provider properties', async (context) => {
@@ -104,7 +105,7 @@ test('every sequential and concurrent call makes a fresh request without caching
   assert.notEqual(pending, another);
   await Promise.all([pending, another]);
   assert.equal(fetchImpl.mock.callCount(), 4);
-  assert.equal(now.mock.callCount(), 4);
+  assert.equal(now.mock.callCount(), 8);
   const signals = fetchImpl.mock.calls.map(({ arguments: args }) => args[1].signal);
   assert.equal(new Set(signals).size, 4);
 });
@@ -165,6 +166,52 @@ test('accepts leap days and differing observation dates and uses the injected UT
   await assert.rejects(provider.loadRates(), { code: 'INVALID_DATA' });
   payload[0].date = '2026-11-26';
   await provider.loadRates();
+});
+
+test('dates normal and forced requests by UTC across local midnight and subsequent UTC days', async (context) => {
+  let time = Date.parse('2026-11-28T02:30:00+05:30');
+  const fetchImpl = context.mock.fn(async () => responseFor());
+  const provider = createFrankfurterRateProvider({ fetchImpl, now: () => time });
+  await provider.loadRates();
+  time = Date.parse('2026-11-28T00:30:00Z');
+  await provider.loadRates({ refresh: true });
+  const [normal, refreshed] = fetchImpl.mock.calls.map(({ arguments: args }) => args);
+  assert.equal(normal[0].searchParams.get('date'), '2026-11-27');
+  assert.equal(normal[1].cache, undefined);
+  assert.equal(refreshed[0].searchParams.get('date'), '2026-11-28');
+  assert.equal(refreshed[1].cache, 'no-store');
+  assert.notEqual(normal[0], refreshed[0]);
+});
+
+test('weekends and holidays retain previous-business-day observations and fresh receipt metadata', async (context) => {
+  const payload = rows.map((row) => ({ ...row, date: '2026-12-24' }));
+  const fetchImpl = context.mock.fn(async () => responseFor(payload));
+  let time = Date.parse('2026-12-25T12:00:00Z');
+  const provider = createFrankfurterRateProvider({ fetchImpl, now: () => time });
+  const holiday = await provider.loadRates();
+  time = Date.parse('2026-12-27T12:00:00Z');
+  const weekend = await provider.loadRates({ refresh: true });
+  assert.equal(fetchImpl.mock.calls[0].arguments[0].searchParams.get('date'), '2026-12-25');
+  assert.equal(fetchImpl.mock.calls[1].arguments[0].searchParams.get('date'), '2026-12-27');
+  [holiday, weekend].forEach((rates) => {
+    assert.ok(rates.every((rate) => rate.asOf === '2026-12-24'));
+    assert.ok(rates.every((rate) => (
+      rate.expiresAt === rate.fetchedAt + currencyConfig.rateCacheDurationMs
+    )));
+  });
+  assert.equal(weekend[0].fetchedAt, time);
+});
+
+test('a local-calendar-today observation still fails when it is in the UTC future', async (context) => {
+  const payload = rows.map((row) => ({ ...row, date: '2026-11-28' }));
+  const fetchImpl = context.mock.fn(async () => responseFor(payload));
+  const provider = createFrankfurterRateProvider({
+    fetchImpl, now: () => Date.parse('2026-11-28T02:30:00+05:30'),
+  });
+  await assert.rejects(provider.loadRates({ refresh: true }), {
+    code: 'INVALID_DATA', message: 'Invalid Frankfurter rates: observation date.',
+  });
+  assert.equal(fetchImpl.mock.calls[0].arguments[0].searchParams.get('date'), '2026-11-27');
 });
 
 test('rejects invalid clock timestamps', async (context) => {
@@ -274,7 +321,7 @@ test('cleans up timers after success and every early failure path', async (conte
   ], async (nestedContext, [code, implementation, invalidClock]) => {
     nestedContext.mock.timers.enable({ apis: ['setTimeout'] });
     let signal;
-    const { provider, now } = createProvider(nestedContext, (url, options) => {
+    const { provider, now, fetchImpl } = createProvider(nestedContext, (url, options) => {
       signal = options.signal;
       return implementation();
     });
@@ -282,6 +329,7 @@ test('cleans up timers after success and every early failure path', async (conte
     if (code) await assert.rejects(provider.loadRates(), { code });
     else await provider.loadRates();
     nestedContext.mock.timers.tick(10000);
-    assert.equal(signal.aborted, false);
+    if (invalidClock) assert.equal(fetchImpl.mock.callCount(), 0);
+    else assert.equal(signal.aborted, false);
   });
 });

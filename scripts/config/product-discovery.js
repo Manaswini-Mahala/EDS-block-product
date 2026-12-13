@@ -1,3 +1,5 @@
+export const discoveryDesktopMedia = '(min-width: 1065px)';
+
 /** @type {import('../models/product-discovery').ProductDiscoveryConfig} */
 const productDiscoveryConfig = Object.freeze({
   productsEndpoint: 'https://dummyjson.com/products',

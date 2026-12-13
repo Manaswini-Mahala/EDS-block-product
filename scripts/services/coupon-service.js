@@ -1,11 +1,15 @@
 import checkoutConfig from '../config/checkout.js';
 import loadCouponConfiguration from '../config/coupons.js';
+import { resolveCartProduct } from '../selectors/cart-selectors.js';
 
 export function cartFingerprint(snapshot, source) {
   const products = new Map(snapshot.products.map((product) => [product.id, product]));
   return JSON.stringify([source, checkoutConfig.ruleRevision, snapshot.cart.map((entry) => {
-    const product = products.get(entry.productId);
-    return [entry.productId, entry.quantity, product?.price, product?.stock, product?.availability];
+    const base = products.get(entry.productId);
+    let product;
+    try { product = base && resolveCartProduct(base, entry.variantId); } catch { product = null; }
+    return [entry.productId, entry.variantId ?? null, entry.quantity,
+      product?.price, product?.stock, product?.availability];
   })]);
 }
 

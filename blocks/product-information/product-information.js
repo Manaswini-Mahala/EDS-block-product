@@ -1,6 +1,9 @@
-import { getDiscoveryPricing } from '../../scripts/utils/product-discovery-context.js';
+import {
+  getDiscoveryPricing, getProductDetailContext,
+} from '../../scripts/utils/product-discovery-context.js';
 import { productDetailMessage, watchProductDetail } from '../../scripts/utils/product-detail-block.js';
 import { openProductReview } from '../../scripts/utils/product-review-navigation.js';
+import { resolveProductVariant } from '../../scripts/selectors/product-variant-selectors.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -85,6 +88,7 @@ export default function decorate(block) {
   existing?.lifecycle.disconnect();
   const doc = block.ownerDocument;
   const pricing = getDiscoveryPricing(doc);
+  const detailContext = getProductDetailContext(doc);
   const locale = doc.documentElement.lang || undefined;
   const authored = element('div', 'product-information-authored');
   authored.append(...block.childNodes);
@@ -137,6 +141,13 @@ export default function decorate(block) {
   const original = element('p');
   original.append(originalLabel, originalPrice);
   comparison.append(original, savings);
+  const variantSelector = element('fieldset', 'product-information-variants');
+  const variantCards = element('div', 'product-information-variant-cards');
+  const variantDisclosure = element(
+    'p',
+    'product-information-variant-disclosure',
+    'Locally authored demonstration configurations; RAM information is not provider-supplied.',
+  );
   const description = element('p', 'product-information-description');
   const summaries = element('dl', 'product-information-summaries');
   summaries.setAttribute('aria-label', 'Product specification highlights');
@@ -151,6 +162,7 @@ export default function decorate(block) {
     priceRow,
     comparison,
     priceNotice,
+    variantSelector,
     summaries,
     features,
     metadata,
@@ -159,6 +171,59 @@ export default function decorate(block) {
   block.replaceChildren(authored, status, retry, content);
   let currentProduct;
   let currentSource;
+  let currentVariantGroup;
+  let variantInputs = new Map();
+  let variantPrices = new Map();
+
+  function renderVariantOptions(product, snapshot) {
+    const group = product.variantGroups?.[0] ?? null;
+    variantSelector.hidden = !group;
+    if (!group) {
+      currentVariantGroup = null;
+      variantInputs = new Map();
+      variantPrices = new Map();
+      return;
+    }
+    const baseProduct = snapshot.appState.products.find(
+      (item) => item.id === product.id,
+    ) ?? product;
+    if (group !== currentVariantGroup) {
+      currentVariantGroup = group;
+      variantInputs = new Map();
+      variantPrices = new Map();
+      const legend = element('legend', 'product-information-variant-label', group.label);
+      variantCards.replaceChildren(...group.options.map((option) => {
+        const card = element('label', 'product-information-variant-card');
+        const radio = element('input', 'product-information-variant-radio');
+        radio.type = 'radio';
+        radio.name = `product-information-variant-${sequence}-${group.id}`;
+        radio.value = option.id;
+        radio.addEventListener('change', () => {
+          if (radio.checked) detailContext.selectVariant(group.id, option.id);
+        });
+        const label = element('span', 'product-information-variant-option', option.label);
+        const optionPrice = element('strong', 'product-information-variant-price');
+        const contents = element('span', 'product-information-variant-copy');
+        contents.append(label, optionPrice);
+        card.append(radio, contents);
+        variantInputs.set(option.id, radio);
+        variantPrices.set(option.id, optionPrice);
+        return card;
+      }));
+      variantSelector.replaceChildren(legend, variantCards, variantDisclosure);
+      variantSelector.setAttribute('aria-describedby', demonstration.id);
+    }
+    const selected = snapshot.variantSelections[group.id] ?? group.defaultVariantId;
+    variantInputs.forEach((radio, id) => { radio.checked = id === selected; });
+    group.options.forEach((option) => {
+      const optionProduct = resolveProductVariant(
+        baseProduct,
+        { [group.id]: option.id },
+      ).product;
+      const formatted = pricing.formatAmount(optionProduct.price, locale);
+      variantPrices.get(option.id).textContent = formatted ?? 'Price unavailable';
+    });
+  }
 
   function render(snapshot) {
     block.dataset.productStatus = snapshot.status;
@@ -170,6 +235,7 @@ export default function decorate(block) {
     if (snapshot.status !== 'ready') return;
     const { product } = snapshot;
     currentSource = snapshot.route.source;
+    renderVariantOptions(product, snapshot);
     if (product !== currentProduct) {
       currentProduct = product;
       const isDemonstration = product.pdpContentProvenance?.kind === 'demonstration';
@@ -230,23 +296,25 @@ export default function decorate(block) {
         else node.removeAttribute('aria-describedby');
       });
       metadata.replaceChildren();
-      [['Brand', product.brand], ['Category', product.category]].forEach(([label, value]) => {
-        if (!value?.trim()) return;
-        const pair = element('div');
-        pair.append(element('dt', '', label), element('dd', '', value));
-        metadata.append(pair);
-      });
+      [['Brand', product.brand], ['Category', product.category], ['SKU', product.sku]]
+        .forEach(([label, value]) => {
+          if (!value?.trim()) return;
+          const pair = element('div');
+          pair.append(element('dt', '', label), element('dd', '', value));
+          metadata.append(pair);
+        });
       metadata.hidden = !metadata.children.length;
       description.textContent = product.description || '';
       description.hidden = !product.description?.trim();
     }
-    const formatted = pricing.formatPrice(product.id, locale);
+    const formatted = pricing.formatAmount(product.price, locale);
     const priceText = formatted ?? (!Number.isFinite(product.price)
       || snapshot.pricing.status === 'error' || snapshot.pricing.status === 'ready'
       ? 'Price unavailable' : 'Loading price...');
     if (price.textContent !== priceText) price.textContent = priceText;
     const { quote } = snapshot.pricing;
-    const priceComparison = pricing.formatComparison(product.id, locale);
+    const priceComparison = typeof product.originalPrice === 'number'
+      ? pricing.formatComparisonAmounts(product.price, product.originalPrice, locale) : null;
     const originalText = priceComparison?.original || '';
     const comparisonHidden = priceComparison === null;
     if (comparison.hidden !== comparisonHidden) comparison.hidden = comparisonHidden;

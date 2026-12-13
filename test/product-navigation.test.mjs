@@ -15,7 +15,7 @@ test('Payment and Order Confirmation routes are source-safe and require one orde
   });
 });
 import {
-  buildProductUrl, readProductRoute, buildCartUrl, cartSourceForPath,
+  buildProductUrl, readProductRoute, buildCartUrl, buildHomepageUrl, cartSourceForPath,
   buildCommerceUrl, readCommerceRoute, buildOrderConfirmationUrl,
 } from '../scripts/utils/product-navigation.js';
 
@@ -38,6 +38,12 @@ test('cart destinations preserve source without query-based source overrides', (
   assert.equal(cartSourceForPath('/cart'), 'dummyjson');
   assert.equal(cartSourceForPath('/product'), null);
   assert.throws(() => buildCartUrl('other'), TypeError);
+});
+
+test('Continue Shopping destinations use the source catalogue homepage, not Cart', () => {
+  assert.equal(buildHomepageUrl('dummyjson'), '/');
+  assert.equal(buildHomepageUrl('local'), '/local/');
+  assert.throws(() => buildHomepageUrl('other'), TypeError);
 });
 
 test('builds the shared route for local and API-style string IDs', () => {

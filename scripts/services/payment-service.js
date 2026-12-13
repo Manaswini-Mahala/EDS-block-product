@@ -1,4 +1,5 @@
 import paymentConfig from '../config/payment.js';
+import { cartIdentity } from '../selectors/cart-selectors.js';
 
 /* eslint-disable no-await-in-loop */
 
@@ -68,7 +69,13 @@ function validOrder(value) {
       || !/^[A-Z0-9_-]{1,40}$/.test(value.couponCode)))
     || !['card', 'upi', 'cod'].includes(value.paymentMethod)
     || value.outcome !== (value.paymentMethod === 'cod' ? 'accepted' : 'simulated')) return false;
-  return value.lines.every((line) => exact(line, ['productId', 'name', 'image', 'quantity', 'unitPrice', 'lineTotal'])
+  return value.lines.every((line) => exact(line, ['productId', 'name', 'image', 'quantity', 'unitPrice', 'lineTotal',
+    ...(Object.hasOwn(line ?? {}, 'variantId') ? ['variantId'] : []),
+    ...(Object.hasOwn(line ?? {}, 'variantLabel') ? ['variantLabel', 'sku'] : [])])
+    && (line.variantId === undefined || (typeof line.variantId === 'string'
+      && /^[A-Za-z0-9_-]{1,80}$/.test(line.variantId)))
+    && (line.variantLabel === undefined || (typeof line.variantLabel === 'string'
+      && line.variantLabel.length > 0 && typeof line.sku === 'string' && line.sku.length > 0))
     && typeof line.productId === 'string' && line.productId.length > 0
     && typeof line.name === 'string' && line.name.length > 0
     && (line.image === null || (typeof line.image === 'string' && line.image.length <= 2048))
@@ -100,12 +107,16 @@ function validateInput(input, submissionId) {
       || !/^[A-Z0-9_-]{1,40}$/.test(input.couponCode))) || !validMoney(input.expectedMoney)) {
     throw new PaymentServiceError('INVALID_DATA');
   }
-  const validItems = input.items.every((item) => exact(item, ['productId', 'quantity'])
+  const validItems = input.items.every((item) => exact(item, ['productId', 'quantity',
+    ...(Object.hasOwn(item ?? {}, 'variantId') ? ['variantId'] : [])])
+    && (item.variantId === undefined || (typeof item.variantId === 'string'
+      && /^[A-Za-z0-9_-]{1,80}$/.test(item.variantId)))
     && typeof item.productId === 'string' && !!item.productId.trim()
     && item.productId.trim() === item.productId
     && Number.isSafeInteger(item.quantity) && item.quantity > 0);
-  const itemIds = input.items.map((item) => item.productId);
-  if (!validItems || new Set(itemIds).size !== itemIds.length) {
+  if (!validItems) throw new PaymentServiceError('INVALID_DATA');
+  const itemIds = input.items.map((item) => cartIdentity(item.productId, item.variantId));
+  if (new Set(itemIds).size !== itemIds.length) {
     throw new PaymentServiceError('INVALID_DATA');
   }
   const { payment } = input;

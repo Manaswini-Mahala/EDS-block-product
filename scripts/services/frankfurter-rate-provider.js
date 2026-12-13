@@ -87,9 +87,14 @@ export default function createFrankfurterRateProvider({
         : 'Unable to load Frankfurter exchange rates.',
     );
     try {
+      const requestedAt = now();
+      if (!Number.isSafeInteger(requestedAt) || requestedAt < 0
+        || !Number.isFinite(new Date(requestedAt).getTime())) invalid('clock timestamp');
+      const requestUrl = new URL(ratesUrl);
+      requestUrl.searchParams.set('date', new Date(requestedAt).toISOString().slice(0, 10));
       let response;
       try {
-        response = await fetchImpl(ratesUrl, {
+        response = await fetchImpl(requestUrl, {
           signal: controller.signal,
           ...(refresh ? { cache: 'no-store' } : {}),
         });

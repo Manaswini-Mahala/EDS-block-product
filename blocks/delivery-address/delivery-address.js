@@ -156,6 +156,7 @@ export default function decorate(block) {
         const inherited = billing && snapshot.checkoutDetails.billingSameAsDelivery;
         if (!connected || !block.isConnected
           || (values === lastValues && inherited === lastSame)) return;
+        if (billing && inherited !== lastSame) touched.clear();
         lastValues = values;
         lastSame = inherited;
         same.checked = inherited;

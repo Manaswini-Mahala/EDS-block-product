@@ -33,6 +33,9 @@ export interface ProductPricingServiceContract {
   getSnapshot(): ProductPricingSnapshot;
   formatPrice(id: string, locale?: string): string | null;
   formatComparison(id: string, locale?: string): FormattedPriceComparison | null;
+  formatAmount(amount: number, locale?: string): string | null;
+  formatComparisonAmounts(amount: number, originalPrice: number | undefined,
+    locale?: string): FormattedPriceComparison | null;
   formatUsd(amount: number, locale?: string): string | null;
 }
 

@@ -9,6 +9,7 @@ const localUrl = new URL('../scripts/services/local-product-adapter.js', import.
 const apiUrl = new URL('../scripts/services/dummyjson-product-service.js', import.meta.url);
 const loaderUrl = new URL('../scripts/services/product-service.js', import.meta.url);
 const normalizerUrl = new URL('../scripts/services/product-normalizer.js', import.meta.url);
+const variantsUrl = new URL('../scripts/selectors/product-variant-selectors.js', import.meta.url);
 const configUrl = new URL('../scripts/config/product-discovery.js', import.meta.url);
 const enrichmentUrl = new URL('../scripts/config/product-enrichment.js', import.meta.url);
 const catalogueUrl = new URL('../data/products.json', import.meta.url);
@@ -16,9 +17,8 @@ const enrichmentDataUrl = new URL('../data/product-enrichment.json', import.meta
 const enrichmentText = await readFile(enrichmentDataUrl, 'utf8');
 const enrichmentRecords = JSON.parse(enrichmentText);
 const moduleSources = new Map(await Promise.all(
-  [localUrl, apiUrl, loaderUrl, normalizerUrl, configUrl, enrichmentUrl].map(async (url) => [
-    url.href, await readFile(url, 'utf8'),
-  ]),
+  [localUrl, apiUrl, loaderUrl, normalizerUrl, variantsUrl, configUrl, enrichmentUrl]
+    .map(async (url) => [url.href, await readFile(url, 'utf8')]),
 ));
 const localRecords = [
   {
@@ -135,36 +135,34 @@ test('authored enrichment JSON has unique decoded keys and only the approved dem
   });
   [
     ['78', { processor: 'M1 Pro', display: 'Retina display' },
-      ['M1 Pro', '16 GB', '512 GB SSD', 'Retina display'],
+      ['M1 Pro', '8 GB', '512 GB SSD', 'Retina display'],
       ['Powerful and sleek design', 'Space Grey finish', 'Sample feature: creative workflows']],
-    ['79', { display: 'Dual screens' }, ['Intel Core i7', '16 GB', '1 TB SSD', 'Dual screens'],
+    ['79', { display: 'Dual screens' }, ['Intel Core i7', '8 GB', '1 TB SSD', 'Dual screens'],
       ['Productivity for creative professionals', 'Versatile creative workflows',
         'Sample feature: a dedicated creative workspace']],
     ['80', { display: 'High-resolution touchscreen' },
-      ['Intel Core i7', '16 GB', '512 GB SSD', 'Touchscreen'],
+      ['Intel Core i7', '8 GB', '512 GB SSD', 'Touchscreen'],
       ['Slim and stylish design', 'For users on the go', 'Sample feature: mobile productivity']],
     ['81', { 'form factor': '2-in-1 convertible', hinge: 'Flexible hinge' },
-      ['Intel Core i7', '16 GB', '512 GB SSD', '13.9-inch FHD'],
+      ['Intel Core i7', '8 GB', '512 GB SSD', '13.9-inch FHD'],
       ['Laptop and tablet modes', 'Versatile and portable design',
         'Sample feature: adaptable everyday workflows']],
-    ['82', { display: 'InfinityEdge' }, ['Intel Core i7', '16 GB', '512 GB SSD', 'InfinityEdge'],
+    ['82', { display: 'InfinityEdge' }, ['Intel Core i7', '8 GB', '512 GB SSD', 'InfinityEdge'],
       ['Compact design', 'Performance for varied tasks', 'Sample feature: a portable work setup']],
   ].forEach(([id, specifications, values, highlights]) => {
-    assert.deepEqual(enrichmentRecords.dummyjson[id], {
-      specifications,
-      specificationHighlightKeys: Object.keys(specifications),
-      specificationHighlights: [
-        ['processor', 'cpu', 'Processor'], ['ram', 'memory', 'RAM'],
-        ['storage', 'hard-drive', 'Storage'], ['display', 'monitor', 'Display'],
-      ].map(([key, icon, label], index) => ({
-        key, icon, label, value: values[index],
-      })),
-      highlights,
-      pdpContentProvenance: {
-        kind: 'demonstration',
-        source: `DummyJSON product ${id} description and illustrative sample hardware/features, reviewed 2026-12-07`,
-      },
-    });
+    const entry = enrichmentRecords.dummyjson[id];
+    assert.deepEqual(entry.specifications, specifications);
+    assert.deepEqual(entry.specificationHighlightKeys, Object.keys(specifications));
+    assert.deepEqual(entry.specificationHighlights, [
+      ['processor', 'cpu', 'Processor'], ['ram', 'memory', 'RAM'],
+      ['storage', 'hard-drive', 'Storage'], ['display', 'monitor', 'Display'],
+    ].map(([key, icon, label], index) => ({
+      key, icon, label, value: values[index],
+    })));
+    assert.deepEqual(entry.highlights, highlights);
+    assert.equal(entry.pdpContentProvenance.kind, 'demonstration');
+    assert.equal(entry.variantGroups[0].defaultVariantId, `dummyjson-${id}-ram-8gb`);
+    assert.deepEqual(entry.variantGroups[0].options.map((option) => option.label), ['8 GB', '16 GB']);
   });
   [
     '{"1": {}, "1": {}}',
@@ -176,11 +174,11 @@ test('authored enrichment JSON has unique decoded keys and only the approved dem
 
 test('approved laptop enrichment resolves exact IDs without changing provider fields', async (context) => {
   const records = [
-    { id: 78, title: 'Apple MacBook Pro 14 Inch Space Grey' },
-    { id: 79, title: 'Asus Zenbook Pro Dual Screen Laptop' },
-    { id: 80, title: 'Huawei Matebook X Pro' },
-    { id: 81, title: 'Lenovo Yoga 920' },
-    { id: 82, title: 'New DELL XPS 13 9300 Laptop' },
+    { id: 78, title: 'Apple MacBook Pro 14 Inch Space Grey', price: 1999.99 },
+    { id: 79, title: 'Asus Zenbook Pro Dual Screen Laptop', price: 1799.99 },
+    { id: 80, title: 'Huawei Matebook X Pro', price: 1399.99 },
+    { id: 81, title: 'Lenovo Yoga 920', price: 1099.99 },
+    { id: 82, title: 'New DELL XPS 13 9300 Laptop', price: 1499.99 },
     { id: 178, title: 'Unconfigured test fixture' },
   ].map((record) => ({
     ...record,
@@ -201,19 +199,22 @@ test('approved laptop enrichment resolves exact IDs without changing provider fi
     const entry = enrichmentRecords.dummyjson[product.id];
     assert.equal(product.name, records[index].title);
     assert.deepEqual(product.specificationHighlightKeys, entry.specificationHighlightKeys);
-    assert.deepEqual(product.highlights, entry.highlights);
+    assert.deepEqual(product.highlights, entry.variantGroups[0].options[0].overrides.highlights);
     assert.deepEqual(product.specificationHighlights, entry.specificationHighlights);
     assert(Object.isFrozen(product.specificationHighlights)
       && product.specificationHighlights.every(Object.isFrozen));
     Object.entries(entry.specifications).forEach(([key, value]) => {
       assert.equal(product.specifications[key], value);
     });
-    assert.equal(product.specifications.SKU, records[index].sku);
+    assert.equal(product.sku, `DEMO-0${78 + index}-RAM8`);
+    assert.equal(product.specifications.SKU, product.sku);
     assert.equal(product.warranty, records[index].warrantyInformation);
     assert.equal(product.delivery.text, records[index].shippingInformation);
     assert.equal(product.returnPolicy, records[index].returnPolicy);
     assert.equal(product.pdpContentProvenance.kind, 'demonstration');
-    assert.equal(product.price, undefined);
+    assert.equal(product.price, records[index].price);
+    assert.equal(product.specifications.ram, '8 GB');
+    assert.equal(product.sku, `DEMO-0${78 + index}-RAM8`);
     assert.equal(product.reviewCount, undefined);
     assert(Object.isFrozen(product.specifications) && Object.isFrozen(product.highlights));
   });

@@ -1,3 +1,4 @@
+/* eslint no-use-before-define: ["error", { "functions": false }] */
 import {
   addToCart, getState, getProductSourceSelection, initialize,
   setComparisonSelected, setSort, subscribe,
@@ -5,9 +6,13 @@ import {
 import { selectAddCapacity } from '../../scripts/selectors/cart-selectors.js';
 import { selectProducts } from '../../scripts/selectors/product-selectors.js';
 import { createPriceFormatter, registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
-import { buildProductUrl } from '../../scripts/utils/product-navigation.js';
+import { buildCartUrl, buildProductUrl } from '../../scripts/utils/product-navigation.js';
+import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
+import createToastNotification from '../../scripts/utils/toast-notification.js';
 
 const instances = new WeakMap();
+const MOBILE_BATCH_SIZE = 8;
+const ADDED_FEEDBACK_MS = 2000;
 const catalogueUrl = new URL('../../data/products.json', import.meta.url);
 const sortOptions = [
   ['price-asc', 'Price: low to high'],
@@ -66,7 +71,7 @@ function priceFormatter(block) {
   };
 }
 
-function productRow(product, headingTag, onComparison, onAdd) {
+function productRow(product, headingTag, onComparison, onAdd, eager = false) {
   const row = element('li', 'product-listing-item');
   row.dataset.productId = product.id;
   const media = element('div', 'product-listing-media');
@@ -75,7 +80,7 @@ function productRow(product, headingTag, onComparison, onAdd) {
   if (product.image?.trim()) {
     const image = element('img');
     image.alt = product.name;
-    image.loading = 'lazy';
+    image.loading = eager ? 'eager' : 'lazy';
     image.width = 480;
     image.height = 360;
     image.addEventListener('load', () => { fallback.hidden = true; });
@@ -116,7 +121,12 @@ function productRow(product, headingTag, onComparison, onAdd) {
   checkbox.addEventListener('change', () => onComparison(product.id, checkbox));
   label.append(checkbox, element('span', '', 'Compare'));
   content.append(label);
-  const add = element('button', 'product-listing-add ds-button ds-button-primary', 'Add to cart');
+  const add = element('button', 'product-listing-add ds-button ds-button-primary');
+  const addLabel = element('span', 'product-listing-add-label', 'Add to cart');
+  const addedLabel = element('span', 'product-listing-add-success', 'Added');
+  addedLabel.hidden = true;
+  addedLabel.setAttribute('aria-hidden', 'true');
+  add.append(addLabel, addedLabel);
   add.type = 'button';
   add.setAttribute('aria-label', `Add ${product.name} to cart`);
   add.addEventListener('click', () => onAdd(product.id, add, link));
@@ -142,6 +152,8 @@ export default function decorate(block) {
   let pricing;
   let unsubscribePricing;
   const rows = new Map();
+  const addedTimers = new Map();
+  let toast;
   const locale = block.ownerDocument.documentElement.lang || undefined;
   function updatePrices() {
     rows.forEach(({ price, product }, id) => {
@@ -194,10 +206,32 @@ export default function decorate(block) {
   filterAction.disabled = true;
   filterAction.setAttribute('aria-haspopup', 'dialog');
   mobileActions.append(filterAction);
-  const desktop = window.matchMedia('(min-width: 900px)');
+  const desktop = window.matchMedia(discoveryDesktopMedia);
   let pairedFilter = null;
+  let pairedComparison = null;
+  const comparisonAction = element('button', 'product-listing-comparison-action ds-button ds-button-outline');
+  comparisonAction.type = 'button';
+  comparisonAction.hidden = true;
+  comparisonAction.setAttribute('aria-haspopup', 'dialog');
+  comparisonAction.addEventListener('click', () => {
+    pairedComparison?.dispatchEvent(new CustomEvent('discovery-comparison-request', {
+      detail: { listing: block, trigger: comparisonAction },
+    }));
+  });
+  toolbar.append(comparisonAction);
+
+  function comparisonPresentation(snapshot = getState()) {
+    const selected = snapshot.comparisonIds.length;
+    comparisonAction.hidden = desktop.matches || !pairedComparison || !selected;
+    comparisonAction.textContent = `Compare (${selected}/${snapshot.comparisonLimit})`;
+    comparisonAction.setAttribute('aria-label', `Open product comparison, ${selected} of ${snapshot.comparisonLimit} selected`);
+    const dialog = pairedComparison?.querySelector('.product-comparison-dialog');
+    if (dialog) comparisonAction.setAttribute('aria-controls', dialog.id);
+    else comparisonAction.removeAttribute('aria-controls');
+  }
 
   function responsiveActions() {
+    comparisonPresentation();
     const mobile = !desktop.matches && Boolean(pairedFilter);
     mobileActions.hidden = !mobile;
     if (mobile) mobileActions.prepend(sortLabel);
@@ -233,14 +267,89 @@ export default function decorate(block) {
   const pagination = element('nav', 'product-listing-pagination');
   pagination.setAttribute('aria-label', 'Product pages');
   pagination.hidden = true;
+  const progress = element('div', 'product-listing-progress');
+  progress.hidden = true;
+  const sentinel = element('div', 'product-listing-sentinel');
+  sentinel.setAttribute('aria-hidden', 'true');
+  const loadMore = element('button', 'product-listing-load-more ds-button ds-button-outline', 'Load more products');
+  loadMore.type = 'button';
+  const end = element('p', 'product-listing-end', 'You have reached the end of the products.');
+  const batchStatus = element('p', 'product-listing-batch-status ds-visually-hidden');
+  batchStatus.setAttribute('role', 'status');
+  batchStatus.setAttribute('aria-live', 'polite');
+  batchStatus.setAttribute('aria-atomic', 'true');
+  progress.append(sentinel, loadMore, end);
   block.dataset.view = 'grid';
   block.replaceChildren(...[
-    authored, toolbar, status, feedback, retry, list, pagination, mobileActions,
+    authored, toolbar, status, feedback, retry, list, pagination, progress,
+    batchStatus, mobileActions,
   ]);
   let previousIds = [];
   let currentPage = 1;
   let previousCriteria = '';
   let previousPagination = '';
+  let visibleCount = MOBILE_BATCH_SIZE;
+  let matchingProducts = [];
+  let progressiveObserver;
+  let loadingBatch = false;
+  let connected = false;
+
+  function stopProgressiveLoading() {
+    progressiveObserver?.disconnect();
+    progressiveObserver = null;
+  }
+
+  function loadNextBatch() {
+    if (!connected || !block.isConnected || desktop.matches || loadingBatch
+      || getState().status !== 'ready' || visibleCount >= matchingProducts.length) return;
+    loadingBatch = true;
+    const previousCount = previousIds.length;
+    try {
+      visibleCount += MOBILE_BATCH_SIZE;
+      render(getState());
+      batchStatus.textContent = `${previousIds.length - previousCount} more products available. `
+        + `${previousIds.length} of ${matchingProducts.length} shown.`;
+    } finally {
+      loadingBatch = false;
+    }
+  }
+
+  function updateProgress(snapshot) {
+    const mobile = !desktop.matches;
+    const ready = snapshot.status === 'ready';
+    const hasMore = visibleCount < matchingProducts.length;
+    progress.hidden = !mobile || !ready || !matchingProducts.length;
+    sentinel.hidden = !hasMore;
+    end.hidden = hasMore;
+    loadMore.hidden = !hasMore || typeof window.IntersectionObserver === 'function';
+    if (!connected || !mobile || !ready || !hasMore) {
+      stopProgressiveLoading();
+      return;
+    }
+    if (typeof window.IntersectionObserver !== 'function') return;
+    if (!progressiveObserver) {
+      const observer = new window.IntersectionObserver((entries) => {
+        if (progressiveObserver !== observer
+          || !entries.some((entry) => entry.target === sentinel && entry.isIntersecting)) return;
+        observer.unobserve(sentinel);
+        loadNextBatch();
+      }, { rootMargin: '0px 0px 400px 0px', threshold: 0 });
+      progressiveObserver = observer;
+    }
+    progressiveObserver.observe(sentinel);
+  }
+
+  function responsiveListing() {
+    stopProgressiveLoading();
+    visibleCount = MOBILE_BATCH_SIZE;
+    currentPage = 1;
+    previousPagination = '';
+    batchStatus.textContent = '';
+    responsiveActions();
+    render(getState());
+  }
+
+  loadMore.addEventListener('click', loadNextBatch);
 
   function renderPagination(pageCount, onPageChange) {
     const signature = `${currentPage}:${pageCount}`;
@@ -304,16 +413,53 @@ export default function decorate(block) {
     }
   }
 
+  function restoreAddButton(button) {
+    clearTimeout(addedTimers.get(button));
+    addedTimers.delete(button);
+    delete button.dataset.added;
+    button.querySelector('.product-listing-add-success').hidden = true;
+  }
+
   function onAdd(id, button, link) {
+    let result;
+    const focused = document.activeElement === button;
     try {
-      const focused = document.activeElement === button;
-      const result = addToCart(id, 1);
-      feedback.textContent = result.commercePersistence.writeStatus === 'success'
-        ? 'Added to cart.' : 'Added to cart. Changes are available in this session only.';
-      if (focused && button.disabled) link.focus();
+      result = addToCart(id, 1);
     } catch (error) {
-      feedback.textContent = error.message;
+      restoreAddButton(button);
+      toast.show({
+        type: 'error', title: 'Unable to add to cart', message: error.message, duration: 8000,
+      });
+      return;
     }
+    const { product } = rows.get(id);
+    let message = `${product.name} has been added to your cart.`;
+    if (result.commercePersistence.writeStatus !== 'success') {
+      message += ' Changes are available in this session only.';
+    }
+    toast.show({
+      title: 'Added to cart',
+      message,
+      action: { label: 'View Cart', href: buildCartUrl(getProductSourceSelection().source) },
+      returnFocus: () => (button.disabled ? link : button),
+    });
+    clearTimeout(addedTimers.get(button));
+    button.dataset.added = 'true';
+    button.querySelector('.product-listing-add-success').hidden = false;
+    addedTimers.set(button, setTimeout(() => restoreAddButton(button), ADDED_FEEDBACK_MS));
+    if (focused && button.disabled) link.focus();
+  }
+
+  function toastPosition() {
+    if (desktop.matches) {
+      const header = block.ownerDocument.querySelector('header');
+      return { placement: 'top', offset: Math.max(0, header?.getBoundingClientRect().bottom ?? 0) };
+    }
+    const comparisonBar = pairedComparison?.querySelector('.product-comparison-bar');
+    const filterHeight = mobileActions.hidden ? 0 : mobileActions.getBoundingClientRect().height;
+    const comparisonHeight = !comparisonBar || comparisonBar.hidden ? 0
+      : comparisonBar.getBoundingClientRect().height;
+    return { placement: 'bottom', offset: filterHeight + comparisonHeight };
   }
 
   function render(snapshot) {
@@ -322,33 +468,60 @@ export default function decorate(block) {
     retry.hidden = snapshot.status !== 'error';
     block.setAttribute('aria-busy', String(['idle', 'loading'].includes(snapshot.status)));
     const products = snapshot.status === 'ready' ? selectProducts(snapshot) : [];
+    matchingProducts = products;
+    const normalizeSelections = (values) => [...new Set(values.map(
+      (value) => value.trim().toLowerCase(),
+    ))].sort();
     const criteria = JSON.stringify([
-      snapshot.searchQuery, snapshot.selectedCategories, snapshot.selectedBrands,
+      snapshot.searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean),
+      normalizeSelections(snapshot.selectedCategories),
+      normalizeSelections(snapshot.selectedBrands),
       snapshot.minPrice, snapshot.maxPrice, snapshot.sort,
     ]);
-    if (criteria !== previousCriteria) currentPage = 1;
+    if (criteria !== previousCriteria) {
+      currentPage = 1;
+      visibleCount = MOBILE_BATCH_SIZE;
+      batchStatus.textContent = '';
+      stopProgressiveLoading();
+    }
     previousCriteria = criteria;
     const pageCount = Math.ceil(products.length / pageSize);
     currentPage = Math.max(1, Math.min(currentPage, pageCount));
-    const offset = (currentPage - 1) * pageSize;
-    const pageProducts = products.slice(offset, offset + pageSize);
+    const mobile = !desktop.matches;
+    const offset = mobile ? 0 : (currentPage - 1) * pageSize;
+    const pageProducts = products.slice(offset, offset + (mobile ? visibleCount : pageSize));
     const ids = pageProducts.map((product) => product.id);
     if (ids.length !== previousIds.length || ids.some((id, index) => id !== previousIds[index])
       || pageProducts.some((product) => rows.get(product.id)?.product !== product)) {
       const active = document.activeElement;
       const focusedId = block.contains(active)
         ? active.closest('.product-listing-item')?.dataset.productId : null;
-      pageProducts.forEach((product) => {
+      pageProducts.forEach((product, index) => {
         if (rows.get(product.id)?.product !== product) {
-          rows.set(product.id, productRow(product, headingTag, onComparison, onAdd));
+          const row = productRow(product, headingTag, onComparison, onAdd, mobile && index < 2);
+          rows.set(product.id, row);
         }
       });
-      list.replaceChildren(...ids.map((id) => rows.get(id).row));
-      list.scrollLeft = 0;
+      const visibleRows = ids.map((id) => rows.get(id).row);
+      if (mobile) {
+        const visibleSet = new Set(visibleRows);
+        [...list.children].forEach((row) => {
+          if (!visibleSet.has(row)) row.remove();
+        });
+        visibleRows.forEach((row, index) => {
+          if (!list.children[index]) list.append(row);
+          else if (list.children[index] !== row) list.insertBefore(row, list.children[index]);
+        });
+      } else {
+        list.replaceChildren(...visibleRows);
+        list.scrollLeft = 0;
+      }
       if (focusedId) {
         if (ids.includes(focusedId)) {
-          if (active.isConnected) active.focus();
-          else rows.get(focusedId).row.querySelector(active.matches('input') ? 'input' : 'a').focus();
+          if (active.isConnected && !mobile) active.focus();
+          else if (!active.isConnected) {
+            rows.get(focusedId).row.querySelector(active.matches('input') ? 'input' : 'a').focus();
+          }
         } else sort.focus();
       }
       previousIds = ids;
@@ -359,10 +532,13 @@ export default function decorate(block) {
       checkbox.disabled = snapshot.status !== 'ready' || (!checkbox.checked
         && snapshot.comparisonIds.length >= snapshot.comparisonLimit);
     });
+    comparisonPresentation(snapshot);
     const total = `${products.length} ${products.length === 1 ? 'product' : 'products'}`;
     const range = products.length ? `${offset + 1}-${offset + ids.length} of ${total}` : `0 of ${total}`;
     count.textContent = snapshot.status === 'ready' ? range : '';
-    renderPagination(pageCount, () => render(getState()));
+    if (mobile) pagination.hidden = true;
+    else renderPagination(pageCount, () => render(getState()));
+    updateProgress(snapshot);
     if (snapshot.status === 'error') {
       status.textContent = 'Products could not be loaded. Please try again.';
     } else if (snapshot.status !== 'ready') {
@@ -387,12 +563,15 @@ export default function decorate(block) {
   let disposeContext;
   function connect() {
     if (unsubscribe) return;
+    connected = true;
+    toast = createToastNotification(block.ownerDocument, { getPosition: toastPosition });
     unsubscribe = subscribe(render);
     disposeContext = registerDiscovery(block, {
       role: 'listing',
       group,
       formatter,
       onContext: (context) => {
+        pairedComparison = context.comparison;
         if (pairedFilter !== context.filter) {
           pairedFilter?.removeEventListener('discovery-filter-status', filterStatus);
           pairedFilter = context.filter;
@@ -407,10 +586,15 @@ export default function decorate(block) {
         unsubscribePricing = pricing.subscribe(updatePrices);
       },
       onDisconnect: () => {
+        connected = false;
+        toast.dispose();
+        addedTimers.forEach((timer, button) => restoreAddButton(button));
+        stopProgressiveLoading();
         pairedFilter?.removeEventListener('discovery-filter-status', filterStatus);
         pairedFilter = null;
+        pairedComparison = null;
         responsiveActions();
-        desktop.removeEventListener('change', responsiveActions);
+        desktop.removeEventListener('change', responsiveListing);
         unsubscribe?.();
         unsubscribe = null;
         unsubscribePricing?.();
@@ -418,7 +602,7 @@ export default function decorate(block) {
         pricing = null;
       },
     });
-    desktop.addEventListener('change', responsiveActions);
+    desktop.addEventListener('change', responsiveListing);
     start();
   }
   instances.set(block, {

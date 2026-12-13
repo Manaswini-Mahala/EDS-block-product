@@ -8,7 +8,9 @@ export type PaymentOutcome = 'success' | 'failure' | 'timeout';
 
 export interface PaymentSubmissionInput {
   readonly source: ProductSource;
-  readonly items: readonly { readonly productId: string; readonly quantity: number }[];
+  readonly items: readonly {
+    readonly productId: string; readonly variantId?: string; readonly quantity: number;
+  }[];
   readonly shippingMethodId: ShippingMethodId;
   readonly couponCode: string | null;
   readonly expectedMoney: Money;

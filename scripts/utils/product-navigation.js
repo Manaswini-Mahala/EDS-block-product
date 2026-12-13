@@ -71,6 +71,12 @@ export function readCommerceRoute(input, metadata, selection = null) {
 }
 
 /** @param {'local' | 'dummyjson'} source */
+export function buildHomepageUrl(source) {
+  if (source !== 'local' && source !== 'dummyjson') throw new TypeError('Invalid homepage source.');
+  return source === 'local' ? '/local/' : '/';
+}
+
+/** @param {'local' | 'dummyjson'} source */
 export function buildCartUrl(source) {
   if (source !== 'local' && source !== 'dummyjson') throw new TypeError('Invalid cart source.');
   return source === 'local' ? '/local/cart' : '/cart';

@@ -17,3 +17,5 @@ purchased quantities once per browser session, preserves remaining Cart/wishlist
 and retains the existing short-lived Checkout draft for delivery/contact display.
 Delivery details appear only while the draft is unexpired and associated with that
 order. Card/UPI are labelled simulated; COD is accepted with payment due on delivery.
+
+Continue Shopping returns to `/` for DummyJSON or `/local/` for the Local catalogue.

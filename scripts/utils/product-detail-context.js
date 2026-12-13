@@ -1,4 +1,5 @@
 import { readProductRoute } from './product-navigation.js';
+import { resolveProductVariant } from '../selectors/product-variant-selectors.js';
 
 /** @typedef {import('../models/product-detail').ProductDetailSnapshot} ProductDetailSnapshot */
 /** @typedef {import('../models/product-discovery').ProductDiscoveryState} ProductDiscoveryState */
@@ -45,6 +46,9 @@ export default function createProductDetailContext({
   let connected = false;
   let generation = 0;
   let publishing = false;
+  /** @type {Readonly<Record<string, string>>} */
+  let selectedVariants = Object.freeze({});
+  let variantRevision = 0;
 
   /**
    * @param {ProductDiscoveryState} appState
@@ -64,7 +68,11 @@ export default function createProductDetailContext({
   /** @returns {ProductDetailSnapshot} */
   function resolve() {
     const appState = store.getState();
-    const common = { appState, pricing: pricing.getSnapshot() };
+    const common = {
+      appState,
+      pricing: pricing.getSnapshot(),
+      variantRevision,
+    };
     if (route.status === 'missing') {
       return Object.freeze({
         ...common, route, status: 'missing-id', product: null, error: null,
@@ -92,13 +100,21 @@ export default function createProductDetailContext({
       });
     }
     const product = appState.products.find((value) => value.id === route.productId);
-    return product
-      ? Object.freeze({
-        ...common, route, status: 'ready', product, error: null,
-      })
-      : Object.freeze({
+    if (!product) {
+      return Object.freeze({
         ...common, route, status: 'not-found', product: null, error: null,
       });
+    }
+    const resolved = resolveProductVariant(product, selectedVariants);
+    return Object.freeze({
+      ...common,
+      route,
+      status: 'ready',
+      product: resolved.product,
+      variantSelections: resolved.selectedVariantIds,
+      defaultVariantSelected: resolved.isDefault,
+      error: null,
+    });
   }
 
   let snapshot = resolve();
@@ -113,7 +129,8 @@ export default function createProductDetailContext({
   function refresh() {
     const next = resolve();
     if (next.appState === snapshot.appState && next.pricing === snapshot.pricing
-      && next.status === snapshot.status && next.error === snapshot.error) return;
+      && next.status === snapshot.status && next.error === snapshot.error
+      && next.variantRevision === snapshot.variantRevision) return;
     snapshot = next;
     if (publishing) return;
     publishing = true;
@@ -154,6 +171,26 @@ export default function createProductDetailContext({
         return getSnapshot();
       }
     }
+    return getSnapshot();
+  }
+
+  /** @param {string} groupId @param {string} optionId */
+  function selectVariant(groupId, optionId) {
+    const current = getSnapshot();
+    if (current.status !== 'ready') throw new Error('Product variants are not ready.');
+    const group = current.appState.products.find((product) => product.id === route.productId)
+      ?.variantGroups?.find((entry) => entry.id === groupId);
+    if (!group || !group.options.some((option) => option.id === optionId)) {
+      throw new RangeError('Unknown product variant.');
+    }
+    if (selectedVariants[groupId] === optionId
+      || (!selectedVariants[groupId] && group.defaultVariantId === optionId)) return current;
+    const next = /** @type {Record<string, string>} */ ({ ...selectedVariants });
+    if (group.defaultVariantId === optionId) delete next[groupId];
+    else next[groupId] = optionId;
+    selectedVariants = Object.freeze(next);
+    variantRevision += 1;
+    refresh();
     return getSnapshot();
   }
 
@@ -206,5 +243,10 @@ export default function createProductDetailContext({
     };
   }
 
-  return { getSnapshot, subscribe, retry };
+  return {
+    getSnapshot,
+    subscribe,
+    retry,
+    selectVariant,
+  };
 }

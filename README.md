@@ -289,8 +289,9 @@ different from card typography. Both existing 2px and 3px focus offsets are reta
 Site typography still changes at 900px. Responsive conventions remain literal
 480px (compact details), 600px (intermediate layouts), 900px (desktop interactions)
 and 1100px (wide recommendation layout). Do not use `var()` in media thresholds;
-keep matching CSS/JavaScript desktop queries at 900px. Do not unify content-specific
-thresholds without validating the owning block.
+keep matching CSS/JavaScript queries consistent within each component. Product
+Listing and Filter discovery interactions use 1065px; other layout thresholds
+remain unchanged. Do not unify content-specific thresholds without validating the owning block.
 
 ### Shared classes
 
@@ -418,6 +419,10 @@ also checks this configuration through its import in the existing type fixture.
 `createFrankfurterRateProvider({ fetchImpl = fetch, now = Date.now } = {})`.
 The returned `loadRates()` method requests `https://api.frankfurter.dev/v2/rates` with
 base USD and all configured non-USD targets in one request (`quotes=INR,EUR,GBP`).
+Each request includes `date=YYYY-MM-DD` derived from the injected clock's current UTC
+day, including forced refreshes. Valid earlier observations remain accepted on weekends
+and holidays; future observations are still rejected. The backend's trusted adapter
+allows the same dated request without broadening its permitted hosts or paths.
 Import and construction are request-free. Every call makes a fresh request; concurrent
 calls are not deduplicated. USD identity rates are neither requested nor synthesized.
 
@@ -1547,9 +1552,10 @@ products when filtered out, and always allow deselection. There is no separate
 catalogue fetch, filtering implementation, or comparison store in the block.
 
 Both modes use explicit CSS Grid columns and row-based flow, not horizontal strips.
-Below 900px both modes display exactly one card per row. At 900px and above, Grid
-has three columns (six products form two rows) and List has two columns (six products
-form three rows). Grid retains contained 4:3 media. List cards place a bounded
+Below 450px Grid displays one card per row; from 450px through 1064px it displays
+two. At 1065px and above Grid has three columns (six products form two rows).
+List remains one column below 900px and two columns from 900px (six products form
+three rows). Grid retains contained 4:3 media. List cards place a bounded
 64-96px square thumbnail beside flexible product information, with a subtle neutral
 background and object-fit contain. List uses 16px semibold names, 16px bold prices,
 13px descriptions and 12px secondary labels, with 12px card padding and 4px detail
@@ -1563,7 +1569,36 @@ bar, bounded by that Listing, with normal-flow clearance and safe-area padding.
 Its Sort action uses the same native select moved from the desktop toolbar, not
 another sorting interface. An unpaired Listing keeps its existing toolbar.
 
-Previous, Next, and numbered buttons update only the visible selector slice, with
+Below 1065px, each Listing initially renders eight matching products and appends
+eight more when its sentinel approaches the viewport (400px bottom root margin).
+Pagination is hidden; browsers without IntersectionObserver receive a native
+Load more products button. A subtle end message appears after the final batch.
+Search, category, brand, price and sort changes reset the visible count; comparison,
+cart, wishlist and currency updates do not. Counters and observers belong to each
+block and are cleaned up with the existing discovery lifecycle. The sticky
+Sort/Filter bar retains normal-flow clearance. The first mobile row's images are
+eager; subsequent images retain native lazy loading, existing URLs and dimensions.
+
+Confirmed cart additions show a single floating toast with the product name and a
+source-aware View Cart link, rather than a success message above the grid. The
+clicked button displays a green checkmark and Added overlay for two seconds;
+its original label remains in the layout so card dimensions and focus are preserved.
+Further valid additions remain available, with independent timers for each button.
+Persistence warnings remain in the toast when changes are session-only.
+
+The reusable `scripts/utils/toast-notification.js` utility lazily loads
+`styles/toast-notification.css` through the existing EDS CSS loader. It supports
+success/error titles and messages, an optional safe action link, manual/automatic
+dismissal, replacement, polite/assertive announcements, hover/focus pause, and
+per-caller cleanup. It contains no commerce logic. Success expires after five
+seconds; Listing errors retain existing validation text for eight seconds and can
+be dismissed manually. Replacement clears old timers instead of stacking notices.
+Listing supplies positioning below the desktop Header or above the mobile/tablet
+Sort/Filter and comparison bars at the shared 1065px breakpoint. The fixed toast
+does not occupy grid space; transitions respect reduced-motion preferences.
+Discovery disconnection clears the notification and all temporary button timers.
+
+On desktop, Previous, Next, and numbered buttons update only the visible selector slice, with
 no API calls, URL changes, or reloads. The toolbar and polite result status report
 the current range and filtered total, for example `1-6 of 8 products`. Filter
 criteria changes (including clearing filters) and sort changes reset to page 1.
@@ -1666,8 +1701,8 @@ state, so they do not create independent catalogues or independent filter sets.
 
 Sidebar layout places only the two dedicated EDS block wrappers in a shared
 container. Unrelated section content remains outside that container. Wrappers
-that also contain other authored elements are not moved. At 900px and above the
-filter is beside the listing; below 900px the pair stacks and Filter opens a
+that also contain other authored elements are not moved. At 1065px and above the
+filter is beside the listing; below 1065px the pair stacks and Filter opens a
 full-screen native dialog. Search, active filters, and the page's Clear All remain
 available outside the dialog when it is closed. Closing it preserves selections. Author-hiding a
 group instead clears its shared criteria, disables it, and removes its active
@@ -1723,7 +1758,7 @@ The same nodes retain their normal mobile-page position outside the modal.
 
 Listing Sort By remains a native select with its original options and accessible
 label. A presentation-only wrapper reserves 40px end padding for a decorative
-desktop chevron. Below 900px the wrapper uses display contents so the original
+desktop chevron. Below 1065px the wrapper uses display contents so the original
 mobile select still covers its full intended action area. No dropdown state,
 keyboard interception or additional sorting handler is introduced.
 
@@ -1750,7 +1785,7 @@ the same trimmed, case-insensitive category/brand matching as filtering. They ar
 not stock quantities or counts within current results. Missing fields are excluded;
 no additional catalogue request or state store is needed. The white, purple-accented
 panel is viewport-clamped, normally 720–960px wide, with a stationary header and
-independently scrolling options. These additions apply only at 900px and above.
+independently scrolling options. These additions apply only at 1065px and above.
 
 Only one desktop options dialog can be open across filter instances. Its labelled
 heading, named X button and checkboxes remain keyboard accessible with visible focus.
@@ -1759,7 +1794,7 @@ close it and restore focus to its View all control. The popup has a white surfac
 subtle border/shadow and independently scrollable options; it does not lock page
 scrolling or add a modal backdrop. Positioning flips/clamps within the viewport and
 updates on scrolling, resizing and State-driven layout changes. Removal, disabled
-contexts and transitions below 900px close it and release its temporary listeners.
+contexts and transitions below 1065px close it and release its temporary listeners.
 
 Mobile always exposes every option in the selected group. Category/Brand/Price
 navigation and the options area scroll independently; header and footer actions
@@ -1776,7 +1811,7 @@ reports derived count/readiness through `discovery-filter-status`. These are UI
 events only, not filter state. Counts match active criteria (including search and
 each supplied price bound). Listeners rebind on pairing changes and disconnect on
 removal. Duplicate roles retain their warning/disabled behavior; standalone Filters
-have their own mobile opener. No shared context or App State contract is changed.
+have their own mobile opener. App State's filter and comparison contracts are unchanged.
 
 ### Filter validation
 
@@ -1822,7 +1857,7 @@ or depend on Section Metadata processing.
 Author a **Product Comparison** table in the same EDS section as its Product
 Listing. It works without content. Put optional headings and introductory rich
 text in content cells; original nodes, links, and formatting are retained.
-The block always displays an `h2` titled **Product Comparison**, using the same
+On desktop the block displays an `h2` titled **Product Comparison**, using the same
 heading typography and colour as Product Listing and Advanced Search & Filter.
 Its description updates directly from shared comparison selection:
 
@@ -1835,6 +1870,32 @@ product restores the no-selection description and focuses it. Loading and retry
 feedback remains separate from the selection description. Token-based top padding
 and heading/description/table spacing apply only inside Comparison, without
 changing adjacent blocks or global styles.
+
+Below the shared 1065px discovery breakpoint, selected products appear in a purple
+collapsed comparison bar above Sort/Filter instead of an inline table. Expand it
+to open a native modal bottom sheet containing the same comparison table, selected
+count, Remove controls and Clear Comparison action. The sheet scrolls vertically
+within 85% of the viewport; wide tables scroll only inside their named region.
+Closing the sheet returns to the bar without clearing selections. The collapsed
+bar contains only the Compare count and upward chevron; its close control exists
+only in the expanded sheet. The Listing toolbar's Compare button can also open
+the sheet with all three slots selected.
+
+Filter and Comparison share a small discovery-dialog helper for exclusive modal
+ownership, focus boundaries, Escape, focus restoration and root scroll locking.
+Resize to desktop or disconnect restores moved content and releases locks and
+listeners. Selection remains in App State, resolved in order against the complete
+catalogue; sheet expansion stays local. Currency, filters, sorting
+and progressive batches do not clear selection. No additional
+catalogue requests or comparison renderer are introduced.
+If a group contains multiple Comparison blocks, its first registered instance owns
+the mobile bar; all desktop tables remain available. Ownership transfers when that
+instance disconnects, without clearing selections or overlapping mobile bars.
+
+Focused native coverage, including both catalogue sources, is available with
+`node --experimental-vm-modules --test --test-concurrency=1 test/product-listing-progressive.test.mjs`.
+Manually verify 320px, tablet, and the 1064/1065px boundary, final-row clearance,
+safe-area devices, keyboard controls and native modal behavior before publishing.
 
 The only configuration row is optional:
 
@@ -1916,6 +1977,8 @@ these additive fields:
 | listingFormatter | The unique matching Listing's formatter; otherwise `null` |
 | listingWarning | A warning when multiple matching Listings exist; otherwise an empty string |
 | pricing | The shared Gate 6 coordinator for this section/group |
+| comparisonListing | The unique matching Listing, including groups without a Filter; otherwise `null` |
+| comparison | The first registered matching Comparison instance, used for mobile presentation; otherwise `null` |
 
 These fields do not require a Filter. Without a valid unique authored default,
 pricing uses visitor/page preference or USD fallback. Listing removal, replacement, and either decoration order update

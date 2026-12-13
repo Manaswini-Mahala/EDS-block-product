@@ -54,10 +54,16 @@
 }
 
 .product-actions .product-actions-capacity,
-.product-actions .product-actions-cart {
+.product-actions .product-actions-cart,
+.product-actions .product-actions-variant-notice {
   margin: 0;
   color: var(--product-muted);
   font-size: 13px;
+}
+
+.product-actions .product-actions-variant-notice {
+  padding-left: var(--product-space-xs);
+  border-left: 2px solid var(--product-accent);
 }
 
 .product-actions .product-actions-commands {

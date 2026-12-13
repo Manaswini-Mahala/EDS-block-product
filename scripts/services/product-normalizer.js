@@ -1,6 +1,7 @@
 import {
   ProductServiceError, deepFreeze, pdpFieldNames, productPdpError,
 } from './product-service.js';
+import { productVariantError, resolveProductVariant } from '../selectors/product-variant-selectors.js';
 
 /** @typedef {import('../models/product').Product} Product */
 /** @typedef {{ -readonly [Key in keyof Product]: Product[Key] }} MutableProduct */
@@ -144,6 +145,36 @@ function copyPdp(record, base) {
   return fields;
 }
 
+function copyVariantGroups(groups) {
+  return groups.map((group) => ({
+    ...group,
+    options: group.options.map((option) => ({
+      ...option,
+      attributes: { ...option.attributes },
+      overrides: {
+        ...option.overrides,
+        ...(option.overrides.highlights ? { highlights: [...option.overrides.highlights] } : {}),
+        ...(option.overrides.specifications
+          ? { specifications: { ...option.overrides.specifications } } : {}),
+      },
+    })),
+  }));
+}
+
+function applyDefaultVariants(product, groups, source) {
+  if (groups === undefined) return;
+  const error = productVariantError(groups, product);
+  if (error) invalid(source, `product ${product.id}: invalid ${error}`);
+  product.variantGroups = copyVariantGroups(groups);
+  const defaultOption = groups[0].options.find(
+    (option) => option.id === groups[0].defaultVariantId,
+  );
+  Object.entries(defaultOption.overrides).forEach(([field, value]) => {
+    if (value === null) delete product[field];
+  });
+  Object.assign(product, resolveProductVariant(product).product);
+}
+
 /**
  * @param {unknown} records
  * @param {string | URL} [baseUrl]
@@ -207,6 +238,7 @@ export function normalizeLocalCatalogue(records, baseUrl = localCatalogueUrl) {
     const error = productPdpError(record, base);
     if (error) invalid(source, `${position}: invalid ${error}`);
     Object.assign(product, copyPdp(record, base));
+    applyDefaultVariants(product, record.variantGroups, source);
     return product;
   });
   return freezeCatalogue(products);
@@ -302,7 +334,8 @@ function normalizeDummyJSONProduct(record, index, base, identifiers) {
 function enrichProduct(product, entry, base) {
   if (entry === undefined) return;
   if (!isRecord(entry)) invalid('DummyJSON', `product ${product.id}: invalid enrichment`);
-  const allowed = [...pdpFieldNames.filter((field) => field !== 'discountPercentage'), 'specifications'];
+  const allowed = [...pdpFieldNames.filter((field) => field !== 'discountPercentage'),
+    'specifications', 'variantGroups'];
   if (Object.keys(entry).some((field) => !allowed.includes(field))) {
     invalid('DummyJSON', `product ${product.id}: forbidden enrichment field`);
   }
@@ -322,6 +355,7 @@ function enrichProduct(product, entry, base) {
       .filter(([key]) => !Object.prototype.hasOwnProperty.call(product.specifications || {}, key)));
     product.specifications = { ...product.specifications, ...supplementary };
   }
+  if (entry.variantGroups !== undefined) applyDefaultVariants(product, entry.variantGroups, 'DummyJSON');
 }
 
 /**

@@ -2,6 +2,8 @@ import {
   applyFilters, clearFilters, getState, initialize, subscribe,
 } from '../../scripts/state/app-state.js';
 import { registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
+import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
+import createDiscoveryDialog from '../../scripts/utils/product-discovery-dialog.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -223,10 +225,9 @@ export default function decorate(block) {
   let writingPrice = false;
   const chips = new Map();
   let chipKeys = [];
-  const desktop = window.matchMedia('(min-width: 900px)');
+  const desktop = window.matchMedia(discoveryDesktopMedia);
   let pairedListing = null;
-  let returnFocus;
-  let scrollLock;
+  let mobileDialog;
   let optionsGroup;
   let dialogInputs = [];
   let optionsEvents;
@@ -410,25 +411,16 @@ export default function decorate(block) {
   });
 
   function closePanel() {
-    if (scrollLock === undefined) return;
-    dialog.close();
-    panel.insertBefore(controls, applied.parentElement === panel ? applied : null);
-    doc.documentElement.style.overflow = scrollLock;
-    scrollLock = undefined;
-    if (returnFocus?.isConnected && returnFocus.getClientRects().length && !returnFocus.disabled) {
-      returnFocus.focus({ preventScroll: true });
-    } else if (search.isConnected && !search.disabled) search.focus({ preventScroll: true });
+    mobileDialog?.close();
   }
 
   function openPanel(trigger) {
-    if (desktop.matches || controls.disabled || dialog.open || doc.querySelector('dialog:modal')) return;
-    returnFocus = trigger;
+    if (desktop.matches || controls.disabled || dialog.open) return;
     optionsArea.append(controls);
     selectGroup(selectedGroup);
-    scrollLock = doc.documentElement.style.overflow;
-    doc.documentElement.style.overflow = 'hidden';
-    dialog.showModal();
-    close.focus();
+    if (!mobileDialog.open(trigger, close)) {
+      panel.insertBefore(controls, applied.parentElement === panel ? applied : null);
+    }
   }
 
   function reportPresentation(count = chipKeys.length) {
@@ -446,22 +438,6 @@ export default function decorate(block) {
   });
   opener.addEventListener('click', () => openPanel(opener));
   close.addEventListener('click', closePanel);
-  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closePanel(); });
-  dialog.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab') return;
-    const focusable = [...dialog.querySelectorAll('button, input, select, [tabindex]')]
-      .filter((control) => !control.matches(':disabled') && control.tabIndex >= 0
-        && control.getClientRects().length);
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && doc.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && doc.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  });
   apply.addEventListener('click', () => {
     if (priceError.textContent) {
       selectGroup('price');
@@ -706,6 +682,10 @@ export default function decorate(block) {
   let disposeContext;
   function connect() {
     if (unsubscribe) return;
+    mobileDialog = createDiscoveryDialog(dialog, {
+      onClose: () => panel.insertBefore(controls, applied.parentElement === panel ? applied : null),
+      fallbackFocus: () => search,
+    });
     disposeContext = registerDiscovery(block, {
       role: 'filter',
       group: config['discovery group'],
@@ -726,7 +706,7 @@ export default function decorate(block) {
         render(getState());
       },
       onDisconnect: () => {
-        closePanel();
+        mobileDialog.dispose();
         closeOptions(false);
         cancelSearch();
         unsubscribe?.();

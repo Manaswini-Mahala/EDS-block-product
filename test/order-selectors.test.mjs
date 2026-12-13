@@ -15,7 +15,7 @@ const snapshot = (price = 100, quantity = 1) => ({
     id: 'item', price, sourceCurrency: 'USD', discountPercentage: 50,
   }],
   cart: [{ productId: 'item', quantity }],
-  savedForLaterIds: ['saved'],
+  savedForLater: [{ productId: 'saved' }],
 });
 
 test('canonical subtotal, coupon, tax and shipping use integer Money', () => {

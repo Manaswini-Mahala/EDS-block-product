@@ -187,6 +187,69 @@
   white-space: nowrap;
 }
 
+.product-information .product-information-variants {
+  min-width: 0;
+  margin: var(--product-space-m) 0;
+  padding: 0;
+  border: 0;
+}
+
+.product-information .product-information-variant-label {
+  margin-bottom: var(--product-space-xs);
+  font-weight: 700;
+}
+
+.product-information .product-information-variant-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--product-space-s);
+}
+
+.product-information .product-information-variant-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--product-space-xs);
+  min-width: 0;
+  padding: var(--product-space-s);
+  border: 1px solid var(--product-divider);
+  border-radius: var(--product-control-radius);
+  cursor: pointer;
+}
+
+.product-information .product-information-variant-card:has(:checked) {
+  border-color: var(--product-accent);
+  background: var(--product-surface-soft);
+}
+
+.product-information .product-information-variant-radio {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--product-accent);
+}
+
+.product-information .product-information-variant-radio:focus-visible {
+  outline: var(--product-focus-ring);
+  outline-offset: var(--ds-focus-offset);
+}
+
+.product-information .product-information-variant-copy {
+  display: grid;
+  gap: var(--product-space-xs);
+  min-width: 0;
+}
+
+.product-information .product-information-variant-price {
+  overflow-wrap: anywhere;
+}
+
+.product-information .product-information-variant-disclosure {
+  margin-top: var(--product-space-xs);
+  color: var(--product-muted);
+  font-size: 12px;
+}
+
 .product-information .product-information-summaries {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -270,6 +333,10 @@
 }
 
 @container product-information (width < 220px) {
+  .product-information .product-information-variant-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .product-information .product-information-summaries {
     grid-template-columns: minmax(0, 1fr);
   }

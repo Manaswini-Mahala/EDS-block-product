@@ -36,12 +36,15 @@ export function validateCheckoutDetails(input) {
     if (!order.persistenceReady) reasons.push('Save current selections before continuing.');
   }
   if (input.couponStatus === 'pending') reasons.push('Your coupon is being verified.');
+  const checkoutValid = [errors.contact, errors.address, errors.shipping]
+    .every((fields) => !Object.keys(fields).length)
+    && !!order?.merchandiseEligible && order.calculationValid && order.persistenceReady
+    && input.couponStatus !== 'pending';
   return Object.freeze({
     errors,
     reasons: Object.freeze([...new Set(reasons)]),
-    valid: Object.values(errors).every((fields) => !Object.keys(fields).length)
-      && !!order?.merchandiseEligible && order.calculationValid && order.persistenceReady
-      && input.couponStatus !== 'pending',
+    checkoutValid,
+    valid: checkoutValid && !Object.keys(errors.billing).length,
   });
 }
 /** @typedef {import('../models/order').CheckoutRole} CheckoutRole */

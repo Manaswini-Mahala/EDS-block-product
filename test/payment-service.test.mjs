@@ -98,6 +98,41 @@ test('COD uses the same order contract and validates its unpaid acceptance respo
   assert.equal(JSON.parse(serviceFixture.calls[0].body).payment.method, 'cod');
 });
 
+test('variant submissions and immutable order metadata retain distinct configurations', async () => {
+  const variantId = 'p001-ram-16gb';
+  const snapshot = order();
+  snapshot.lines = [
+    { ...snapshot.lines[0], variantLabel: '8 GB', sku: 'P001-RAM8' },
+    {
+      ...snapshot.lines[0], variantId, variantLabel: '16 GB', sku: 'P001-RAM16',
+    },
+  ];
+  const serviceFixture = fixture(() => response({ ...result(), order: snapshot }));
+  const request = {
+    ...input(),
+    items: [
+      { productId: 'P001', quantity: 1 },
+      { productId: 'P001', variantId, quantity: 1 },
+    ],
+  };
+  const accepted = await serviceFixture.service.submitOrder(request, submissionId);
+  assert.deepEqual(JSON.parse(serviceFixture.calls[0].body).items, request.items);
+  assert.equal(accepted.order.lines[1].variantLabel, '16 GB');
+  assert.equal(Object.isFrozen(accepted.order.lines[1]), true);
+  for (const items of [[request.items[1], request.items[1]], [null],
+    [{ ...request.items[1], variantId: '../invalid' }]]) {
+    await assert.rejects(serviceFixture.service.submitOrder({ ...request, items }, submissionId), { code: 'INVALID_DATA' });
+  }
+  assert.equal(serviceFixture.calls.length, 1);
+  const invalid = fixture(() => response({
+    ...result(),
+    order: {
+      ...snapshot, lines: [{ ...snapshot.lines[1], sku: undefined }],
+    },
+  }));
+  await assert.rejects(invalid.service.submitOrder(request, submissionId), { code: 'INVALID_DATA' });
+});
+
 test('failure, timeout and processing submission responses are validated', async () => {
   for (const status of ['failed', 'timed_out', 'processing', 'unknown']) {
     const serviceFixture = fixture(() => response(result(status)));

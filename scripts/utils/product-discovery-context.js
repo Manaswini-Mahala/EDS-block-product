@@ -142,6 +142,7 @@ function notify(context) {
   const entries = [...context.entries];
   const listings = entries.filter((entry) => entry.options.role === 'listing');
   const filters = entries.filter((entry) => entry.options.role === 'filter');
+  const comparisons = entries.filter((entry) => entry.options.role === 'comparison');
   const ambiguous = listings.length > 1 || filters.length > 1;
   const paired = listings.length === 1 && filters.length === 1;
   const snapshot = {
@@ -151,6 +152,8 @@ function notify(context) {
       ? 'Use one Product Listing per Discovery group in this section.' : '',
     formatter: paired ? listings[0].options.formatter : null,
     listing: paired ? listings[0].block : null,
+    comparisonListing: listings.length === 1 ? listings[0].block : null,
+    comparison: comparisons[0]?.block ?? null,
     filter: paired ? filters[0].block : null,
     sidebar: paired && filters[0].options.sidebar === true,
     warning: ambiguous && filters.length

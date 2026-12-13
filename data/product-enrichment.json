@@ -17,7 +17,7 @@
       "specificationHighlightKeys": ["processor", "display"],
       "specificationHighlights": [
         { "key": "processor", "icon": "cpu", "label": "Processor", "value": "M1 Pro" },
-        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
         { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
         { "key": "display", "icon": "monitor", "label": "Display", "value": "Retina display" }
       ],
@@ -25,14 +25,22 @@
       "pdpContentProvenance": {
         "kind": "demonstration",
         "source": "DummyJSON product 78 description and illustrative sample hardware/features, reviewed 2026-12-07"
-      }
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-78-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-78-ram-8gb", "label": "8 GB", "sku": "DEMO-078-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM demonstration configuration", "description": "Demonstration configuration: Apple MacBook Pro 14 Inch Space Grey with 8 GB RAM. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-78-ram-16gb", "label": "16 GB", "sku": "DEMO-078-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 2199.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM demonstration configuration", "description": "Demonstration configuration: Apple MacBook Pro 14 Inch Space Grey with 16 GB RAM for heavier multitasking. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
     },
     "79": {
       "specifications": { "display": "Dual screens" },
       "specificationHighlightKeys": ["display"],
       "specificationHighlights": [
         { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
-        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
         { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "1 TB SSD" },
         { "key": "display", "icon": "monitor", "label": "Display", "value": "Dual screens" }
       ],
@@ -40,14 +48,22 @@
       "pdpContentProvenance": {
         "kind": "demonstration",
         "source": "DummyJSON product 79 description and illustrative sample hardware/features, reviewed 2026-12-07"
-      }
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-79-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-79-ram-8gb", "label": "8 GB", "sku": "DEMO-079-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM demonstration configuration", "description": "Demonstration configuration: Asus Zenbook Pro Dual Screen Laptop with 8 GB RAM. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-79-ram-16gb", "label": "16 GB", "sku": "DEMO-079-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 1979.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM demonstration configuration", "description": "Demonstration configuration: Asus Zenbook Pro Dual Screen Laptop with 16 GB RAM for heavier multitasking. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
     },
     "80": {
       "specifications": { "display": "High-resolution touchscreen" },
       "specificationHighlightKeys": ["display"],
       "specificationHighlights": [
         { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
-        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
         { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
         { "key": "display", "icon": "monitor", "label": "Display", "value": "Touchscreen" }
       ],
@@ -55,14 +71,22 @@
       "pdpContentProvenance": {
         "kind": "demonstration",
         "source": "DummyJSON product 80 description and illustrative sample hardware/features, reviewed 2026-12-07"
-      }
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-80-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-80-ram-8gb", "label": "8 GB", "sku": "DEMO-080-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM demonstration configuration", "description": "Demonstration configuration: Huawei Matebook X Pro with 8 GB RAM. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-80-ram-16gb", "label": "16 GB", "sku": "DEMO-080-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 1539.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM demonstration configuration", "description": "Demonstration configuration: Huawei Matebook X Pro with 16 GB RAM for heavier multitasking. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
     },
     "81": {
       "specifications": { "form factor": "2-in-1 convertible", "hinge": "Flexible hinge" },
       "specificationHighlightKeys": ["form factor", "hinge"],
       "specificationHighlights": [
         { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
-        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
         { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
         { "key": "display", "icon": "monitor", "label": "Display", "value": "13.9-inch FHD" }
       ],
@@ -70,14 +94,22 @@
       "pdpContentProvenance": {
         "kind": "demonstration",
         "source": "DummyJSON product 81 description and illustrative sample hardware/features, reviewed 2026-12-07"
-      }
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-81-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-81-ram-8gb", "label": "8 GB", "sku": "DEMO-081-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM demonstration configuration", "description": "Demonstration configuration: Lenovo Yoga 920 with 8 GB RAM for everyday convertible use. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-81-ram-16gb", "label": "16 GB", "sku": "DEMO-081-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 1209.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM demonstration configuration", "description": "Demonstration configuration: Lenovo Yoga 920 with 16 GB RAM for heavier multitasking. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
     },
     "82": {
       "specifications": { "display": "InfinityEdge" },
       "specificationHighlightKeys": ["display"],
       "specificationHighlights": [
         { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
-        { "key": "ram", "icon": "memory", "label": "RAM", "value": "16 GB" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
         { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
         { "key": "display", "icon": "monitor", "label": "Display", "value": "InfinityEdge" }
       ],
@@ -85,7 +117,15 @@
       "pdpContentProvenance": {
         "kind": "demonstration",
         "source": "DummyJSON product 82 description and illustrative sample hardware/features, reviewed 2026-12-07"
-      }
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-82-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-82-ram-8gb", "label": "8 GB", "sku": "DEMO-082-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM demonstration configuration", "description": "Demonstration configuration: New DELL XPS 13 9300 Laptop with 8 GB RAM. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-82-ram-16gb", "label": "16 GB", "sku": "DEMO-082-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 1649.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM demonstration configuration", "description": "Demonstration configuration: New DELL XPS 13 9300 Laptop with 16 GB RAM for heavier multitasking. RAM configuration is locally authored, not supplied by DummyJSON.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
     }
   }
 }

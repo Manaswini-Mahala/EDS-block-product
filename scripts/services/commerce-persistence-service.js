@@ -3,8 +3,8 @@
 /** @typedef {Pick<Storage, 'getItem' | 'setItem'>} CommerceStorage */
 
 const storageKeys = Object.freeze({
-  local: 'product-discovery.commerce.v2.local',
-  dummyjson: 'product-discovery.commerce.v2.dummyjson',
+  local: 'product-discovery.commerce.v3.local',
+  dummyjson: 'product-discovery.commerce.v3.dummyjson',
 });
 
 /** @param {unknown} value @returns {value is CommerceSource} */
@@ -36,36 +36,51 @@ function isId(value) {
 }
 
 /** @param {unknown} value @param {CommerceSource} source
- * @param {boolean} [legacy] @returns {PersistedCommerce | null} */
-function validate(value, source, legacy = false) {
+ * @param {1 | 2 | 3} [expectedVersion] @returns {PersistedCommerce | null} */
+function validate(value, source, expectedVersion = 3) {
   const fields = ['version', 'source', 'cart', 'wishlistIds'];
-  if (!legacy) fields.push('savedForLaterIds');
+  if (expectedVersion === 2) fields.push('savedForLaterIds');
+  if (expectedVersion === 3) fields.push('savedForLater');
   if (!hasFields(value, fields)) return null;
   const {
     version, source: payloadSource, cart, wishlistIds,
   } = value;
-  const savedForLaterIds = legacy ? [] : value.savedForLaterIds;
-  if (version !== (legacy ? 1 : 2) || payloadSource !== source || !isList(cart)
-    || !isList(wishlistIds) || !isList(savedForLaterIds)) {
+  /** @type {unknown} */
+  let savedForLater = [];
+  if (expectedVersion === 2) savedForLater = value.savedForLaterIds;
+  if (expectedVersion === 3) savedForLater = value.savedForLater;
+  if (version !== expectedVersion || payloadSource !== source || !isList(cart)
+    || !isList(wishlistIds) || !isList(savedForLater)) {
     return null;
   }
-  const cartIds = new Set();
+  const cartIdentities = new Set();
   const wishlist = new Set();
   /** @type {import('../models/commerce').CartEntry[]} */
   const entries = [];
   if (!Array.prototype.every.call(cart, (entry) => {
-    const entryFields = legacy ? ['productId', 'quantity']
-      : ['productId', 'quantity', 'referenceUnitPriceMinor'];
+    const entryFields = ['productId', 'quantity'];
+    if (expectedVersion !== 1) entryFields.push('referenceUnitPriceMinor');
+    if (expectedVersion === 3 && Object.hasOwn(entry ?? {}, 'variantId')) {
+      entryFields.push('variantId');
+    }
     if (!hasFields(entry, entryFields)) return false;
     const { productId, quantity } = entry;
-    const referenceUnitPriceMinor = legacy ? null : entry.referenceUnitPriceMinor;
+    const referenceUnitPriceMinor = expectedVersion === 1 ? null : entry.referenceUnitPriceMinor;
+    const variantId = expectedVersion === 3 ? entry.variantId : undefined;
+    const identity = JSON.stringify([productId, variantId ?? null]);
     if (!isId(productId) || typeof quantity !== 'number' || !Number.isSafeInteger(quantity)
-      || quantity <= 0 || cartIds.has(productId)) return false;
+      || quantity <= 0 || (variantId !== undefined && !isId(variantId))
+      || cartIdentities.has(identity)) return false;
     if (referenceUnitPriceMinor !== null && (typeof referenceUnitPriceMinor !== 'number'
       || !Number.isSafeInteger(referenceUnitPriceMinor)
       || referenceUnitPriceMinor < 0)) return false;
-    cartIds.add(productId);
-    entries.push(Object.freeze({ productId, quantity, referenceUnitPriceMinor }));
+    cartIdentities.add(identity);
+    entries.push(Object.freeze({
+      productId,
+      quantity,
+      referenceUnitPriceMinor,
+      ...(variantId === undefined ? {} : { variantId }),
+    }));
     return true;
   })) return null;
   if (!Array.prototype.every.call(wishlistIds, (id) => {
@@ -74,17 +89,30 @@ function validate(value, source, legacy = false) {
     return true;
   })) return null;
   const saved = new Set();
-  if (!Array.prototype.every.call(savedForLaterIds, (id) => {
-    if (!isId(id) || saved.has(id) || cartIds.has(id)) return false;
-    saved.add(id);
+  /** @type {import('../models/commerce').SavedForLaterEntry[]} */
+  const savedEntries = [];
+  if (!Array.prototype.every.call(savedForLater, (rawEntry) => {
+    const entry = expectedVersion === 2 && typeof rawEntry === 'string'
+      ? { productId: rawEntry } : rawEntry;
+    const entryFields = expectedVersion === 3 && Object.hasOwn(entry ?? {}, 'variantId')
+      ? ['productId', 'variantId'] : ['productId'];
+    if (!hasFields(entry, entryFields)) return false;
+    const { productId, variantId } = entry;
+    const identity = JSON.stringify([productId, variantId ?? null]);
+    if (!isId(productId) || (variantId !== undefined && !isId(variantId))
+      || saved.has(identity) || cartIdentities.has(identity)) return false;
+    saved.add(identity);
+    savedEntries.push(Object.freeze({
+      productId, ...(variantId === undefined ? {} : { variantId }),
+    }));
     return true;
   })) return null;
   return Object.freeze({
-    version: 2,
+    version: 3,
     source,
     cart: Object.freeze(entries),
     wishlistIds: Object.freeze([...wishlist]),
-    savedForLaterIds: Object.freeze([...saved]),
+    savedForLater: Object.freeze(savedEntries),
   });
 }
 
@@ -107,12 +135,17 @@ export default function createCommercePersistenceService({
     }
     if (!storage) return Object.freeze({ status: 'storage-unavailable', data: null });
     let raw;
-    let legacy = false;
+    /** @type {1 | 2 | 3} */
+    let version = 3;
     try {
       raw = storage.getItem(storageKeys[source]);
       if (raw === null) {
-        legacy = true;
-        raw = storage.getItem(storageKeys[source].replace('.v2.', '.v1.'));
+        version = 2;
+        raw = storage.getItem(storageKeys[source].replace('.v3.', '.v2.'));
+      }
+      if (raw === null) {
+        version = 1;
+        raw = storage.getItem(storageKeys[source].replace('.v3.', '.v1.'));
       }
     } catch {
       return Object.freeze({ status: 'storage-error', data: null });
@@ -120,8 +153,8 @@ export default function createCommercePersistenceService({
     if (raw === null) return Object.freeze({ status: 'empty', data: null });
     try {
       if (typeof raw !== 'string') return Object.freeze({ status: 'invalid-data', data: null });
-      const data = validate(JSON.parse(raw), source, legacy);
-      return data ? Object.freeze({ status: 'success', data, ...(legacy ? { migrated: true } : {}) })
+      const data = validate(JSON.parse(raw), source, version);
+      return data ? Object.freeze({ status: 'success', data, ...(version !== 3 ? { migrated: true } : {}) })
         : Object.freeze({ status: 'invalid-data', data: null });
     } catch {
       return Object.freeze({ status: 'invalid-data', data: null });

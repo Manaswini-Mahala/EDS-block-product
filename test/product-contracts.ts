@@ -136,7 +136,7 @@ const state: ProductDiscoveryState = {
     deliveryAddress: { country: '', landmark: '', leaveWithReception: false },
     billingAddress: {}, billingSameAsDelivery: true,
   },
-  cart: [], wishlistIds: [], savedForLaterIds: [],
+  cart: [], wishlistIds: [], savedForLater: [],
   catalogueRefresh: { status: 'ready', error: null },
   commercePersistence: { readStatus: 'empty', writeStatus: 'idle' },
   checkout: {
@@ -248,9 +248,9 @@ currencyService.formatMoney(9.99);
 currencyService.formatMoney(money, 123);
 
 const cartEntry: CartEntry = { productId: 'P001', quantity: 2, referenceUnitPriceMinor: 12345 };
-const commerce: CommerceState = { cart: [cartEntry], wishlistIds: ['P001'], savedForLaterIds: [] };
-const persistedCommerce: PersistedCommerce = { ...commerce, version: 2, source: 'local' };
-const apiCommerce: PersistedCommerce = { ...commerce, version: 2, source: 'dummyjson' };
+const commerce: CommerceState = { cart: [cartEntry], wishlistIds: ['P001'], savedForLater: [] };
+const persistedCommerce: PersistedCommerce = { ...commerce, version: 3, source: 'local' };
+const apiCommerce: PersistedCommerce = { ...commerce, version: 3, source: 'dummyjson' };
 const productUrl: string = buildProductUrl('P001', 'local');
 const productRoute: ProductRouteSelection = readProductRoute(productUrl);
 declare const detailContext: ProductDetailContext;
@@ -273,16 +273,19 @@ const readyDetail: ProductDetailSnapshot = {
   status: 'ready', route: { status: 'selected', productId: '1', source: 'local' },
   product: normalizedProduct, error: null, appState: state,
   pricing: { ...pricing, amounts: { '1': money }, comparisons: {} },
+  variantRevision: 0, variantSelections: {}, defaultVariantSelected: true,
 };
 const missingDetail: ProductDetailSnapshot = {
-  ...readyDetail, status: 'missing-id', route: { status: 'missing', productId: null }, product: null,
+  status: 'missing-id', route: { status: 'missing', productId: null }, product: null,
+  error: null, appState: state, pricing: { ...pricing, amounts: {}, comparisons: {} }, variantRevision: 0,
 };
 const detailStatuses: Record<ProductDetailSnapshot['status'], true> = {
   loading: true, 'missing-id': true, 'invalid-id': true,
   'not-found': true, ready: true, 'loading-error': true,
 };
 const loadingErrorDetail: ProductDetailSnapshot = {
-  ...readyDetail, status: 'loading-error', product: null,
+  status: 'loading-error', route: { status: 'selected', productId: '1', source: 'local' },
+  product: null, appState: state, pricing: { ...pricing, amounts: {}, comparisons: {} }, variantRevision: 0,
   error: { code: 'NETWORK_ERROR', message: 'Unable to load products.', status: null },
 };
 // @ts-expect-error PDP loading failures use the explicit loading-error discriminator.
@@ -303,7 +306,7 @@ const persistedPrice: PersistedCommerce = { ...persistedCommerce, price: 10 };
 // @ts-expect-error Persisted payloads cannot contain products.
 const persistedProducts: PersistedCommerce = { ...persistedCommerce, products: [normalizedProduct] };
 // @ts-expect-error Future persistence versions require an explicit migration.
-const futurePersistence: PersistedCommerce = { ...persistedCommerce, version: 3 };
+const futurePersistence: PersistedCommerce = { ...persistedCommerce, version: 4 };
 // @ts-expect-error Source scoping uses the configured product sources only.
 const unknownSource: PersistedCommerce = { ...persistedCommerce, source: 'other' };
 // @ts-expect-error Selected IDs stay strings.

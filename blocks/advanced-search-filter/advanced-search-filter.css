@@ -333,7 +333,7 @@
   color: var(--product-ink);
 }
 
-@media (width < 900px) {
+@media (width < 1065px) {
   .advanced-search-filter .advanced-search-filter-panel,
   .advanced-search-filter .advanced-search-filter-applied {
     display: none;
@@ -345,7 +345,7 @@
   }
 }
 
-@media (width >= 900px) {
+@media (width >= 1065px) {
   .advanced-search-filter .advanced-search-filter-options-dialog {
     position: fixed;
     z-index: 4;

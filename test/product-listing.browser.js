@@ -421,14 +421,14 @@ const tests = [
     equal(select.getAttribute('aria-label'), 'Sort products');
     equal(select.options.length, 5);
     equal(result.block.querySelectorAll('select').length, 1);
-    await [900, 1024, 1280, 375, 768].reduce(async (previous, width) => {
+    await [450, 900, 1064, 1065, 1280, 375, 768].reduce(async (previous, width) => {
       await previous;
       result.frame.style.width = `${width}px`;
       await new Promise((resolve) => {
         win.requestAnimationFrame(() => win.requestAnimationFrame(resolve));
       });
       const style = win.getComputedStyle(select);
-      if (width >= 900) {
+      if (width >= 1065) {
         equal(style.appearance, 'none');
         equal(style.paddingRight, '40px');
         equal(style.borderRadius, '6px');
@@ -831,17 +831,21 @@ const tests = [
       const { block, frame } = result;
       const win = frame.contentWindow;
       const doc = frame.contentDocument;
-      const cards = [...block.querySelectorAll('.product-listing-item')];
+      let cards = [...block.querySelectorAll('.product-listing-item')];
       equal(cards.length, 6);
       await waitFor(() => cards.every((card) => card.querySelector('img').naturalWidth > 0));
-      await [320, 375, 768, 900, 1024, 1280].reduce(async (previous, width) => {
+      await [320, 449, 450, 768, 900, 1064, 1065, 1280].reduce(async (previous, width) => {
         await previous;
         frame.style.width = `${width}px`;
         await new Promise((resolve) => { win.setTimeout(resolve, 30); });
+        cards = [...block.querySelectorAll('.product-listing-item')];
         block.querySelectorAll('.product-listing-views button').forEach((button) => {
           button.click();
-          const desktopColumns = block.dataset.view === 'grid' ? 3 : 2;
-          const columns = width < 900 ? 1 : desktopColumns;
+          let columns = width < 900 ? 1 : 2;
+          if (block.dataset.view === 'grid') {
+            columns = width < 450 ? 1 : 2;
+            if (width >= 1065) columns = 3;
+          }
           const list = block.querySelector('.product-listing-products');
           const bounds = list.getBoundingClientRect();
           const style = win.getComputedStyle(list);
@@ -850,7 +854,8 @@ const tests = [
           assert(!['auto', 'scroll', 'hidden', 'clip'].includes(style.overflowX));
           assert(list.scrollWidth <= list.clientWidth);
           assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth);
-          equal(new Set(cards.map((card) => card.getBoundingClientRect().top)).size, 6 / columns);
+          const rowCount = new Set(cards.map((card) => card.getBoundingClientRect().top)).size;
+          equal(rowCount, Math.ceil(cards.length / columns));
           cards.forEach((card, index) => {
             const rect = card.getBoundingClientRect();
             const rowStart = cards[Math.floor(index / columns) * columns].getBoundingClientRect();
@@ -894,17 +899,20 @@ const tests = [
               assert(compare.getBoundingClientRect().height >= 44);
               equal(card.querySelector('input').getBoundingClientRect().width, 20);
             } else {
-              equal(nameStyle.fontSize, width < 900 ? '16px' : '20px');
+              equal(nameStyle.fontSize, width < 1065 ? '16px' : '20px');
               equal(nameStyle.fontWeight, '700');
-              equal(priceStyle.fontSize, width < 900 ? '18px' : '22px');
+              equal(priceStyle.fontSize, width < 1065 ? '18px' : '22px');
               equal(win.getComputedStyle(content).gap, '10px');
             }
             equal(card.querySelector('a').getAttribute('href'), buildProductUrl(catalogue[index].id, source));
           });
           const bottom = Math.max(...cards.map((card) => card.getBoundingClientRect().bottom));
-          assert(block.querySelector('.product-listing-pagination').getBoundingClientRect().top > bottom);
+          if (width >= 1065) {
+            assert(block.querySelector('.product-listing-pagination').getBoundingClientRect().top > bottom);
+          } else assert(block.querySelector('.product-listing-pagination').hidden);
           equal(list.tabIndex, 0);
-          equal(ids(block), catalogue.slice(0, 6).map((product) => product.id));
+          equal(ids(block), catalogue.slice(0, width < 1065 ? 8 : 6)
+            .map((product) => product.id));
         });
       }, Promise.resolve());
       equal(result.control.calls, 1);

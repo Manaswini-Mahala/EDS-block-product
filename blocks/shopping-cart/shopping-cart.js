@@ -1,5 +1,7 @@
 import * as store from '../../scripts/state/app-state.js';
-import { selectCart } from '../../scripts/selectors/cart-selectors.js';
+import {
+  cartIdentity, cartPriceKey, selectCart, selectProductCartQuantity,
+} from '../../scripts/selectors/cart-selectors.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import readProductSource from '../../scripts/config/product-source.js';
 import { buildProductUrl, cartSourceForPath } from '../../scripts/utils/product-navigation.js';
@@ -107,7 +109,7 @@ export default function decorate(block) {
     }
   }
 
-  function createRow(id, saved) {
+  function createRow(id, saved, variantId) {
     const row = element('li', 'item');
     row.dataset.productId = id;
     const media = element('div', 'media');
@@ -169,20 +171,20 @@ export default function decorate(block) {
       current: null,
       imageUrl: null,
     };
-    remove.addEventListener('click', () => run(() => (saved ? store.removeSavedItem(id)
-      : store.removeFromCart(id)), 'Item removed.', saved ? savedHeading : heading));
+    remove.addEventListener('click', () => run(() => (saved ? store.removeSavedItem(id, variantId)
+      : store.removeFromCart(id, variantId)), 'Item removed.', saved ? savedHeading : heading));
     move.addEventListener('click', () => run(
-      () => (saved ? store.restoreSavedItem(id)
-        : store.moveCartItemToSaved(id)),
+      () => (saved ? store.restoreSavedItem(id, variantId)
+        : store.moveCartItemToSaved(id, variantId)),
       saved ? 'Moved to cart with quantity 1.' : 'Saved for later.',
       saved ? heading : savedHeading,
     ));
-    acknowledge.addEventListener('click', () => run(() => store.acknowledgeCartPriceChange(id, entry.current.currentPriceMinor), 'Price change acknowledged.', input));
+    acknowledge.addEventListener('click', () => run(() => store.acknowledgeCartPriceChange(id, entry.current.currentPriceMinor, variantId), 'Price change acknowledged.', input));
     function updateQuantity(value) {
       if (!connected || !block.isConnected) return;
       error.textContent = '';
       try {
-        store.setCartQuantity(id, value);
+        store.setCartQuantity(id, value, variantId);
         input.setAttribute('aria-invalid', 'false');
         const result = store.getState();
         feedback.textContent = result.commercePersistence.writeStatus === 'success'
@@ -206,12 +208,17 @@ export default function decorate(block) {
   }
 
   function updateRow(line, saved) {
-    const key = `${saved ? 'saved' : 'cart'}:${line.productId}`;
-    if (!rows.has(key)) rows.set(key, createRow(line.productId, saved));
+    const key = `${saved ? 'saved' : 'cart'}:${cartIdentity(line.productId, line.variantId)}`;
+    if (!rows.has(key)) rows.set(key, createRow(line.productId, saved, line.variantId));
     const entry = rows.get(key);
     entry.current = line;
     const { product } = line;
-    const name = product?.name ?? `Unavailable product (${line.productId})`;
+    const group = product?.variantGroups?.[0];
+    const option = group?.options.find((value) => (
+      value.id === (line.variantId ?? group.defaultVariantId)
+    ));
+    const label = option ? ` - ${group.label}: ${option.label} (${option.sku})` : '';
+    const name = `${product?.name ?? `Unavailable product (${line.productId})`}${label}`;
     entry.link.textContent = name;
     if (product) entry.link.href = buildProductUrl(line.productId, source);
     else entry.link.removeAttribute('href');
@@ -234,8 +241,9 @@ export default function decorate(block) {
       }
     }
     const snapshot = pricing?.getSnapshot();
-    const amount = saved && snapshot?.status === 'ready' && Object.hasOwn(snapshot.amounts, line.productId)
-      ? snapshot.amounts[line.productId] : line.unitPrice;
+    const priceKey = cartPriceKey(line.productId, line.variantId);
+    const amount = saved && snapshot?.status === 'ready' && Object.hasOwn(snapshot.amounts, priceKey)
+      ? snapshot.amounts[priceKey] : line.unitPrice;
     entry.unit.textContent = money(amount);
     entry.total.textContent = money(line.lineTotal);
     let issueText = saved ? '' : line.issues.join(' ');
@@ -261,7 +269,8 @@ export default function decorate(block) {
       if (doc.activeElement !== entry.input) entry.input.value = String(line.quantity);
       entry.decrease.disabled = line.quantity <= 1;
       entry.increase.disabled = !product || product.availability === false
-        || line.quantity >= (product.stock ?? Number.MAX_SAFE_INTEGER);
+        || selectProductCartQuantity(store.getState().cart, line.productId)
+          >= (product.stock ?? Number.MAX_SAFE_INTEGER);
     } else entry.move.disabled = !product || product.availability === false || product.stock === 0;
     return entry.row;
   }
@@ -298,11 +307,11 @@ export default function decorate(block) {
     savedSection.hidden = !ready || view.saved.length === 0;
     const activeKeys = new Set();
     const activeRows = ready ? view.lines.map((line) => {
-      activeKeys.add(`cart:${line.productId}`);
+      activeKeys.add(`cart:${cartIdentity(line.productId, line.variantId)}`);
       return updateRow(line, false);
     }) : [];
     const savedRows = ready ? view.saved.map((line) => {
-      activeKeys.add(`saved:${line.productId}`);
+      activeKeys.add(`saved:${cartIdentity(line.productId, line.variantId)}`);
       return updateRow(line, true);
     }) : [];
     function reconcile(container, elements) {

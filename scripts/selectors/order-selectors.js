@@ -1,7 +1,7 @@
 /* eslint-env es2021 */
 import checkoutConfig, { shippingMethods } from '../config/checkout.js';
 import { isCouponDefinition } from '../config/coupons.js';
-import { canonicalPriceMinor, selectCart } from './cart-selectors.js';
+import { canonicalPriceMinor, resolveCartProduct, selectCart } from './cart-selectors.js';
 
 const maximum = BigInt(Number.MAX_SAFE_INTEGER);
 const money = (minorUnits) => Object.freeze({ currency: 'USD', fractionDigits: 2, minorUnits });
@@ -14,7 +14,9 @@ export function calculateOrderTotals(snapshot, coupon = null, shippingMethodId =
   let subtotal = 0n;
   let itemCount = 0n;
   const valid = snapshot.cart.every((entry) => {
-    const product = products.get(entry.productId);
+    const base = products.get(entry.productId);
+    let product;
+    try { product = base && resolveCartProduct(base, entry.variantId); } catch { return false; }
     const minor = product?.sourceCurrency === 'USD' ? canonicalPriceMinor(product.price) : null;
     if (minor === null || !Number.isSafeInteger(entry.quantity)
       || entry.quantity <= 0) return false;

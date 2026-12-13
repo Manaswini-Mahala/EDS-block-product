@@ -3,6 +3,7 @@ import getOrderContext, { resolveCommerceRoute, registerCheckoutSection } from '
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import checkoutConfig from '../../scripts/config/checkout.js';
 import { buildCartUrl } from '../../scripts/utils/product-navigation.js';
+import { cartIdentity } from '../../scripts/selectors/cart-selectors.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -41,12 +42,15 @@ export default function decorate(block) {
   block.classList.toggle('payment-summary', payment);
   const products = element('ul', 'products');
   function renderProducts(order) {
-    const ids = new Set(order.cart.lines.map((line) => line.productId));
+    const ids = new Set(order.cart.lines.map((line) => (
+      cartIdentity(line.productId, line.variantId)
+    )));
     rows.forEach((view, id) => {
       if (!ids.has(id)) { view.row.remove(); rows.delete(id); }
     });
     order.cart.lines.forEach((line) => {
-      let view = rows.get(line.productId);
+      const identity = cartIdentity(line.productId, line.variantId);
+      let view = rows.get(identity);
       if (!view) {
         const row = element('li', 'product');
         const media = element('div', 'product-media');
@@ -64,10 +68,15 @@ export default function decorate(block) {
         view = {
           row, media, fallback, name, description, quantity, amount, imageUrl: null,
         };
-        rows.set(line.productId, view);
+        rows.set(identity, view);
       }
       const { product } = line;
       view.name.textContent = product?.name ?? `Unavailable product (${line.productId})`;
+      const group = product?.variantGroups?.[0];
+      const option = group?.options.find((value) => (
+        value.id === (line.variantId ?? group.defaultVariantId)
+      ));
+      if (option) view.name.textContent += ` - ${option.label} (${option.sku})`;
       const specifications = Object.entries(product?.specifications ?? {}).slice(0, 2)
         .map(([key, value]) => `${key}: ${value}`).join('. ');
       view.description.textContent = specifications || product?.subtitle?.trim()

@@ -54,12 +54,41 @@ export interface ProductPdpFields {
   };
 }
 
+export interface ProductVariantOverrides {
+  readonly price?: number;
+  readonly originalPrice?: number | null;
+  readonly discountPercentage?: number | null;
+  readonly subtitle?: string | null;
+  readonly description?: string | null;
+  readonly highlights?: readonly string[];
+  readonly specifications?: Readonly<Record<string, string>>;
+  readonly stock?: number;
+  readonly availability?: boolean;
+}
+
+export interface ProductVariantOption {
+  readonly id: string;
+  readonly label: string;
+  readonly sku: string;
+  readonly attributes: Readonly<Record<string, string>>;
+  readonly overrides: ProductVariantOverrides;
+}
+
+export interface ProductVariantGroup {
+  readonly id: string;
+  readonly label: string;
+  readonly defaultVariantId: string;
+  readonly provenance: 'demonstration';
+  readonly options: readonly ProductVariantOption[];
+}
+
 type NullablePdpFields = {
   readonly [Key in keyof ProductPdpFields]?: ProductPdpFields[Key] | null;
 };
 
 export type ProductEnrichment = Omit<ProductPdpFields, 'discountPercentage'> & {
   readonly specifications?: Readonly<Record<string, string>>;
+  readonly variantGroups?: readonly ProductVariantGroup[];
 };
 
 export type ProductEnrichmentConfiguration = Readonly<Record<
@@ -78,6 +107,7 @@ export interface CatalogueProduct extends NullablePdpFields {
   readonly availability?: boolean | null;
   readonly stock?: number;
   readonly specifications?: Readonly<Record<string, string>> | null;
+  readonly variantGroups?: readonly ProductVariantGroup[];
 }
 
 export interface Product extends ProductPdpFields {
@@ -88,11 +118,13 @@ export interface Product extends ProductPdpFields {
   readonly category?: string;
   readonly description?: string;
   readonly image?: string;
+  readonly sku?: string;
   readonly price?: number;
   readonly rating?: number;
   readonly stock?: number;
   readonly availability?: boolean;
   readonly specifications?: Readonly<Record<string, string>>;
+  readonly variantGroups?: readonly ProductVariantGroup[];
 }
 
 export interface DummyJSONProduct {

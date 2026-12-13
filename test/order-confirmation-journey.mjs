@@ -71,8 +71,8 @@ async function run(browser, origin = 'http://localhost:4191') {
         const totalsText = await page.locator('.order-confirmation-totals').textContent();
         check(totalsText.includes('Total'), 'Snapshot price breakdown and total are present');
         const shoppingHref = await page.locator('.order-confirmation-shopping').getAttribute('href');
-        const expectedCart = source === 'local' ? '/local/cart' : '/cart';
-        check(shoppingHref === expectedCart, 'Continue Shopping preserves source');
+        const expectedHomepage = source === 'local' ? '/local/' : '/';
+        check(shoppingHref === expectedHomepage, 'Continue Shopping returns to the source homepage');
         const deliveryVisible = await page.locator('.order-confirmation-delivery-address').isVisible();
         check(deliveryVisible, 'Associated delivery details display');
         const commerceKey = `product-discovery.commerce.v2.${source}`;

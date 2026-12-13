@@ -120,8 +120,10 @@ export function createOrderContext({
       order,
       couponStatus: app.checkout.coupon.status,
     }) : null;
-    const paymentReady = !!details?.valid && paymentEntryLoader?.getStatus() === 'ready'
+    const checkoutVerified = !!details?.checkoutValid && paymentEntryLoader?.getStatus() === 'ready'
       && sectionStatuses(authoredSections()).billing === 'ready'
+      && paymentDraftReady(state);
+    const paymentReady = checkoutVerified && details.valid
       && paymentDraftReady(state, Date.now(), true);
     return Object.freeze({
       route,
@@ -136,6 +138,7 @@ export function createOrderContext({
         paymentEntry: {
           status: paymentEntryLoader?.getStatus() ?? 'idle',
           ready: paymentReady,
+          verified: checkoutVerified,
           details,
           draftReady: paymentDraftReady(state, Date.now(), paymentRoute),
         },
@@ -321,7 +324,9 @@ export function createOrderContext({
   function reviewedOrder(value) {
     const { order } = value;
     return JSON.stringify({
-      lines: order.cart.lines.map((line) => [line.productId, line.quantity, line.product?.price]),
+      lines: order.cart.lines.map((line) => [
+        line.productId, line.variantId ?? null, line.quantity, line.product?.price,
+      ]),
       payable: order.display?.total,
     });
   }
@@ -438,20 +443,22 @@ export function createOrderContext({
       }
     }
   }
-  function revealBillingErrors() {
-    if (!paymentRoute || state.getState().checkoutDetails.billingSameAsDelivery) return;
+  function validatePaymentBilling() {
+    requirePayment();
+    if (!paymentRoute || state.getState().checkoutDetails.billingSameAsDelivery) return true;
     const errors = getSnapshot().paymentEntry.details.errors.billing;
+    if (!Object.keys(errors).length) return true;
     const elements = authoredSections().billing;
     elements.forEach((element) => registrations.get(element)?.handlers.reveal?.(errors));
-    if (!Object.keys(errors).length) return;
     elements.some((element) => registrations.get(element)?.handlers.focus?.(errors));
+    return false;
   }
   async function preparePayment() {
     requirePayment();
     const before = reviewedOrder(getSnapshot());
     await preparePaymentEntry();
     if (!getSnapshot().paymentEntry.ready) {
-      revealBillingErrors();
+      validatePaymentBilling();
       throw new PaymentServiceError('CHECKOUT_INVALID');
     }
     await state.refreshProducts();
@@ -464,7 +471,7 @@ export function createOrderContext({
       throw new PaymentServiceError('FX_REFRESH_FAILED');
     }
     if (!getSnapshot().paymentEntry.ready) {
-      revealBillingErrors();
+      validatePaymentBilling();
       throw new PaymentServiceError('CHECKOUT_INVALID');
     }
     const pricesChanged = before !== reviewedOrder(getSnapshot());
@@ -478,7 +485,9 @@ export function createOrderContext({
       inputs: validationInputs(app, pricing.getSnapshot()),
       order: {
         source: route.source,
-        items: app.cart.map(({ productId, quantity }) => ({ productId, quantity })),
+        items: app.cart.map(({ productId, variantId, quantity }) => ({
+          productId, quantity, ...(variantId === undefined ? {} : { variantId }),
+        })),
         shippingMethodId: app.checkout.shippingMethodId,
         couponCode: app.checkout.appliedCoupon?.definition.code ?? null,
         expectedMoney: getSnapshot().order.display.total,
@@ -538,6 +547,7 @@ export function createOrderContext({
     proceedToPayment,
     preparePaymentEntry,
     preparePaymentReview,
+    validatePaymentBilling,
     submitPayment,
     checkPaymentSubmission,
     getCompletedOrder,

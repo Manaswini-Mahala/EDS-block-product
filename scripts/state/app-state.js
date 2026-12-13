@@ -4,7 +4,10 @@ import createCurrencyPreferenceService from '../services/currency-preference-ser
 import createCommercePersistenceService from '../services/commerce-persistence-service.js';
 import createProductServiceResolver from '../services/product-service-resolver.js';
 import { ProductServiceError } from '../services/product-service.js';
-import { canonicalPriceMinor } from '../selectors/cart-selectors.js';
+import {
+  canonicalPriceMinor, cartIdentity, normalizeCartVariantId, resolveCartProduct,
+  selectProductCartQuantity,
+} from '../selectors/cart-selectors.js';
 import createCheckoutPersistenceService from '../services/checkout-persistence-service.js';
 import checkoutConfig, { shippingMethods, draftFieldTypes, draftLifetimeMs } from '../config/checkout.js';
 import createCheckoutDraftService from '../services/checkout-draft-service.js';
@@ -81,7 +84,7 @@ let state = Object.freeze({
   comparisonLimit: 3,
   cart: emptyValues,
   wishlistIds: emptyValues,
-  savedForLaterIds: emptyValues,
+  savedForLater: emptyValues,
   catalogueRefresh: Object.freeze({ status: 'idle', error: null }),
   commercePersistence: Object.freeze({ readStatus: 'idle', writeStatus: 'idle' }),
   selectedCurrency: currencyConfig.fallbackCurrency,
@@ -121,11 +124,11 @@ function notifySubscribers(snapshot) {
 function persistCommerce(snapshot) {
   const selection = productServiceResolver.getSourceSelection();
   const result = selection && !persistenceBlocked ? commercePersistence.write(selection.source, {
-    version: 2,
+    version: 3,
     source: selection.source,
     cart: snapshot.cart,
     wishlistIds: snapshot.wishlistIds,
-    savedForLaterIds: snapshot.savedForLaterIds,
+    savedForLater: snapshot.savedForLater,
   }) : { status: 'invalid-data' };
   unsavedCommerce = result.status !== 'success';
   return result.status === snapshot.commercePersistence.writeStatus
@@ -155,6 +158,7 @@ function publish(changes, persist = false) {
 
 /** @param {import('../models/product').Product} product @param {number} quantity */
 function requireCartStock(product, quantity) {
+  if (!Number.isSafeInteger(quantity)) throw new RangeError('Aggregate cart quantity is unsafe.');
   if (product.availability === false) throw new RangeError('Product is unavailable.');
   if (product.stock !== undefined && quantity > product.stock) {
     throw new RangeError('Cart quantity exceeds product stock.');
@@ -168,15 +172,73 @@ function hydrateCommerce(products) {
   const catalogue = new Map(products.map((product) => [product.id, product]));
   const saved = result.data;
   let baselineChanged = false;
-  const cart = !saved || cartClearedBeforeHydration ? emptyValues
-    : Object.freeze(saved.cart.map((entry) => {
-      const price = canonicalPriceMinor(catalogue.get(entry.productId)?.price);
-      if (entry.referenceUnitPriceMinor !== null || price === null) return entry;
-      baselineChanged = true;
-      return Object.freeze({ ...entry, referenceUnitPriceMinor: price });
-    }));
+  const cartEntries = [];
+  if (saved && !cartClearedBeforeHydration) {
+    saved.cart.forEach((entry) => {
+      const baseProduct = catalogue.get(entry.productId);
+      let { variantId } = entry;
+      let effectiveProduct = baseProduct;
+      if (baseProduct) {
+        try {
+          variantId = normalizeCartVariantId(baseProduct, variantId);
+          effectiveProduct = resolveCartProduct(baseProduct, variantId);
+        } catch { effectiveProduct = null; }
+      }
+      const price = canonicalPriceMinor(effectiveProduct?.price);
+      const referenceUnitPriceMinor = entry.referenceUnitPriceMinor ?? price;
+      const normalized = Object.freeze({
+        productId: entry.productId,
+        ...(variantId === undefined ? {} : { variantId }),
+        quantity: entry.quantity,
+        referenceUnitPriceMinor,
+      });
+      if (variantId !== entry.variantId
+        || (entry.referenceUnitPriceMinor === null && price !== null)) {
+        baselineChanged = true;
+      }
+      const identity = cartIdentity(entry.productId, variantId);
+      const previousIndex = cartEntries.findIndex((value) => (
+        cartIdentity(value.productId, value.variantId) === identity
+      ));
+      if (previousIndex < 0) cartEntries.push(normalized);
+      else {
+        const previous = cartEntries[previousIndex];
+        const quantity = previous.quantity + normalized.quantity;
+        if (Number.isSafeInteger(quantity)) {
+          cartEntries[previousIndex] = Object.freeze({
+            ...previous,
+            quantity,
+            referenceUnitPriceMinor: previous.referenceUnitPriceMinor
+              ?? normalized.referenceUnitPriceMinor,
+          });
+          baselineChanged = true;
+        } else cartEntries.push(normalized);
+      }
+    });
+  }
+  const cart = Object.freeze(cartEntries);
   const wishlistIds = !saved || wishlistClearedBeforeHydration ? emptyValues
     : Object.freeze(saved.wishlistIds.filter((id) => catalogue.has(id)));
+  const savedForLater = (saved?.savedForLater ?? []).flatMap((entry) => {
+    const product = catalogue.get(entry.productId);
+    let { variantId } = entry;
+    if (product) {
+      try {
+        variantId = normalizeCartVariantId(product, variantId);
+      } catch { /* Preserve unavailable configurations. */ }
+    }
+    const normalized = Object.freeze({
+      productId: entry.productId,
+      ...(variantId === undefined ? {} : { variantId }),
+    });
+    if (variantId !== entry.variantId) baselineChanged = true;
+    const identity = cartIdentity(normalized.productId, normalized.variantId);
+    if (cart.some((line) => cartIdentity(line.productId, line.variantId) === identity)) {
+      baselineChanged = true;
+      return [];
+    }
+    return [normalized];
+  });
   const persist = saved && ((cartClearedBeforeHydration && saved.cart.length > 0)
     || (wishlistClearedBeforeHydration && saved.wishlistIds.length > 0));
   cartClearedBeforeHydration = false;
@@ -189,7 +251,7 @@ function hydrateCommerce(products) {
     error: null,
     cart,
     wishlistIds,
-    savedForLaterIds: saved?.savedForLaterIds ?? emptyValues,
+    savedForLater: Object.freeze(savedForLater),
     catalogueRefresh: Object.freeze({ status: 'ready', error: null }),
     commercePersistence: Object.freeze({ readStatus: result.status, writeStatus: 'idle' }),
   }, Boolean(persist || result.migrated || baselineChanged));
@@ -725,7 +787,13 @@ export function refreshProducts() {
       const catalogue = new Map(products.map((product) => [product.id, product]));
       let changed = false;
       const cart = state.cart.map((entry) => {
-        const price = canonicalPriceMinor(catalogue.get(entry.productId)?.price);
+        const product = catalogue.get(entry.productId);
+        let price = null;
+        if (product) {
+          try {
+            price = canonicalPriceMinor(resolveCartProduct(product, entry.variantId).price);
+          } catch { /* Keep unresolved lines for review. */ }
+        }
         if (entry.referenceUnitPriceMinor !== null || price === null) return entry;
         changed = true;
         return Object.freeze({ ...entry, referenceUnitPriceMinor: price });
@@ -851,64 +919,79 @@ function requireCartQuantity(quantity) {
   }
 }
 
-/** @param {string} productId @param {number} quantity */
-export function addToCart(productId, quantity) {
-  const product = requireCommerceProduct(productId);
+/** @param {string} productId @param {number} quantity @param {string} [variantId] */
+export function addToCart(productId, quantity, variantId) {
+  const base = requireCommerceProduct(productId);
+  const normalized = normalizeCartVariantId(base, variantId);
+  const product = resolveCartProduct(base, normalized);
+  const identity = cartIdentity(productId, normalized);
   requireCartQuantity(quantity);
-  const previous = state.cart.find((entry) => entry.productId === productId);
+  const previous = state.cart.find((entry) => (
+    cartIdentity(entry.productId, entry.variantId) === identity
+  ));
   const total = (previous?.quantity ?? 0) + quantity;
   if (!Number.isSafeInteger(total)) throw new RangeError('Aggregate cart quantity is unsafe.');
-  requireCartStock(product, total);
+  requireCartStock(product, selectProductCartQuantity(state.cart, productId) + quantity);
   const entry = Object.freeze({
     productId,
+    ...(normalized === undefined ? {} : { variantId: normalized }),
     quantity: total,
     referenceUnitPriceMinor: previous?.referenceUnitPriceMinor
       ?? canonicalPriceMinor(product.price),
   });
   const cart = previous
-    ? state.cart.map((value) => (value.productId === productId ? entry : value))
+    ? state.cart.map((value) => (value === previous ? entry : value))
     : [...state.cart, entry];
   return publish({
     cart: Object.freeze(cart),
-    savedForLaterIds: state.savedForLaterIds.includes(productId)
-      ? Object.freeze(state.savedForLaterIds.filter((id) => id !== productId))
-      : state.savedForLaterIds,
+    savedForLater: Object.freeze(state.savedForLater.filter((value) => (
+      cartIdentity(value.productId, value.variantId) !== identity
+    ))),
   }, true);
 }
 
-/** @param {string} productId @param {number} quantity */
-export function setCartQuantity(productId, quantity) {
+/** @param {string} productId @param {number} quantity @param {string} [variantId] */
+export function setCartQuantity(productId, quantity, variantId) {
   if (typeof productId !== 'string' || !productId.trim() || productId !== productId.trim()) {
     throw new TypeError('Invalid product ID.');
   }
   if (state.status !== 'ready') throw new Error('Initialize the catalogue first.');
   const product = state.products.find((entry) => entry.id === productId);
   requireCartQuantity(quantity);
-  const previous = state.cart.find((entry) => entry.productId === productId);
+  const identity = cartIdentity(productId, variantId);
+  const previous = state.cart.find((entry) => (
+    cartIdentity(entry.productId, entry.variantId) === identity
+  ));
   if (!previous) throw new RangeError('Product is not in the cart.');
   if (quantity >= previous.quantity) {
     if (!product) throw new RangeError('Product is unavailable.');
-    requireCartStock(product, quantity);
+    requireCartStock(
+      resolveCartProduct(product, variantId),
+      selectProductCartQuantity(state.cart, productId) - previous.quantity + quantity,
+    );
   }
   if (previous.quantity === quantity) return state;
   const entry = Object.freeze({ ...previous, quantity });
   return publish({
-    cart: Object.freeze(state.cart.map((value) => (value.productId === productId ? entry : value))),
+    cart: Object.freeze(state.cart.map((value) => (value === previous ? entry : value))),
   }, true);
 }
 
-/** @param {string} productId */
-export function removeFromCart(productId) {
+/** @param {string} productId @param {string} [variantId] */
+export function removeFromCart(productId, variantId) {
   if (typeof productId !== 'string' || !productId.trim() || productId !== productId.trim()) {
     throw new TypeError('Invalid product ID.');
   }
   if (state.status !== 'ready') throw new Error('Initialize the catalogue first.');
-  if (!state.cart.some((entry) => entry.productId === productId)) {
+  const identity = cartIdentity(productId, variantId);
+  if (!state.cart.some((entry) => cartIdentity(entry.productId, entry.variantId) === identity)) {
     requireCommerceProduct(productId);
     return state;
   }
   return publish({
-    cart: Object.freeze(state.cart.filter((entry) => entry.productId !== productId)),
+    cart: Object.freeze(state.cart.filter((entry) => (
+      cartIdentity(entry.productId, entry.variantId) !== identity
+    ))),
   }, true);
 }
 
@@ -916,6 +999,8 @@ export function clearPurchasedCartOnce(orderId, lines) {
   if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(orderId)
     || !Array.isArray(lines) || !lines.length
     || lines.some((line) => typeof line?.productId !== 'string'
+      || (line.variantId !== undefined && (typeof line.variantId !== 'string'
+        || !/^[A-Za-z0-9_-]{1,80}$/.test(line.variantId)))
       || !Number.isSafeInteger(line.quantity) || line.quantity < 1)) return false;
   const selection = productServiceResolver.resolveSourceSelection();
   if (!selection.explicit) return false;
@@ -947,9 +1032,13 @@ export function clearPurchasedCartOnce(orderId, lines) {
     }
     if (!sameCart(sourceCart, order.before)) return false;
   } else {
-    const quantities = new Map(lines.map(({ productId, quantity }) => [productId, quantity]));
+    const quantities = new Map(lines.map(({ productId, variantId, quantity }) => [
+      cartIdentity(productId, variantId), quantity,
+    ]));
+    if (quantities.size !== lines.length) return false;
     const nextCart = sourceCart.flatMap((entry) => {
-      const remaining = entry.quantity - (quantities.get(entry.productId) ?? 0);
+      const remaining = entry.quantity
+        - (quantities.get(cartIdentity(entry.productId, entry.variantId)) ?? 0);
       return remaining > 0 ? [Object.freeze({ ...entry, quantity: remaining })] : [];
     });
     order = { before: [...sourceCart], after: nextCart, completed: false };
@@ -958,18 +1047,14 @@ export function clearPurchasedCartOnce(orderId, lines) {
   }
 
   if (!sameCart(sourceCart, order.after)) {
-    const wishlistIds = commerceHydrated
-      ? state.wishlistIds
-      : (saved?.status === 'success' ? (saved.data?.wishlistIds ?? []) : []);
-    const savedForLaterIds = commerceHydrated
-      ? state.savedForLaterIds
-      : (saved?.status === 'success' ? (saved.data?.savedForLaterIds ?? []) : []);
+    const wishlistIds = commerceHydrated ? state.wishlistIds : saved?.data?.wishlistIds ?? [];
+    const savedForLater = commerceHydrated ? state.savedForLater : saved?.data?.savedForLater ?? [];
     const payload = {
-      version: 2,
+      version: 3,
       source: selection.source,
       cart: order.after,
       wishlistIds,
-      savedForLaterIds,
+      savedForLater,
     };
     const result = commercePersistence.write(selection.source, payload);
     if (result.status !== 'success') return false;
@@ -1014,33 +1099,46 @@ export function clearWishlist() {
   return publish({ wishlistIds: emptyValues }, true);
 }
 
-export function moveCartItemToSaved(productId) {
-  if (state.status !== 'ready' || !state.cart.some((entry) => entry.productId === productId)) {
+export function moveCartItemToSaved(productId, variantId) {
+  const identity = cartIdentity(productId, variantId);
+  const entry = state.cart.find((value) => (
+    cartIdentity(value.productId, value.variantId) === identity
+  ));
+  if (state.status !== 'ready' || !entry) {
     throw new RangeError('Product is not in the cart.');
   }
   return publish({
-    cart: Object.freeze(state.cart.filter((entry) => entry.productId !== productId)),
-    savedForLaterIds: Object.freeze([...state.savedForLaterIds, productId]),
+    cart: Object.freeze(state.cart.filter((value) => value !== entry)),
+    savedForLater: Object.freeze([...state.savedForLater, Object.freeze({
+      productId, ...(entry.variantId === undefined ? {} : { variantId: entry.variantId }),
+    })]),
   }, true);
 }
 
-export function restoreSavedItem(productId) {
-  if (!state.savedForLaterIds.includes(productId)) throw new RangeError('Product is not saved.');
-  return addToCart(productId, 1);
+export function restoreSavedItem(productId, variantId) {
+  const identity = cartIdentity(productId, variantId);
+  if (!state.savedForLater.some((entry) => (
+    cartIdentity(entry.productId, entry.variantId) === identity
+  ))) throw new RangeError('Product is not saved.');
+  return addToCart(productId, 1, variantId);
 }
 
-export function removeSavedItem(productId) {
-  if (!state.savedForLaterIds.includes(productId)) return state;
+export function removeSavedItem(productId, variantId) {
+  const identity = cartIdentity(productId, variantId);
   return publish({
-    savedForLaterIds: Object.freeze(state.savedForLaterIds.filter((id) => id !== productId)),
+    savedForLater: Object.freeze(state.savedForLater.filter((entry) => (
+      cartIdentity(entry.productId, entry.variantId) !== identity
+    ))),
   }, true);
 }
 
-export function acknowledgeCartPriceChange(productId, expectedPriceMinor) {
-  const product = requireCommerceProduct(productId);
+export function acknowledgeCartPriceChange(productId, expectedPriceMinor, variantId) {
+  const product = resolveCartProduct(requireCommerceProduct(productId), variantId);
   const price = canonicalPriceMinor(product.price);
   if (price === null || price !== expectedPriceMinor) throw new RangeError('The price changed again. Please review it.');
-  const entry = state.cart.find((line) => line.productId === productId);
+  const entry = state.cart.find((line) => (
+    cartIdentity(line.productId, line.variantId) === cartIdentity(productId, variantId)
+  ));
   if (!entry) throw new RangeError('Product is not in the cart.');
   if (entry.referenceUnitPriceMinor === price) return state;
   return publish({

@@ -1,4 +1,5 @@
 import { addToCart, setWishlistSelected } from '../../scripts/state/app-state.js';
+import { selectProductCartQuantity } from '../../scripts/selectors/cart-selectors.js';
 import { productDetailMessage, watchProductDetail } from '../../scripts/utils/product-detail-block.js';
 
 const instances = new WeakMap();
@@ -89,6 +90,9 @@ export default function decorate(block) {
   add.type = 'submit';
   const wishlist = element('button', 'wishlist');
   wishlist.type = 'button';
+  const variantNotice = element('p', 'variant-notice');
+  variantNotice.setAttribute('role', 'status');
+  variantNotice.setAttribute('aria-live', 'polite');
   const cart = element('p', 'cart');
   const feedback = element('p', 'feedback');
   feedback.setAttribute('role', 'status');
@@ -103,6 +107,7 @@ export default function decorate(block) {
     quantity,
     availability,
     capacity,
+    variantNotice,
     commands,
     cart,
     policies,
@@ -133,10 +138,14 @@ export default function decorate(block) {
 
   function updateControls() {
     const ready = snapshot?.status === 'ready';
-    const inCart = ready ? snapshot.appState.cart.find(
-      (entry) => entry.productId === snapshot.product.id,
-    )?.quantity ?? 0 : 0;
+    const inCart = ready
+      ? selectProductCartQuantity(snapshot.appState.cart, snapshot.product.id) : 0;
     const product = ready ? snapshot.product : null;
+    const group = product?.variantGroups?.[0];
+    const variantId = group ? snapshot.variantSelections[group.id] : undefined;
+    const option = group?.options.find((value) => value.id === variantId);
+    variantNotice.textContent = option ? `Selected ${group.label}: ${option.label}` : '';
+    variantNotice.hidden = !option;
     remaining = !product || product.availability === false ? 0
       : Math.max(0, Math.min(
         product.stock ?? Number.MAX_SAFE_INTEGER,
@@ -241,8 +250,10 @@ export default function decorate(block) {
     error.textContent = '';
     try {
       const { id } = snapshot.product;
-      const result = addToCart(id, value);
-      const total = result.cart.find((entry) => entry.productId === id)?.quantity ?? 0;
+      const group = snapshot.product.variantGroups?.[0];
+      const result = addToCart(id, value, group
+        ? snapshot.variantSelections[group.id] : undefined);
+      const total = selectProductCartQuantity(result.cart, id);
       announce(`Added ${value} to cart. In cart: ${total}.`, result);
       if (focused && quantity.disabled) wishlist.focus();
     } catch {

@@ -13,6 +13,7 @@ type SelectedRoute = Extract<ProductRouteSelection, { status: 'selected' }>;
 export type ProductDetailSnapshot = {
   readonly appState: ProductDiscoveryState;
   readonly pricing: ProductPricingSnapshot;
+  readonly variantRevision: number;
 } & (
   | {
     readonly status: 'missing-id';
@@ -36,6 +37,8 @@ export type ProductDetailSnapshot = {
     readonly status: 'ready';
     readonly route: SelectedRoute;
     readonly product: Product;
+    readonly variantSelections: Readonly<Record<string, string>>;
+    readonly defaultVariantSelected: boolean;
     readonly error: null;
   }
   | {
@@ -50,4 +53,5 @@ export interface ProductDetailContext {
   getSnapshot(): ProductDetailSnapshot;
   subscribe(listener: (snapshot: ProductDetailSnapshot) => void): () => void;
   retry(): Promise<ProductDetailSnapshot>;
+  selectVariant(groupId: string, optionId: string): ProductDetailSnapshot;
 }

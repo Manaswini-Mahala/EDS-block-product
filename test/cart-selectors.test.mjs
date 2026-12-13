@@ -9,7 +9,7 @@ const product = {
 const state = {
   products: [product],
   cart: [{ productId: 'item', quantity: 2, referenceUnitPriceMinor: 1000 }],
-  savedForLaterIds: [],
+  savedForLater: [],
   catalogueRefresh: { status: 'ready' },
 };
 const pricing = { status: 'ready', amounts: { item: { currency: 'EUR', fractionDigits: 2, minorUnits: 900 } } };
@@ -51,7 +51,7 @@ test('unsafe money multiplication fails closed and saved missing IDs remain visi
   const view = selectCart({
     ...state,
     cart: [{ ...state.cart[0], quantity: Number.MAX_SAFE_INTEGER }],
-    savedForLaterIds: ['missing'],
+    savedForLater: [{ productId: 'missing' }],
   }, pricing);
   assert.equal(view.lines[0].lineTotal, null);
   assert.equal(view.canCheckout, false);

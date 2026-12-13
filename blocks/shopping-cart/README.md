@@ -54,20 +54,24 @@ separate authoring/preview workflows; publishing is not authorized by this task.
 ## Commerce Contract
 
 The existing immutable App State owns Cart, wishlist and Saved for Later.
-Cart stores `{ productId, quantity, referenceUnitPriceMinor }`; the reference is
+Cart stores `{ productId, variantId?, quantity, referenceUnitPriceMinor }`; the reference is
 nonnegative safe-integer canonical USD cents or `null`. It is only a change
 notification baseline, never a guaranteed price. New additions capture the current
 baseline; migrated null references acquire one when a canonical price is available.
 Quantity edits preserve it. Acknowledgment checks the expected current price to
 reject races. FX changes alone do not trigger price-change notifications.
 
-Duplicate additions merge quantities. Direct input and steppers accept only
+Default variants retain the product-only identity; non-default variants carry their
+explicit option ID. Additions merge only matching configurations. All configurations
+share the product stock limit. Each line renders its RAM label, SKU and current price.
+Direct input and steppers accept only
 positive safe integers. Removal is explicit, never quantity zero. Missing,
 unavailable and over-stock cart lines remain visible without clamping; reductions
 remain possible even while invalid. Additions/increases enforce current stock and
 availability. Unknown stock allows adding, but blocks future checkout eligibility.
 
-Saved for Later stores IDs only, is disjoint from Cart and independent of wishlist.
+Saved for Later stores `{ productId, variantId? }`, is disjoint from Cart by
+configuration and independent of product-level wishlist.
 Moving to Saved removes the cart line atomically. Restore validates the current
 product and adds quantity 1; unsuccessful restoration leaves the saved ID intact.
 Missing saved products remain removable. Product objects, images and UI drafts
@@ -82,27 +86,33 @@ An empty or unverified cart also blocks it. No actual checkout is implemented.
 
 ## Storage And Recovery
 
-The exact v2 payload is:
+The exact v3 payload is:
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "source": "local",
   "cart": [{ "productId": "example", "quantity": 1, "referenceUnitPriceMinor": 1000 }],
   "wishlistIds": [],
-  "savedForLaterIds": []
+  "savedForLater": []
 }
 ```
 
-Keys are `product-discovery.commerce.v2.local` and
-`product-discovery.commerce.v2.dummyjson`. Validation rejects unsupported fields,
+Keys are `product-discovery.commerce.v3.local` and
+`product-discovery.commerce.v3.dummyjson`. Validation rejects unsupported fields,
 wrong versions/sources, malformed IDs, duplicate IDs, unsafe values and overlap
 between Cart and Saved. Wishlist membership is independent.
 
-Only an absent v2 key permits reading the corresponding `.v1.<source>` key.
-Successful migration assigns null references and an empty Saved list, then State
-writes v2 after catalogue hydration. The v1 backup remains untouched. Invalid or
-unreadable v2 data never falls back to v1. Reading never writes or repairs storage.
+Only an absent v3 key permits reading v2, then v1 when v2 is also absent.
+Migration retains quantities, reference prices and saved products; v1 references
+start as null. State writes v3 after catalogue hydration, leaving all legacy keys
+untouched. Invalid or unreadable newer data never falls back. Reads never write.
+
+Checkout and payment submit product IDs, optional non-default variant IDs and quantities,
+never client prices or variant definitions. The backend resolves trusted catalogue
+variants, checks aggregate stock and recalculates totals before payment. Completed
+orders retain the chosen RAM label, SKU and Money independently of later catalogue
+changes. Once-only cart removal subtracts only the purchased configuration.
 
 Storage errors leave usable session-only State with a warning. A normal failed
 write can be retried. Unreadable/invalid saved data is protected from automatic

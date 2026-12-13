@@ -1,6 +1,7 @@
 import currencyConfig from '../config/currency.js';
 import createProductCurrencyLoader from '../config/product-currency.js';
 import createCurrencyService from './currency-service.js';
+import { cartPriceKey, resolveCartProduct } from '../selectors/cart-selectors.js';
 
 /** @typedef {import('../models/currency').CurrencyCode} CurrencyCode */
 /** @typedef {import('../models/currency').ProductPricingSnapshot} ProductPricingSnapshot */
@@ -111,7 +112,15 @@ export default function createProductPricingService({
       currencyService.convertAmount(0, quote);
       /** @type {Map<string, import('../models/currency').PriceComparison>} */
       const comparisons = new Map();
-      const amounts = Object.fromEntries(state.products.filter(
+      const amounts = Object.fromEntries(state.products.flatMap((product) => [
+        product,
+        ...(product.variantGroups?.[0]?.options.filter((option) => (
+          option.id !== product.variantGroups[0].defaultVariantId
+        )).map((option) => ({
+          ...resolveCartProduct(product, option.id),
+          id: cartPriceKey(product.id, option.id),
+        })) ?? []),
+      ]).filter(
         (product) => Number.isFinite(product.price),
       ).map((product) => {
         if (product.sourceCurrency !== currencyConfig.canonicalCurrency) {
@@ -230,6 +239,46 @@ export default function createProductPricingService({
     return currencyService.formatMoney(current.amounts[id], locale);
   }
 
+  /** @param {number} amount @param {string} [locale] @returns {string | null} */
+  function formatAmount(amount, locale) {
+    const current = getSnapshot();
+    if (current.status !== 'ready' || !Number.isFinite(amount) || amount < 0) return null;
+    try {
+      const converted = currencyService.convertAmount(amount, current.quote);
+      return currencyService.formatMoney(converted, locale);
+    } catch {
+      return null;
+    }
+  }
+
+  /** @param {number} amount @param {number | undefined} originalPrice
+    * @param {string} [locale]
+    * @returns {import('../models/currency').FormattedPriceComparison | null} */
+  function formatComparisonAmounts(amount, originalPrice, locale) {
+    const current = getSnapshot();
+    if (current.status !== 'ready'
+      || !Number.isFinite(amount) || amount < 0
+      || !Number.isFinite(originalPrice)
+      || originalPrice < amount) {
+      return null;
+    }
+    try {
+      const comparison = currencyService.compareAmounts(amount, originalPrice, current.quote);
+      if (!comparison) return null;
+      return Object.freeze({
+        current: currencyService.formatMoney(comparison.current, locale),
+        original: currencyService.formatMoney(comparison.original, locale),
+        savings: currencyService.formatMoney(comparison.savings, locale),
+        percentage: comparison.percentage > 0
+          ? new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
+            .format(comparison.percentage)
+          : '',
+      });
+    } catch {
+      return null;
+    }
+  }
+
   /** @param {string} id @param {string} [locale]
    * @returns {import('../models/currency').FormattedPriceComparison | null} */
   function formatComparison(id, locale) {
@@ -272,6 +321,8 @@ export default function createProductPricingService({
     getSnapshot,
     formatPrice,
     formatComparison,
+    formatAmount,
+    formatComparisonAmounts,
     formatUsd,
     refresh,
   };

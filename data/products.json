@@ -13,7 +13,17 @@
       "processor": "Intel i7",
       "ram": "16GB",
       "storage": "512GB SSD"
-    }
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p001-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p001-ram-8gb", "label": "8 GB", "sku": "P001-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 75000, "subtitle": "8 GB RAM configuration", "description": "Pro Laptop configured with 8 GB RAM for everyday developer and professional workflows.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
+        { "id": "p001-ram-16gb", "label": "16 GB", "sku": "P001-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 82500, "subtitle": "16 GB RAM configuration", "description": "Pro Laptop configured with 16 GB RAM for heavier multitasking and demanding professional workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
   },
   {
     "id": "P002",
@@ -29,7 +39,17 @@
       "processor": "Intel i5",
       "ram": "16GB",
       "storage": "512GB SSD"
-    }
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p002-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p002-ram-8gb", "label": "8 GB", "sku": "P002-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 65000, "subtitle": "8 GB RAM configuration", "description": "EliteBook 840 configured with 8 GB RAM for everyday business and productivity tasks.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
+        { "id": "p002-ram-16gb", "label": "16 GB", "sku": "P002-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 71500, "subtitle": "16 GB RAM configuration", "description": "EliteBook 840 configured with 16 GB RAM for heavier multitasking and demanding professional workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
   },
   {
     "id": "P003",
@@ -45,7 +65,17 @@
       "processor": "Apple M3",
       "ram": "16GB",
       "storage": "512GB SSD"
-    }
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p003-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p003-ram-8gb", "label": "8 GB", "sku": "P003-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 114900, "subtitle": "8 GB RAM configuration", "description": "MacBook Air M3 configured with 8 GB RAM for everyday mobile creative and productivity workflows.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
+        { "id": "p003-ram-16gb", "label": "16 GB", "sku": "P003-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 126390, "subtitle": "16 GB RAM configuration", "description": "MacBook Air M3 configured with 16 GB RAM for heavier multitasking and demanding creative workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
   },
   {
     "id": "P004",
@@ -61,7 +91,17 @@
       "processor": "Intel i5",
       "ram": "8GB",
       "storage": "512GB SSD"
-    }
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p004-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p004-ram-8gb", "label": "8 GB", "sku": "P004-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 58990, "subtitle": "8 GB RAM configuration", "description": "ThinkPad E14 configured with 8 GB RAM for everyday business, study, and productivity tasks.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
+        { "id": "p004-ram-16gb", "label": "16 GB", "sku": "P004-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 64889, "subtitle": "16 GB RAM configuration", "description": "ThinkPad E14 configured with 16 GB RAM for heavier multitasking and demanding business workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
   },
   {
     "id": "P005",
@@ -77,7 +117,17 @@
       "processor": "AMD Ryzen 5",
       "ram": "8GB",
       "storage": "512GB SSD"
-    }
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p005-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p005-ram-8gb", "label": "8 GB", "sku": "P005-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 42990, "subtitle": "8 GB RAM configuration", "description": "Vivobook 15 configured with 8 GB RAM for everyday study, browsing, and entertainment.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
+        { "id": "p005-ram-16gb", "label": "16 GB", "sku": "P005-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 47289, "subtitle": "16 GB RAM configuration", "description": "Vivobook 15 configured with 16 GB RAM for heavier multitasking and multiple active applications.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
   },
   {
     "id": "P006",
@@ -93,7 +143,17 @@
       "processor": "Intel i7",
       "ram": "16GB",
       "storage": "1TB SSD"
-    }
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p006-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p006-ram-8gb", "label": "8 GB", "sku": "P006-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 79990, "subtitle": "8 GB RAM configuration", "description": "Pavilion Plus 14 configured with 8 GB RAM for everyday productivity and general multitasking.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
+        { "id": "p006-ram-16gb", "label": "16 GB", "sku": "P006-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 87989, "subtitle": "16 GB RAM configuration", "description": "Pavilion Plus 14 configured with 16 GB RAM for heavier multitasking and demanding workloads.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
   },
   {
     "id": "P007",
@@ -109,7 +169,17 @@
       "processor": "Intel i5",
       "ram": "8GB",
       "storage": "256GB SSD"
-    }
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p007-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p007-ram-8gb", "label": "8 GB", "sku": "P007-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 54990, "subtitle": "8 GB RAM configuration", "description": "Inspiron 15 configured with 8 GB RAM for everyday home computing and productivity.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
+        { "id": "p007-ram-16gb", "label": "16 GB", "sku": "P007-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 60489, "subtitle": "16 GB RAM configuration", "description": "Inspiron 15 configured with 16 GB RAM for heavier multitasking and multiple active applications.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
   },
   {
     "id": "P008",
@@ -125,6 +195,16 @@
       "processor": "AMD Ryzen 7",
       "ram": "16GB",
       "storage": "1TB SSD"
-    }
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p008-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p008-ram-8gb", "label": "8 GB", "sku": "P008-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 99990, "subtitle": "8 GB RAM configuration", "description": "Legion Slim 5 configured with 8 GB RAM for everyday productivity and general multitasking.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
+        { "id": "p008-ram-16gb", "label": "16 GB", "sku": "P008-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 109989, "subtitle": "16 GB RAM configuration", "description": "Legion Slim 5 configured with 16 GB RAM for heavier multitasking and demanding gaming or creation workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
   }
 ]

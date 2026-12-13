@@ -1,7 +1,9 @@
 import {
-  getState, initialize, setComparisonSelected, subscribe,
+  clearComparison, getState, initialize, setComparisonSelected, subscribe,
 } from '../../scripts/state/app-state.js';
 import { registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
+import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
+import createDiscoveryDialog from '../../scripts/utils/product-discovery-dialog.js';
 
 const instances = new WeakMap();
 const catalogueUrl = new URL('../../data/products.json', import.meta.url);
@@ -97,9 +99,41 @@ export default function decorate(block) {
   content.tabIndex = 0;
   content.setAttribute('role', 'region');
   content.setAttribute('aria-label', 'Selected product comparison');
-  block.replaceChildren(heading, status, authored, feedback, content);
   instanceSequence += 1;
   const idPrefix = `product-comparison-${instanceSequence}`;
+  heading.id = `${idPrefix}-title`;
+  const panel = element('div', 'product-comparison-panel');
+  const sheetHeader = element('div', 'product-comparison-sheet-header');
+  const selectedCount = element('span', 'product-comparison-selected-count');
+  selectedCount.setAttribute('role', 'status');
+  selectedCount.setAttribute('aria-atomic', 'true');
+  const close = element('button', 'product-comparison-close ds-button ds-button-icon', '\u00d7');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Close product comparison');
+  sheetHeader.append(heading, selectedCount, close);
+  const clear = element('button', 'product-comparison-clear ds-button ds-button-outline', 'Clear Comparison');
+  clear.type = 'button';
+  panel.append(sheetHeader, status, authored, feedback, content, clear);
+  const bar = element('div', 'product-comparison-bar');
+  bar.hidden = true;
+  const expand = element('button', 'product-comparison-expand');
+  expand.type = 'button';
+  expand.setAttribute('aria-haspopup', 'dialog');
+  expand.setAttribute('aria-controls', `${idPrefix}-dialog`);
+  const barLabel = element('span');
+  const chevron = element('span', 'product-comparison-chevron');
+  chevron.setAttribute('aria-hidden', 'true');
+  expand.append(barLabel, chevron);
+  bar.append(expand);
+  const dialog = element('dialog', 'product-comparison-dialog');
+  dialog.id = `${idPrefix}-dialog`;
+  dialog.setAttribute('aria-labelledby', heading.id);
+  block.replaceChildren(panel, bar, dialog);
+  const desktop = window.matchMedia(discoveryDesktopMedia);
+  let primary = true;
+  let listing;
+  let resizeObserver;
+  let mobileDialog;
   let pricing;
   let unsubscribePricing;
   const locale = block.ownerDocument.documentElement.lang || undefined;
@@ -112,6 +146,63 @@ export default function decorate(block) {
   let renderRevision = 0;
   let unsubscribe;
   let disposeContext;
+
+  function releaseListing() {
+    if (listing?.dataset.comparisonOwner !== idPrefix) return;
+    listing.style.removeProperty('--listing-comparison-space');
+    delete listing.dataset.comparisonOwner;
+  }
+
+  function updatePosition() {
+    const actions = listing?.querySelector('.product-listing-mobile-actions');
+    if (actions && !actions.hidden) {
+      block.style.setProperty('--comparison-bottom', `${actions.getBoundingClientRect().height}px`);
+    } else block.style.removeProperty('--comparison-bottom');
+  }
+
+  function presentation(snapshot) {
+    const count = snapshot.comparisonIds.length;
+    const mobile = !desktop.matches;
+    if (!mobile || !count || !primary) mobileDialog?.close(mobile && primary);
+    bar.hidden = !mobile || !primary || !count || dialog.open;
+    panel.hidden = mobile && !dialog.open;
+    close.hidden = !mobile;
+    clear.hidden = !mobile;
+    selectedCount.hidden = !mobile;
+    selectedCount.textContent = `${count} of ${snapshot.comparisonLimit} selected`;
+    barLabel.textContent = `Compare (${count}/${snapshot.comparisonLimit})`;
+    expand.setAttribute('aria-label', `Expand product comparison, ${count} of ${snapshot.comparisonLimit} selected`);
+    expand.setAttribute('aria-expanded', String(Boolean(dialog.open)));
+    if (listing) {
+      listing.dataset.comparisonOwner = idPrefix;
+      listing.style.setProperty('--listing-comparison-space', mobile && count ? '56px' : '0px');
+    }
+    updatePosition();
+  }
+
+  function openSheet(trigger) {
+    if (desktop.matches || !primary || !getState().comparisonIds.length) return;
+    panel.hidden = false;
+    dialog.append(panel);
+    if (!mobileDialog.open(trigger, close)) {
+      block.insertBefore(panel, bar);
+    }
+    presentation(getState());
+  }
+
+  function requestComparison(event) {
+    if (event.detail?.listing === listing) openSheet(event.detail.trigger);
+  }
+
+  function responsiveComparison() {
+    const restore = desktop.matches && dialog.contains(document.activeElement);
+    presentation(getState());
+    if (restore) content.focus({ preventScroll: true });
+  }
+
+  expand.addEventListener('click', () => openSheet(expand));
+  close.addEventListener('click', () => mobileDialog.close());
+  clear.addEventListener('click', () => clearComparison());
 
   function removeProduct(id) {
     try {
@@ -217,6 +308,7 @@ export default function decorate(block) {
   }
 
   function render(snapshot) {
+    presentation(snapshot);
     renderRevision += 1;
     const requestRevision = renderRevision;
     const pricingSnapshot = pricing?.getSnapshot();
@@ -253,17 +345,41 @@ export default function decorate(block) {
     if (focusedId) {
       const buttons = [...content.querySelectorAll('[data-remove-id]')];
       const next = buttons.find((button) => button.dataset.removeId === focusedId)
-        || buttons[Math.min(previousIndex, buttons.length - 1)] || status;
-      next.focus();
+        || buttons[Math.min(previousIndex, buttons.length - 1)]
+        || (!desktop.matches ? listing?.querySelector('.product-listing-products') : status);
+      next?.focus({ preventScroll: true });
     }
   }
 
   function connect() {
     if (unsubscribe) return;
+    mobileDialog = createDiscoveryDialog(dialog, {
+      onClose: () => {
+        block.insertBefore(panel, bar);
+        presentation(getState());
+      },
+      fallbackFocus: () => (!bar.hidden ? expand
+        : listing?.querySelector('.product-listing-comparison-action:not([hidden])')
+          || listing?.querySelector('.product-listing-products')),
+    });
+    block.addEventListener('discovery-comparison-request', requestComparison);
+    desktop.addEventListener('change', responsiveComparison);
     disposeContext = registerDiscovery(block, {
       role: 'comparison',
       group,
       onContext: (context) => {
+        primary = context.comparison === block;
+        const nextListing = primary ? context.comparisonListing : null;
+        if (listing !== nextListing) {
+          releaseListing();
+          resizeObserver?.disconnect();
+          listing = nextListing;
+          if (window.ResizeObserver && listing) {
+            resizeObserver = new window.ResizeObserver(updatePosition);
+            const actions = listing.querySelector('.product-listing-mobile-actions');
+            if (actions) resizeObserver.observe(actions);
+          }
+        }
         warning = context.listingWarning;
         if (pricing !== context.pricing) {
           unsubscribePricing?.();
@@ -273,6 +389,13 @@ export default function decorate(block) {
         render(getState());
       },
       onDisconnect: () => {
+        releaseListing();
+        listing = null;
+        primary = false;
+        mobileDialog.dispose();
+        resizeObserver?.disconnect();
+        block.removeEventListener('discovery-comparison-request', requestComparison);
+        desktop.removeEventListener('change', responsiveComparison);
         unsubscribe?.();
         unsubscribe = null;
         unsubscribePricing?.();
@@ -285,7 +408,7 @@ export default function decorate(block) {
   }
   instances.set(block, {
     connect,
-    current: () => authored.parentElement === block,
+    current: () => panel.parentElement === block || panel.parentElement === dialog,
     dispose: () => disposeContext?.(),
   });
   connect();

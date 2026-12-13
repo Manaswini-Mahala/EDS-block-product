@@ -154,3 +154,141 @@
 .product-comparison .product-comparison-content:empty {
   display: none;
 }
+
+.product-comparison .product-comparison-dialog {
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: var(--product-surface);
+}
+
+.product-comparison .product-comparison-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+@media (width < 1065px) {
+  .product-comparison {
+    padding-top: 0;
+  }
+
+  .product-comparison .product-comparison-bar {
+    position: fixed;
+    inset-inline: var(--ds-gutter-mobile);
+    bottom: var(--comparison-bottom, env(safe-area-inset-bottom));
+    z-index: 3;
+    display: flex;
+    box-sizing: border-box;
+    height: 56px;
+    border: 1px solid var(--comparison-accent);
+    border-radius: var(--product-radius) var(--product-radius) 0 0;
+    padding: var(--ds-space-1);
+    color: var(--product-surface);
+    background: var(--comparison-accent);
+  }
+
+  .product-comparison .product-comparison-expand {
+    display: flex;
+    flex: 1;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ds-space-2);
+    margin: 0;
+    border: 0;
+    border-radius: var(--product-control-radius);
+    padding: var(--ds-space-2);
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    font-weight: var(--ds-font-weight-semibold);
+    cursor: pointer;
+  }
+
+  .product-comparison .product-comparison-chevron {
+    position: relative;
+    width: var(--ds-icon-size);
+    height: var(--ds-icon-size);
+    flex-shrink: 0;
+    margin-inline-end: var(--ds-space-1);
+  }
+
+  .product-comparison .product-comparison-chevron::before {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 10px;
+    height: 10px;
+    border-top: 2px solid currentcolor;
+    border-right: 2px solid currentcolor;
+    content: '';
+    transform: translate(-50%, -25%) rotate(-45deg);
+  }
+
+  .product-comparison .product-comparison-bar button:focus-visible {
+    outline: 2px solid currentcolor;
+    outline-offset: -2px;
+  }
+
+  .product-comparison .product-comparison-dialog {
+    position: fixed;
+    inset: auto 0 0;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    max-height: 85vh;
+    max-height: 85dvh;
+    margin: 0;
+    border-radius: var(--product-radius) var(--product-radius) 0 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .product-comparison .product-comparison-panel {
+    min-width: 0;
+    padding: var(--product-space-m);
+    padding-bottom: max(var(--product-space-m), env(safe-area-inset-bottom));
+  }
+
+  .product-comparison .product-comparison-sheet-header {
+    position: relative;
+    display: flex;
+    min-height: var(--ds-control-height);
+    align-items: center;
+    gap: var(--ds-space-2);
+    flex-wrap: wrap;
+    padding-inline-end: calc(var(--ds-control-height) + var(--ds-space-2));
+  }
+
+  .product-comparison .product-comparison-heading {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .product-comparison .product-comparison-selected-count {
+    color: var(--product-muted);
+    font-size: var(--ds-font-size-caption);
+  }
+
+  .product-comparison .product-comparison-close {
+    position: absolute;
+    top: 50%;
+    inset-inline-end: 0;
+    display: flex;
+    width: var(--ds-control-height);
+    min-width: var(--ds-control-height);
+    min-height: var(--ds-control-height);
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+    font-size: var(--ds-icon-size);
+    line-height: 1;
+    transform: translateY(-50%);
+  }
+
+  .product-comparison .product-comparison-clear {
+    margin-top: var(--product-space-m);
+  }
+
+}

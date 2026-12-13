@@ -210,7 +210,7 @@ const tests = [
         });
       });
     }, Promise.resolve());
-    await resize(result, 1024);
+    await resize(result, 1065);
     assert(!mobile.open && controls.nextElementSibling === applied);
     assert(original.every((control, index) => controls.querySelectorAll('input')[index] === control));
     await resize(result, 375);
@@ -251,7 +251,7 @@ const tests = [
   }],
   ['desktop oversized groups continue in visual and native keyboard column order', async (use) => {
     const result = await use({ records: optionRecords(70) });
-    await resize(result, 900);
+    await resize(result, 1065);
     desktopTrigger(result.filter, 'category').click();
     const dialog = desktopDialog(result.filter);
     const headings = [...dialog.querySelectorAll('h3')];
@@ -606,7 +606,7 @@ const tests = [
     let bounds = dialog.getBoundingClientRect();
     assert(Math.abs(bounds.left - anchor.right - 8) <= 1);
     assert(Math.abs(bounds.top - anchor.top) <= 1);
-    await [900, 1024, 1280].reduce(async (previous, width) => {
+    await [1065, 1100, 1280].reduce(async (previous, width) => {
       await previous;
       await resize(result, width);
       bounds = dialog.getBoundingClientRect();
@@ -650,7 +650,7 @@ const tests = [
       assert([...controls.querySelectorAll('input')].every((control, index) => control === originalInputs[index]));
       result.filter.querySelector('.advanced-search-filter-close').click();
     }, Promise.resolve());
-    await resize(result, 900);
+    await resize(result, 1065);
     desktopTrigger(result.filter, 'category').click();
     assert(desktopDialog(result.filter).querySelectorAll('input[type="checkbox"]')[4].checked);
     equal(result.store.getState().selectedCategories, ['Category 4']);
@@ -787,7 +787,7 @@ const tests = [
       });
       result.filter.querySelector('.advanced-search-filter-close').click();
     }, Promise.resolve());
-    await resize(result, 1024);
+    await resize(result, 1065);
     ['category', 'brand', 'price'].forEach((key) => {
       const field = controls.querySelector(`[data-filter-group="${key}"]`);
       assert(field.getClientRects().length > 0);
@@ -806,7 +806,7 @@ const tests = [
     const trigger = result.block.querySelector('.product-listing-filter-action');
     trigger.click();
     selectOption(result.filter, 'Computers');
-    await resize(result, 900);
+    await resize(result, 1065);
     assert(!result.filter.querySelector('dialog').open);
     equal(win.document.documentElement.style.overflow, overflow);
     assert(controls.closest('details').open);
@@ -823,7 +823,7 @@ const tests = [
     equal(result.store.getState().selectedCategories, ['Computers']);
     equal(result.control.calls, 1);
   }],
-  ['six responsive widths preserve grid geometry, sorting and bottom-bar clearance', async (use) => {
+  ['responsive boundaries preserve grid geometry, sorting and bottom-bar clearance', async (use) => {
     const products = Array.from({ length: 8 }, (unused, index) => ({
       ...records[0],
       id: String(index + 10),
@@ -837,22 +837,23 @@ const tests = [
     });
     const win = result.frame.contentWindow;
     const doc = win.document;
-    await [320, 375, 768, 900, 1024, 1280].reduce(async (previous, width) => {
+    await [320, 449, 450, 768, 900, 1064, 1065, 1280].reduce(async (previous, width) => {
       await previous;
       await resize(result, width);
       win.scrollTo(0, 0);
       const bar = result.block.querySelector('.product-listing-mobile-actions');
-      equal(bar.hidden, width >= 900);
+      equal(bar.hidden, width >= 1065);
       equal(result.block.querySelectorAll('select').length, 1);
       assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth);
       const cards = [...result.block.querySelectorAll('.product-listing-item')];
       const list = result.block.querySelector('.product-listing-products');
       assert(list.scrollWidth <= list.clientWidth);
-      const columns = width < 900 ? 1 : 3;
+      let columns = 3;
+      if (width < 1065) columns = width < 450 ? 1 : 2;
       const rowTops = new Set(cards.map((card) => card.getBoundingClientRect().top));
       equal(rowTops.size, Math.ceil(8 / columns));
-      if (width < 900) {
-        cards.slice(1).forEach((card, index) => {
+      if (width < 1065) {
+        cards.slice(columns).forEach((card, index) => {
           assert(card.getBoundingClientRect().top > cards[index].getBoundingClientRect().bottom);
         });
         assert(bar.getBoundingClientRect().bottom <= win.innerHeight + 1);

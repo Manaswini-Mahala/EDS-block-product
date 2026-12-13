@@ -6,6 +6,12 @@ import { clearPurchasedCartOnce, getState } from '../../scripts/state/app-state.
 const instances = new WeakMap();
 const currency = createCurrencyService();
 const upiPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,31}$/;
+const fictionalCard = {
+  number: ['4242424242424242', 'Enter the approved fictional card number 4242 4242 4242 4242.'],
+  name: ['TEST USER', 'Enter the approved fictional cardholder name TEST USER.'],
+  expiry: ['12/30', 'Enter the approved fictional expiry date 12/30.'],
+  cvv: ['123', 'Enter the approved fictional CVV 123.'],
+};
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 let sequence = 0;
 
@@ -38,6 +44,44 @@ export default function decorate(block) {
     node.classList.add('ds-button', primary ? 'ds-button-primary' : 'ds-button-outline');
     return node;
   }
+  function icon(name) {
+    const node = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    node.classList.add('payment-icon');
+    node.setAttribute('viewBox', '0 0 24 24');
+    node.setAttribute('fill', 'none');
+    node.setAttribute('stroke', 'currentColor');
+    node.setAttribute('stroke-width', '1.8');
+    node.setAttribute('stroke-linecap', 'round');
+    node.setAttribute('stroke-linejoin', 'round');
+    node.setAttribute('aria-hidden', 'true');
+    node.setAttribute('focusable', 'false');
+    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', {
+      card: 'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM2 10h20M6 15h2',
+      upi: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM10 5h4M11 19h2M9 11l2 2 4-4',
+      cod: 'M1 4h13v13H1ZM14 9h5l4 4v4h-9M7 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM21 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
+      settings: 'M4 7h16M4 17h16M8 4v6M16 14v6',
+      error: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v6M12 17h.01',
+      warning: 'M12 3 2 21h20ZM12 10v4M12 18h.01',
+      info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 11v6M12 7h.01',
+      processing: 'M22 12a10 10 0 1 1-10-10',
+    }[name]);
+    node.append(path);
+    return node;
+  }
+  function simulationOptions(name, options) {
+    const fieldset = element('fieldset', name);
+    fieldset.append(element('legend', 'simulation-label', 'Simulated payment outcome'));
+    options.forEach(([value, labelText], index) => {
+      const label = element('label', 'simulation-option');
+      const input = element('input', 'radio');
+      input.type = 'radio'; input.name = `${name}-${sequence}`; input.value = value;
+      input.checked = index === 0;
+      label.append(input, doc.createTextNode(labelText));
+      fieldset.append(label);
+    });
+    return fieldset;
+  }
 
   sequence += 1;
   const content = element('section', 'content');
@@ -50,8 +94,8 @@ export default function decorate(block) {
   legend.classList.add('ds-visually-hidden');
   group.append(legend);
   const radios = [];
-  [['card', 'Credit / Debit Card', 'Fictional Test Mode card'],
-    ['upi', 'UPI', 'Simulated UPI payment'], ['cod', 'Cash on Delivery', 'Pay when you receive your order']]
+  [['card', 'Credit / Debit Card', 'Pay using credit or debit card.'],
+    ['upi', 'UPI', 'Pay using UPI ID or QR code.'], ['cod', 'Cash on Delivery', 'Pay when you receive your order.']]
     .forEach(([value, name, detail]) => {
       const label = element('label', 'method');
       const input = element('input', 'radio');
@@ -59,16 +103,17 @@ export default function decorate(block) {
       input.checked = value === 'card';
       const copy = element('span', 'method-copy');
       copy.append(element('strong', 'method-name', name), element('span', 'method-detail', detail));
-      label.append(input, copy); group.append(label); radios.push(input);
+      label.append(input, icon(value), copy); group.append(label); radios.push(input);
     });
 
   const panel = element('div', 'panel');
   const panelHeading = element('h3', 'panel-heading', 'Card payment');
-  const panelCopy = element('p', 'panel-copy', 'MockAPI Test Mode. Fictional card only; no real payment is made.');
+  const panelCopy = element('p', 'panel-copy');
   panel.append(panelHeading, panelCopy);
   const cardForm = element('fieldset', 'card-form');
-  cardForm.append(element('legend', 'card-legend', 'Test Mode card details'));
+  cardForm.append(element('legend', 'card-legend', 'Card details'));
   const cardInputs = {};
+  const cardErrors = {};
   [['number', 'Card number', 19, 'numeric'], ['name', 'Cardholder name', 40, 'text'],
     ['expiry', 'Expiry', 5, 'numeric'], ['cvv', 'CVV', 3, 'numeric']]
     .forEach(([name, labelText, maxLength, inputMode]) => {
@@ -81,14 +126,16 @@ export default function decorate(block) {
       input.inputMode = inputMode;
       label.htmlFor = input.id;
       label.append(input);
-      cardForm.append(label);
+      const error = element('p', 'card-error');
+      error.id = `${input.id}-error`;
+      error.setAttribute('role', 'status');
+      input.setAttribute('aria-describedby', error.id);
+      const field = element('div', 'card-field');
+      field.append(label, error);
+      cardForm.append(field);
       cardInputs[name] = input;
+      cardErrors[name] = error;
     });
-  const cardError = element('p', 'card-error');
-  cardError.id = `payment-card-error-${sequence}`;
-  cardError.setAttribute('role', 'status');
-  Object.values(cardInputs).forEach((input) => input.setAttribute('aria-describedby', cardError.id));
-  cardForm.append(cardError);
 
   const upiPanel = element('div', 'upi');
   const upiOptions = element('fieldset', 'upi-options');
@@ -110,6 +157,7 @@ export default function decorate(block) {
   idLabel.htmlFor = upiId.id;
   const idError = element('p', 'upi-error');
   idError.id = `upi-error-${sequence}`;
+  idError.setAttribute('role', 'status');
   upiId.setAttribute('aria-describedby', idError.id);
   idPanel.append(idLabel, upiId, idError);
   const qrPanel = element('div', 'qr-panel');
@@ -119,33 +167,36 @@ export default function decorate(block) {
   qrStatus.setAttribute('role', 'status');
   const retryQr = button('qr-retry', 'Retry QR');
   qrPanel.append(qrImage, qrStatus, retryQr);
-  const outcomeLabel = element('label', 'simulation-label', 'Test Mode outcome');
-  const outcome = element('select', 'simulation-outcome');
-  outcome.id = `upi-outcome-${sequence}`; outcomeLabel.htmlFor = outcome.id;
-  ['success', 'failure', 'timeout'].forEach((value) => {
-    const option = doc.createElement('option'); option.value = value;
-    option.textContent = { success: 'Success', failure: 'Failure', timeout: 'Timeout' }[value];
-    outcome.append(option);
-  });
+  const outcome = simulationOptions('simulation-outcome', [
+    ['success', 'Success'], ['failure', 'Failure'], ['timeout', 'Timeout'],
+  ]);
   upiPanel.append(upiOptions, idPanel, qrPanel);
-  panel.append(upiPanel, outcomeLabel, outcome, cardForm);
+  panel.append(upiPanel, cardForm);
 
   const codPanel = element('div', 'cod');
-  codPanel.classList.add('payment-upi');
-  const contactLabel = element('label', 'simulation-label', 'Test Mode: simulated contact check');
-  const contactCheck = element('select', 'simulation-outcome');
+  const contactCheck = simulationOptions('simulation-outcome-cod', [
+    ['pass', 'Success (contact check passes)'], ['fail', 'Failure (contact check fails)'],
+  ]);
   contactCheck.classList.add('payment-cod-contact-check');
-  contactCheck.id = `cod-contact-check-${sequence}`; contactLabel.htmlFor = contactCheck.id;
-  ['pass', 'fail'].forEach((value) => {
-    const option = doc.createElement('option'); option.value = value;
-    option.textContent = value === 'pass' ? 'Pass' : 'Fail'; contactCheck.append(option);
-  });
-  codPanel.append(contactLabel, contactCheck);
-  panel.append(codPanel);
+  codPanel.append(contactCheck);
+  const simulation = element('details', 'simulation');
+  const simulationSummary = element('summary', 'simulation-summary');
+  simulationSummary.append(icon('settings'), doc.createTextNode('Payment Simulation Controls'));
+  simulation.append(
+    simulationSummary,
+    element('p', 'simulation-description', 'Configure the outcome for demonstration and testing.'),
+    outcome,
+    codPanel,
+  );
 
   const status = element('p', 'status');
   status.id = `payment-status-${sequence}`;
   status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); status.tabIndex = -1;
+  status.setAttribute('aria-atomic', 'true');
+  const statusIcon = element('span', 'status-icon');
+  statusIcon.setAttribute('aria-hidden', 'true');
+  const statusText = element('span', 'status-text');
+  status.append(statusIcon, statusText);
   const issues = element('ul', 'issues');
   const actions = element('div', 'actions');
   const back = element('a', 'back', 'Back to Checkout');
@@ -158,10 +209,11 @@ export default function decorate(block) {
   actions.style.display = 'grid';
   actions.style.gridTemplateColumns = 'minmax(0, 1fr) minmax(0, 1fr)';
   back.style.justifySelf = 'start'; pay.style.justifySelf = 'end'; back.style.marginRight = 'auto';
-  const notice = element('p', 'notice', 'Simulated payment. No money is transferred.');
+  const notice = element('p', 'notice', 'Demonstration only. Use fictional payment information. No real payment will be processed.');
   const actionArea = element('div', 'action-area');
-  actionArea.append(actions, notice);
-  content.append(heading, description, group, panel, status, issues, actionArea);
+  actionArea.append(actions);
+  content.append(heading, description, group, panel, notice, simulation);
+  content.append(status, issues, actionArea);
   block.replaceChildren(content);
 
   let connected = false;
@@ -169,10 +221,10 @@ export default function decorate(block) {
   let observer;
   let busy = false;
   let message = '';
+  let messageTone = 'info';
   let method = 'card';
   let upiOption = 'qr';
-  let idTouched = false;
-  let cardTouched = false;
+  const reviewedFields = new Set();
   let qrLoading = false;
   let qrFailed = false;
   let pendingSubmissionId = null;
@@ -180,10 +232,32 @@ export default function decorate(block) {
   let hide;
   const pendingKey = `product-discovery.payment-submission.v1.${route.source}`;
 
-  function validTestCard() {
-    return cardInputs.number.value.replaceAll(' ', '') === '4242424242424242'
-      && cardInputs.name.value === 'TEST USER' && cardInputs.expiry.value === '12/30'
-      && cardInputs.cvv.value === '123';
+  function paymentFieldErrors() {
+    if (method === 'card') {
+      return Object.fromEntries(Object.entries(cardInputs).filter(([name, input]) => (
+        (name === 'number' ? input.value.replaceAll(' ', '') : input.value)
+          !== fictionalCard[name][0]
+      )).map(([name]) => [name, fictionalCard[name][1]]));
+    }
+    return method === 'upi' && upiOption === 'id' && !upiPattern.test(upiId.value)
+      ? { upiId: 'Enter a UPI ID in name@handle format, for example demo@poc.' } : {};
+  }
+  function renderFieldError(name, input, error, errors) {
+    const text = reviewedFields.has(name) ? errors[name] ?? '' : '';
+    input.setAttribute('aria-invalid', String(!!text));
+    error.textContent = text;
+    error.hidden = !text;
+  }
+  function validatePaymentFields() {
+    const inputs = method === 'card' ? cardInputs : {};
+    if (method === 'upi' && upiOption === 'id') inputs.upiId = upiId;
+    Object.keys(inputs).forEach((name) => reviewedFields.add(name));
+    const errors = paymentFieldErrors();
+    render(context.getSnapshot());
+    const first = Object.keys(errors)[0];
+    if (!first) return true;
+    inputs[first].focus();
+    return false;
   }
   function readPendingSubmission() {
     if (pendingSubmissionId && uuidPattern.test(pendingSubmissionId)) return pendingSubmissionId;
@@ -216,13 +290,20 @@ export default function decorate(block) {
       ? 'The result could not be confirmed. Your details are saved; click Pay again to check the submission.'
       : 'The payment service is unavailable. Your cart and details are saved. Try again shortly.');
   }
+  function billingNeedsValidation(snapshot) {
+    return snapshot.paymentEntry?.verified
+      && !snapshot.appState.checkoutDetails.billingSameAsDelivery
+      && Object.keys(snapshot.paymentEntry.details.errors.billing).length > 0;
+  }
   async function run(action) {
     if (busy || !connected) return;
-    busy = true; message = ''; render(context.getSnapshot());
+    busy = true; message = ''; messageTone = 'info'; render(context.getSnapshot());
     try {
       await action();
     } catch (error) {
-      message = paymentError(error);
+      message = error?.code === 'CHECKOUT_INVALID' && billingNeedsValidation(context.getSnapshot())
+        ? '' : paymentError(error);
+      messageTone = error?.uncertain || error?.code === 'ORDER_CHANGED' ? 'warning' : 'error';
     } finally {
       busy = false;
       if (connected) render(context.getSnapshot());
@@ -232,10 +313,10 @@ export default function decorate(block) {
     const { order } = result;
     if (!order) throw new Error('Order snapshot unavailable.');
     clearPendingSubmission();
-    if (method === 'upi') { upiId.value = ''; idTouched = false; }
+    if (method === 'upi') { upiId.value = ''; reviewedFields.delete('upiId'); }
     if (method === 'card') {
       Object.values(cardInputs).forEach((input) => { input.value = ''; });
-      cardTouched = false;
+      Object.keys(cardInputs).forEach((name) => reviewedFields.delete(name));
     }
     clearPurchasedCartOnce(order.orderId, order.lines);
     win.location.assign(buildOrderConfirmationUrl(route.source, order.orderId));
@@ -245,6 +326,7 @@ export default function decorate(block) {
     const { appState, paymentEntry, payment } = snapshot;
     const validRoute = authoringValid && route.status === 'selected' && route.step === 'payment';
     const ready = validRoute && paymentEntry?.ready;
+    const billingEditing = validRoute && billingNeedsValidation(snapshot);
     const section = block.closest('.section');
     const billingBlocks = section?.querySelectorAll('.delivery-address[data-address-type="billing"]');
     const billingWrapper = billingBlocks?.length === 1 ? billingBlocks[0].parentElement : null;
@@ -255,32 +337,31 @@ export default function decorate(block) {
     block.dataset.entryStatus = paymentEntry?.status ?? 'idle';
     const amount = snapshot.order?.display?.total;
     const formatted = amount ? currency.formatMoney(amount, doc.documentElement.lang || undefined) : '--';
-    const validId = upiPattern.test(upiId.value);
-    const cardValid = validTestCard();
+    const fieldErrors = paymentFieldErrors();
     const { upiQr } = appState.payment;
     panelHeading.textContent = {
       card: 'Card payment', upi: 'UPI', cod: 'Cash on Delivery',
     }[method];
     if (method === 'card') {
-      panelCopy.textContent = 'MockAPI Test Mode. Use the approved fictional card; no real payment is made.';
+      panelCopy.textContent = 'Use the approved fictional card: 4242 4242 4242 4242, TEST USER, 12/30 and 123.';
     } else if (method === 'upi') {
-      panelCopy.textContent = 'MockAPI Test Mode. UPI ID checks format only; QR is fictional and non-payable.';
+      panelCopy.textContent = 'Choose a UPI ID or a fictional, non-payable QR code.';
     } else {
-      panelCopy.textContent = 'Payment is due on delivery. The contact check is simulated; no SMS is sent.';
+      panelCopy.textContent = 'Payment is due on delivery.';
     }
     upiPanel.hidden = method !== 'upi';
     codPanel.hidden = method !== 'cod';
     cardForm.hidden = method !== 'card';
-    outcomeLabel.hidden = !['card', 'upi'].includes(method);
     outcome.hidden = !['card', 'upi'].includes(method);
+    group.disabled = busy;
     Object.values(cardInputs).forEach((input) => { input.disabled = busy; });
-    Object.values(cardInputs).forEach((input) => input.setAttribute('aria-invalid', String(cardTouched && !cardValid)));
-    cardError.textContent = cardTouched && !cardValid ? 'Use the approved fictional Test Mode card details.' : '';
+    Object.entries(cardInputs).forEach(([name, input]) => {
+      renderFieldError(name, input, cardErrors[name], fieldErrors);
+    });
     contactCheck.disabled = busy;
     idPanel.hidden = upiOption !== 'id'; qrPanel.hidden = upiOption !== 'qr';
-    idError.textContent = idTouched && !validId
-      ? 'Enter a UPI ID in name@handle format, for example demo@poc.' : '';
-    upiId.setAttribute('aria-invalid', String(idTouched && !validId)); upiId.disabled = busy;
+    renderFieldError('upiId', upiId, idError, fieldErrors);
+    upiId.disabled = busy;
     outcome.disabled = busy; optionInputs.forEach((input) => { input.disabled = busy; });
     if (upiQr && qrImage.getAttribute('src') !== upiQr) qrImage.src = upiQr;
     qrImage.hidden = !upiQr || qrFailed;
@@ -292,42 +373,59 @@ export default function decorate(block) {
     if (busy) pay.textContent = 'Processing...';
     else if (method === 'cod') pay.textContent = 'Place Order';
     else pay.textContent = `Pay ${formatted}`;
-    pay.disabled = busy || !ready || !appState.cart.length || !snapshot.order?.canProceed
-      || (method === 'card' && !cardValid)
+    pay.disabled = busy || !(ready || billingEditing)
+      || !appState.cart.length || !snapshot.order?.canProceed
       || (method === 'upi' && (amount?.currency !== 'INR'
-        || (upiOption === 'id' ? !validId : !upiQr || qrFailed)));
+        || (upiOption === 'qr' && (!upiQr || qrFailed))));
     let feedback = message;
+    let tone = message ? messageTone : 'info';
     if (!validRoute) {
       feedback = 'Payment requires valid authoring and matching catalogue source metadata.';
+      tone = 'error';
     } else if (!snapshot.order?.cart.lines.length) {
       feedback = 'Your cart is empty. Return to Cart to add products.';
-    } else if (!ready) {
+      tone = 'warning';
+    } else if (!ready && !billingEditing) {
       feedback ||= paymentEntry?.status === 'loading'
         ? 'Checking your saved checkout details...'
         : 'Checkout details could not be verified. Return to Checkout to review or save your details.';
+      tone = paymentEntry?.status === 'loading' ? 'processing' : 'error';
+    } else if (busy) {
+      feedback = 'Processing simulated payment...';
+      tone = 'processing';
     } else if (!feedback && payment?.status === 'failed') {
       feedback = 'The simulated payment failed. Your cart and details are saved; you can retry.';
+      tone = 'error';
     } else if (!feedback && payment?.status === 'timed_out') {
       feedback = 'The simulated payment timed out. Your cart and details are saved; you can retry.';
+      tone = 'warning';
     } else if (!feedback && payment?.status === 'unknown') {
       feedback = 'The submission result is uncertain. Click Pay to check its status before retrying.';
+      tone = 'warning';
     } else if (!feedback && payment?.status === 'processing') {
       feedback = 'Checking the previous simulated submission...';
+      tone = 'processing';
     }
-    status.textContent = feedback;
+    status.hidden = !feedback;
+    status.dataset.tone = tone;
+    status.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+    status.setAttribute('aria-live', tone === 'error' ? 'assertive' : 'polite');
+    if (statusIcon.dataset.tone !== tone) {
+      statusIcon.replaceChildren(icon(tone));
+      statusIcon.dataset.tone = tone;
+    }
+    statusText.textContent = feedback;
     const reasons = [...(paymentEntry?.details.reasons ?? [])];
     if (paymentEntry?.details && !paymentEntry.details.valid) {
       Object.entries(paymentEntry.details.errors).forEach(([role, errors]) => {
+        if (role === 'billing') return;
         const label = {
           address: 'Delivery Address',
           contact: 'Contact Information',
           shipping: 'Shipping Method',
-          billing: 'Billing Address',
         }[role];
         if (Object.keys(errors).length) {
-          reasons.push(role === 'billing'
-          && !appState.checkoutDetails.billingSameAsDelivery
-            ? 'Review Billing Address below.' : `Review ${label} in Checkout.`);
+          reasons.push(`Review ${label} in Checkout.`);
         }
       });
     }
@@ -350,22 +448,31 @@ export default function decorate(block) {
   }
 
   radios.forEach((radio) => radio.addEventListener('change', () => {
-    method = radio.value; message = ''; render(context.getSnapshot());
+    method = radio.value; message = ''; messageTone = 'info'; render(context.getSnapshot());
     if (method === 'upi' && upiOption === 'qr') loadQr();
   }));
-  Object.values(cardInputs).forEach((input) => {
-    input.addEventListener('input', () => { cardTouched = true; render(context.getSnapshot()); });
-    input.addEventListener('blur', () => { cardTouched = true; render(context.getSnapshot()); });
+  Object.entries({ ...cardInputs, upiId }).forEach(([name, input]) => {
+    input.addEventListener('input', () => {
+      if (connected && !input.disabled) render(context.getSnapshot());
+    });
+    input.addEventListener('blur', () => {
+      if (!connected || input.disabled) return;
+      reviewedFields.add(name);
+      render(context.getSnapshot());
+    });
   });
   retryQr.addEventListener('click', loadQr);
   qrImage.addEventListener('error', () => { qrFailed = true; render(context.getSnapshot()); });
   optionInputs.forEach((input) => input.addEventListener('change', () => {
     upiOption = input.value; render(context.getSnapshot()); if (upiOption === 'qr') loadQr();
   }));
-  upiId.addEventListener('input', () => { idTouched = true; render(context.getSnapshot()); });
-  upiId.addEventListener('blur', () => { idTouched = true; render(context.getSnapshot()); });
   pay.addEventListener('click', () => {
     if (pay.disabled) return;
+    if (!validatePaymentFields()) return;
+    if (billingNeedsValidation(context.getSnapshot())) {
+      context.validatePaymentBilling();
+      return;
+    }
     run(async () => {
       let id = readPendingSubmission();
       if (id) {
@@ -376,11 +483,13 @@ export default function decorate(block) {
         if (existing?.status === 'successful') { success(existing); return; }
         if (existing?.status === 'processing') {
           message = 'The previous simulated submission is still processing. Click Pay again to check later.';
+          messageTone = 'processing';
           return;
         }
         if (existing?.status === 'unknown') {
           clearPendingSubmission();
           message = 'The previous simulated result could not be confirmed. Click Pay again to start a new simulation.';
+          messageTone = 'warning';
           return;
         }
         if (existing?.status === 'failed' || existing?.status === 'timed_out') clearPendingSubmission();
@@ -389,18 +498,20 @@ export default function decorate(block) {
       savePendingSubmission(id);
       let payment;
       if (method === 'cod') {
-        payment = { method: 'cod', outcome: contactCheck.value === 'pass' ? 'success' : 'failure' };
+        payment = { method: 'cod', outcome: contactCheck.querySelector('input:checked').value === 'pass' ? 'success' : 'failure' };
       } else if (method === 'upi') {
-        payment = { method: 'upi', option: upiOption, outcome: outcome.value };
+        payment = { method: 'upi', option: upiOption, outcome: outcome.querySelector('input:checked').value };
       } else {
-        payment = { method: 'card', outcome: outcome.value };
+        payment = { method: 'card', outcome: outcome.querySelector('input:checked').value };
       }
       const result = await context.submitPayment(payment, id);
       if (result.status === 'order_changed') {
         clearPendingSubmission();
         message = 'Your payable total changed. Review the updated total, then click Pay again.';
+        messageTone = 'warning';
       } else if (result.status === 'successful') success(result);
       else if (result.status === 'failed' || result.status === 'timed_out') {
+        messageTone = result.status === 'timed_out' ? 'warning' : 'error';
         clearPendingSubmission();
         if (result.status === 'timed_out') {
           message = 'The simulated payment timed out. Your cart and details are saved; you can retry.';
@@ -411,7 +522,11 @@ export default function decorate(block) {
         }
       } else if (result.status === 'unknown') {
         message = 'The submission result is uncertain. Click Pay to check its status before retrying.';
-      } else message = 'The simulated submission is processing. Click Pay again to check its status.';
+        messageTone = 'warning';
+      } else {
+        message = 'The simulated submission is processing. Click Pay again to check its status.';
+        messageTone = 'processing';
+      }
     });
   });
 

@@ -127,6 +127,7 @@ export type CheckoutDetailsInput = Omit<CheckoutValidationInput, 'sections'>;
 export interface CheckoutDetailsResult {
   readonly errors: Readonly<Record<'contact' | 'address' | 'shipping' | 'billing', import('./forms').FormErrors>>;
   readonly reasons: readonly string[];
+  readonly checkoutValid: boolean;
   readonly valid: boolean;
 }
 
@@ -151,6 +152,9 @@ export interface PaymentEntryOptions {
 
 export interface CompletedOrderLine {
   readonly productId: string;
+  readonly variantId?: string;
+  readonly variantLabel?: string;
+  readonly sku?: string;
   readonly name: string;
   readonly image?: string | null;
   readonly quantity: number;

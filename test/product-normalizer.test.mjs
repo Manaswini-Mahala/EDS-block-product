@@ -103,14 +103,27 @@ test('structured highlights reject malformed authored entries, including losing 
   });
 });
 
-test('normalizes the existing local catalogue without changing values or image destinations', async () => {
+test('normalizes Local catalogue defaults without mutating authored values or image destinations', async () => {
   const base = new URL('../data/products.json', import.meta.url);
   const records = JSON.parse(await readFile(base, 'utf8'));
   const original = structuredClone(records);
   const products = normalizeLocalCatalogue(records, base);
-  assert.deepEqual(products, records.map((record) => ({
-    ...record, sourceCurrency: 'USD', image: new URL(record.image, base).href,
-  })));
+  assert.equal(products.length, records.length);
+  records.forEach((record, index) => {
+    const product = products[index];
+    assert.equal(product.id, record.id);
+    assert.equal(product.name, record.name);
+    assert.equal(product.price, record.price);
+    assert.equal(product.sourceCurrency, 'USD');
+    assert.equal(product.image, new URL(record.image, base).href);
+    assert.equal(product.variantGroups?.length, 1);
+    assert.equal(product.variantGroups?.[0].defaultVariantId, `${record.id.toLowerCase()}-ram-8gb`);
+    assert.equal(product.specifications.ram, '8GB');
+    assert.equal(product.sku, `${record.id}-RAM8`);
+    assert.equal(product.availability, record.availability);
+    assert.equal(product.stock, record.stock);
+    assert.equal(Object.isFrozen(product.variantGroups?.[0].options[0]), true);
+  });
   assert.deepEqual(records, original);
   assert.equal(Object.isFrozen(records), false);
 });

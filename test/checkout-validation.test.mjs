@@ -107,11 +107,18 @@ test('headless business validation needs real schemas and values, not mounted se
 });
 
 test('billing reuses address validation only when required and validates the effective values', () => {
-  const source = { ...input(), billingRequired: true, billingSchema: addressSchema, billingValues: {} };
+  const source = {
+    ...input(), billingRequired: true, billingSchema: addressSchema, billingValues: {},
+  };
   assert.equal(validateCheckoutDetails(source).valid, false);
   assert(validateCheckoutDetails(source).errors.billing.addressLine1);
+  assert.equal(validateCheckoutDetails(source).checkoutValid, true);
+  assert.equal(validateCheckoutDetails({ ...source, contactSchema: null }).checkoutValid, false);
+  assert.equal(validateCheckoutDetails({ ...source, addressSchema: null }).checkoutValid, false);
   source.billingValues = source.addressValues;
   assert.equal(validateCheckoutDetails(source).valid, true);
   assert.equal(validateCheckoutDetails({ ...source, billingSchema: null }).valid, false);
-  assert.equal(validateCheckoutDetails({ ...source, billingRequired: false, billingValues: {} }).valid, true);
+  assert.equal(validateCheckoutDetails({
+    ...source, billingRequired: false, billingValues: {},
+  }).valid, true);
 });
