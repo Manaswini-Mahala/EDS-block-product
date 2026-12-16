@@ -1034,7 +1034,7 @@ test('dynamic Contact State reconciles fields, isolates preferences and rejects 
     const next = store.setShippingMethod('express');
     assert.equal(notifications, 2);
     assert(Object.isFrozen(next.checkout));
-    ['checkoutDetails', 'cart', 'wishlistIds', 'savedForLaterIds', 'products'].forEach((branch) => {
+    ['checkoutDetails', 'cart', 'wishlistIds', 'savedForLater', 'products'].forEach((branch) => {
       assert.equal(next[branch], before[branch]);
     });
     assert.equal(next.checkout.coupon, before.checkout.coupon);
@@ -1240,9 +1240,10 @@ test('source inspection and PDP initialization share the same locked State resol
       assert.equal(snapshot.product.sourceCurrency, 'USD');
       assert.equal(snapshot.product, await resolver.instance.getService().getProductById(id));
       if (source === 'dummyjson') {
-        assert.equal(snapshot.product.subtitle, 'Demonstration merchandising content');
+        ['subtitle', 'badge', 'highlights'].forEach((field) => {
+          assert.equal(Object.hasOwn(snapshot.product, field), false);
+        });
         assert.equal(snapshot.product.pdpContentProvenance.kind, 'demonstration');
-        assert.equal(Object.isFrozen(snapshot.product.highlights), true);
         assert.equal(Object.isFrozen(snapshot.product.pdpContentProvenance), true);
       } else {
         assert.equal('subtitle' in snapshot.product, false);
@@ -1328,23 +1329,19 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
     comparisonLimit: 3,
     cart: [],
     wishlistIds: [],
-    savedForLaterIds: [],
+    savedForLater: [],
     catalogueRefresh: { status: 'idle', error: null },
     commercePersistence: { readStatus: 'idle', writeStatus: 'idle' },
     selectedCurrency: 'USD',
     currencySource: 'fallback',
     payment: {
       upiQr: null,
-      recoveryRequired: false,
-      session: { status: 'idle', expiresAt: null },
-      quote: null,
-      attempts: {},
-      checkouts: {},
-      activeCheckoutId: null,
-      binding: null,
-      history: { checkoutIds: [], nextCursor: null },
-      review: null,
-      operation: { name: null, status: 'idle', code: null },
+      status: 'idle',
+      method: null,
+      submissionId: null,
+      orderId: null,
+      order: null,
+      errorCode: null,
     },
     checkoutDetails: {
       contact: {}, deliveryAddress: {}, billingAddress: {}, billingSameAsDelivery: true,
@@ -1572,6 +1569,13 @@ test('variant cart mutations, persistence and completed removal are configuratio
     store.moveCartItemToSaved(product.id, variantId);
     assert.equal(store.getState().cart.length, 1);
     assert.deepEqual(store.getState().savedForLater, [{ productId: product.id, variantId }]);
+    const reloaded = await createStore(context, async () => ({
+      ok: true, json: async () => [product],
+    }), { count: 1, value: 'local' }, {}, { saved: [...commerce.values] });
+    const restored = await reloaded.store.initialize();
+    assert.deepEqual(restored.cart, store.getState().cart);
+    assert.deepEqual(restored.savedForLater, [{ productId: product.id, variantId }]);
+    assert.equal(reloaded.commerce.calls.writes.length, 0);
     store.restoreSavedItem(product.id, variantId);
     store.addToCart(product.id, 1, variantId);
     store.setWishlistSelected(product.id, true);
@@ -1593,9 +1597,9 @@ test('variant cart mutations, persistence and completed removal are configuratio
 });
 
 function savedCommerce(source, cart = [], wishlistIds = []) {
-  return [[`product-discovery.commerce.v2.${source}`,
+  return [[`product-discovery.commerce.v3.${source}`,
     JSON.stringify({
-      version: 2,
+      version: 3,
       source,
       cart: cart.map((entry) => {
         const product = source === 'local' ? catalogue.find((value) => value.id === entry.productId)
@@ -1606,7 +1610,7 @@ function savedCommerce(source, cart = [], wishlistIds = []) {
         };
       }),
       wishlistIds,
-      savedForLaterIds: [],
+      savedForLater: [],
     })]];
 }
 
@@ -1640,12 +1644,12 @@ async function createPersistedStore(
 
 function assertSavedCommerce(fixture, source = 'local') {
   const snapshot = fixture.store.getState();
-  assert.deepEqual(JSON.parse(fixture.commerce.values.get(`product-discovery.commerce.v2.${source}`)), {
-    version: 2,
+  assert.deepEqual(JSON.parse(fixture.commerce.values.get(`product-discovery.commerce.v3.${source}`)), {
+    version: 3,
     source,
     cart: snapshot.cart,
     wishlistIds: snapshot.wishlistIds,
-    savedForLaterIds: snapshot.savedForLaterIds,
+    savedForLater: snapshot.savedForLater,
   });
 }
 
@@ -1661,9 +1665,13 @@ test('commerce hydration reads empty storage once without import-time access or 
   assert.deepEqual(ready.wishlistIds, []);
   assert.deepEqual(ready.commercePersistence, { readStatus: 'empty', writeStatus: 'idle' });
   assert.deepEqual(seen.map((snapshot) => snapshot.status), ['idle', 'loading', 'ready']);
-  assert.deepEqual(fixture.commerce.calls.reads, ['product-discovery.commerce.v2.local', 'product-discovery.commerce.v1.local']);
+  assert.deepEqual(fixture.commerce.calls.reads, [
+    'product-discovery.commerce.v3.local',
+    'product-discovery.commerce.v2.local',
+    'product-discovery.commerce.v1.local',
+  ]);
   assert.equal(await fixture.store.initialize(), ready);
-  assert.equal(fixture.commerce.calls.reads.length, 2);
+  assert.equal(fixture.commerce.calls.reads.length, 3);
   assert.equal(fixture.commerce.calls.writes.length, 0);
 });
 
@@ -1693,6 +1701,71 @@ test('commerce hydration honors an early cart clear without clearing saved wishl
 });
 
 ['local', 'dummyjson'].forEach((source) => {
+  [1, 2].forEach((version) => {
+    test(`commerce v${version} ${source} recovery migrates once to v3 without changing legacy or other-source data`, async (context) => {
+      const other = source === 'local' ? 'dummyjson' : 'local';
+      const productId = source === 'local' ? 'P001' : '3';
+      const wishlistId = source === 'local' ? 'P002' : '2';
+      const savedId = source === 'local' ? 'P003' : '4';
+      const legacy = {
+        version,
+        source,
+        cart: [{
+          productId,
+          quantity: 2,
+          ...(version === 2 ? { referenceUnitPriceMinor: 12345 } : {}),
+        }],
+        wishlistIds: [wishlistId],
+        ...(version === 2 ? { savedForLaterIds: [savedId] } : {}),
+      };
+      const key = `product-discovery.commerce.v${version}.${source}`;
+      const otherKey = `product-discovery.commerce.v${version}.${other}`;
+      const raw = JSON.stringify(legacy);
+      const otherRaw = JSON.stringify({ ...legacy, source: other });
+      const fixture = await createPersistedStore(context, source, {
+        saved: [[key, raw], [otherKey, otherRaw]],
+      });
+      const seen = [];
+      fixture.store.subscribe((snapshot) => seen.push(snapshot));
+      const ready = await fixture.store.initialize();
+      const product = ready.products.find((entry) => entry.id === productId);
+      assert.deepEqual(ready.cart, [{
+        productId,
+        quantity: 2,
+        referenceUnitPriceMinor: version === 1 ? product.price * 100 : 12345,
+      }]);
+      assert.deepEqual(ready.wishlistIds, [wishlistId]);
+      assert.deepEqual(ready.savedForLater, version === 2 ? [{ productId: savedId }] : []);
+      assert.deepEqual(ready.commercePersistence, { readStatus: 'success', writeStatus: 'success' });
+      assert.deepEqual(seen.map((snapshot) => snapshot.status), ['idle', 'loading', 'ready']);
+      assert.equal(seen.at(-1), ready);
+      const reads = [
+        `product-discovery.commerce.v3.${source}`,
+        `product-discovery.commerce.v2.${source}`,
+      ];
+      if (version === 1) reads.push(`product-discovery.commerce.v1.${source}`);
+      assert.deepEqual(fixture.commerce.calls.reads, reads);
+      assert.equal(fixture.commerce.calls.writes.length, 1);
+      assert.equal(fixture.commerce.calls.writes[0][0], `product-discovery.commerce.v3.${source}`);
+      assertSavedCommerce(fixture, source);
+      assert.equal(fixture.commerce.values.get(key), raw);
+      assert.equal(fixture.commerce.values.get(otherKey), otherRaw);
+      assert.equal(fixture.commerce.values.has(`product-discovery.commerce.v3.${other}`), false);
+      assert.equal(await fixture.store.initialize(), ready);
+      assert.equal(fixture.commerce.calls.writes.length, 1);
+      assert.deepEqual(fixture.commerce.calls.reads, reads);
+      const reloaded = await createPersistedStore(context, source, {
+        saved: [...fixture.commerce.values],
+      });
+      const restored = await reloaded.store.initialize();
+      assert.deepEqual(restored.cart, ready.cart);
+      assert.deepEqual(restored.wishlistIds, ready.wishlistIds);
+      assert.deepEqual(restored.savedForLater, ready.savedForLater);
+      assert.deepEqual(reloaded.commerce.calls.reads, [`product-discovery.commerce.v3.${source}`]);
+      assert.equal(reloaded.commerce.calls.writes.length, 0);
+    });
+  });
+
   test(`commerce persisted ${source} changes survive a fresh State lifecycle`, async (context) => {
     const first = await createPersistedStore(context, source);
     await first.store.initialize();
@@ -1720,7 +1793,7 @@ test('commerce hydration honors an early cart clear without clearing saved wishl
       : [{ id: 1, title: 'API', stock: 5 }];
     const saved = [...local, ...api];
     const fixture = await createPersistedStore(context, source, { saved }, products);
-    const untouched = fixture.commerce.values.get(`product-discovery.commerce.v2.${other}`);
+    const untouched = fixture.commerce.values.get(`product-discovery.commerce.v3.${other}`);
     const ready = await fixture.store.initialize();
     assertCart(ready.cart, [{ productId: '1', quantity: source === 'local' ? 2 : 3 }]);
     assert.deepEqual(ready.wishlistIds, ['1']);
@@ -1728,9 +1801,9 @@ test('commerce hydration honors an early cart clear without clearing saved wishl
     fixture.reader.setMetadata({ count: 1, value: other });
     fixture.store.addToCart('1', 1);
     assertSavedCommerce(fixture, source);
-    assert.equal(fixture.commerce.values.get(`product-discovery.commerce.v2.${other}`), untouched);
-    assert.deepEqual(fixture.commerce.calls.reads, [`product-discovery.commerce.v2.${source}`]);
-    assert.equal(fixture.commerce.calls.writes[0][0], `product-discovery.commerce.v2.${source}`);
+    assert.equal(fixture.commerce.values.get(`product-discovery.commerce.v3.${other}`), untouched);
+    assert.deepEqual(fixture.commerce.calls.reads, [`product-discovery.commerce.v3.${source}`]);
+    assert.equal(fixture.commerce.calls.writes[0][0], `product-discovery.commerce.v3.${source}`);
     assert.equal(await fixture.store.initialize(), fixture.store.getState());
     assert.equal(fixture.reader.reads, 1);
     assert.equal(fixture.fetchMock.mock.callCount(), 1);
@@ -1745,9 +1818,46 @@ test('commerce hydration honors an early cart clear without clearing saved wishl
     assert.deepEqual(ready.cart, []);
     assert.deepEqual(ready.wishlistIds, []);
     assert.equal(ready.commercePersistence.readStatus, 'empty');
-    assert.deepEqual(fixture.commerce.calls.reads, [`product-discovery.commerce.v2.${source}`, `product-discovery.commerce.v1.${source}`]);
+    assert.deepEqual(fixture.commerce.calls.reads, [
+      `product-discovery.commerce.v3.${source}`,
+      `product-discovery.commerce.v2.${source}`,
+      `product-discovery.commerce.v1.${source}`,
+    ]);
     assert.equal(fixture.commerce.calls.writes.length, 0);
   });
+});
+
+test('commerce failed v2 migration preserves recovered collections and retries the v3 write', async (context) => {
+  const key = 'product-discovery.commerce.v2.local';
+  const legacy = JSON.stringify({
+    version: 2,
+    source: 'local',
+    cart: [{ productId: 'P001', quantity: 2, referenceUnitPriceMinor: 12345 }],
+    wishlistIds: ['P002'],
+    savedForLaterIds: ['P003'],
+  });
+  const fixture = await createPersistedStore(context, 'local', {
+    saved: [[key, legacy]], failure: 'setItem',
+  });
+  const ready = await fixture.store.initialize();
+  assert.deepEqual(ready.cart, [{
+    productId: 'P001', quantity: 2, referenceUnitPriceMinor: 12345,
+  }]);
+  assert.deepEqual(ready.wishlistIds, ['P002']);
+  assert.deepEqual(ready.savedForLater, [{ productId: 'P003' }]);
+  assert.deepEqual(ready.commercePersistence, { readStatus: 'success', writeStatus: 'storage-error' });
+  assert.equal(fixture.commerce.calls.writes.length, 1);
+  assert.equal(fixture.commerce.values.get(key), legacy);
+  assert.equal(fixture.commerce.values.has('product-discovery.commerce.v3.local'), false);
+  fixture.commerce.setFailure('');
+  const recovered = fixture.store.retryCommercePersistence();
+  assert.equal(recovered.cart, ready.cart);
+  assert.equal(recovered.wishlistIds, ready.wishlistIds);
+  assert.equal(recovered.savedForLater, ready.savedForLater);
+  assert.deepEqual(recovered.commercePersistence, { readStatus: 'success', writeStatus: 'success' });
+  assert.equal(fixture.commerce.calls.writes.length, 2);
+  assertSavedCommerce(fixture);
+  assert.equal(fixture.commerce.values.get(key), legacy);
 });
 
 test('commerce hydration retains orphaned IDs and preserves exact casing and special IDs', async (context) => {
@@ -2313,11 +2423,11 @@ test('commerce publication follows existing reentrant subscriber semantics', asy
   assert.deepEqual(result.wishlistIds, ['3']);
   assert.equal(commerce.calls.writes.length, 2);
   assert.deepEqual(JSON.parse(commerce.calls.writes.at(-1)[1]), {
-    version: 2,
+    version: 3,
     source: 'dummyjson',
     cart: result.cart,
     wishlistIds: result.wishlistIds,
-    savedForLaterIds: result.savedForLaterIds,
+    savedForLater: result.savedForLater,
   });
 });
 

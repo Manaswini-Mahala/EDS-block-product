@@ -88,6 +88,23 @@ The browser preview may use `node test/order-summary-preview.mjs 4191 --producti
 - JavaScript lint: `npm run lint:js`
 - CSS lint: `npm run lint:css`
 
+### Retained legacy payment test skips
+
+The six existing skips in [App State tests](test/app-state.test.mjs) exercise the
+retired session/quote/attempt architecture, not the current submission-based POC.
+They remain historical tests; do not enable them by restoring the old lifecycle.
+Applicable safeguards are exercised by the current tests below, rather than by
+one-to-one replacements for obsolete session, binding or version projections.
+
+| Retired skipped contract | Current applicable safeguard and coverage |
+| --- | --- |
+| Historical payment recovery projection | Duplicate current submissions coalesce in [App State tests](test/app-state.test.mjs); uncertain submissions recover using the same ID in [Payment UI tests](test/payment-ui.test.mjs). |
+| Attempt-based UPI projection | Card/UPI requests contain only simulation inputs, not credentials, in [Payment service tests](test/payment-service.test.mjs); method-specific validation remains in [Payment UI tests](test/payment-ui.test.mjs). |
+| Session and successor-checkout recovery | Current uncertainty retains the submission ID in [App State tests](test/app-state.test.mjs) and [Payment UI tests](test/payment-ui.test.mjs); there is no session or successor-checkout projection. |
+| Checkout replacement and historical attempt binding | Source selection stays locked in [source-selection tests](test/product-source-selection.test.mjs); completed-order cart removal is quantity-specific and repeat-safe in [App State tests](test/app-state.test.mjs). |
+| Quote review and attempt reconciliation | Payment validates checkout fields before submission and preserves uncertain requests for lookup in [Payment UI tests](test/payment-ui.test.mjs). |
+| Payment-authorization version handling | [Payment service tests](test/payment-service.test.mjs) validate submission statuses, identifiers and completed-order snapshots; legacy authorization-version merging no longer applies. |
+
 ## POC limitations
 
 Mock Card/UPI success is simulation evidence, not provider verification. COD is unpaid acceptance. QuickChart and estimated delivery are demonstrations. Email/receipt delivery is not implemented. The original Razorpay mode and private Razorpay database remain separate and untouched.
@@ -1554,8 +1571,9 @@ and resolved against the enrichment JSON URL. Nested content is detached and dee
 neither provider responses nor shared configuration are mutated. Invalid matched authored
 entries reject the catalogue with `ProductServiceError` / `INVALID_DATA`.
 
-The existing ID `"1"` entry contains only demonstration subtitle, badge, highlight and
-provenance text. DummyJSON sample reviews carry `demonstration: true`; reviewer emails and
+The existing ID `"1"` entry now contains demonstration provenance only; its placeholder
+subtitle, badge and highlight were removed in Stage 4. DummyJSON sample reviews carry
+`demonstration: true`; reviewer emails and
 raw metadata are not retained. Review counts are not inferred from review samples, and
 original prices are not calculated from percentages. Demonstration reviews, counts,
 discounts, delivery guarantees, warranties and return promises are not verified facts.
@@ -1564,12 +1582,13 @@ These optional contracts do not implement additional PDP presentation or commerc
 
 The approved visual refinement additionally supplies demonstration entries for exact API
 IDs `78` (MacBook Pro 14), `79` (Asus Zenbook dual screen), `80` (Huawei Matebook X Pro),
-`81` (Lenovo Yoga 920) and `82` (Dell XPS 13 9300). Their specifications and single feature
+`81` (Lenovo Yoga 920) and `82` (Dell XPS 13 9300). Their specifications and concise feature
 phrases are curated from those exact DummyJSON descriptions reviewed on 2026-12-07:
 M1 Pro/Retina, dual screens, high-resolution touchscreen, convertible form/flexible hinge,
 and InfinityEdge respectively. Provenance remains demonstration and records the source ID
 and review date; provider origin is not independent verification. This refinement adds four
-explicit `specificationHighlights` cells and three authored feature strings per laptop.
+explicit `specificationHighlights` cells and two authored feature strings per laptop
+after the Stage 4 removal of placeholder sample-feature copy.
 RAM/storage and other illustrative values are demonstration configuration, not manufacturer
 specifications; existing genuine `specifications` remain unchanged. The visible disclosure
 states that configuration/features are not verified product claims or manufacturer specifications.

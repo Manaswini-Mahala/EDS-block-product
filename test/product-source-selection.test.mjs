@@ -11,11 +11,12 @@ const localUrl = new URL('../scripts/services/local-product-adapter.js', import.
 const apiUrl = new URL('../scripts/services/dummyjson-product-service.js', import.meta.url);
 const loaderUrl = new URL('../scripts/services/product-service.js', import.meta.url);
 const normalizerUrl = new URL('../scripts/services/product-normalizer.js', import.meta.url);
+const variantsUrl = new URL('../scripts/selectors/product-variant-selectors.js', import.meta.url);
 const configUrl = new URL('../scripts/config/product-discovery.js', import.meta.url);
 const enrichmentUrl = new URL('../scripts/config/product-enrichment.js', import.meta.url);
 const metadataUrl = new URL('../scripts/utils/custom-metadata.js', import.meta.url);
 const moduleSources = new Map(await Promise.all(
-  [resolverUrl, readerUrl, localUrl, apiUrl, loaderUrl, normalizerUrl,
+  [resolverUrl, readerUrl, localUrl, apiUrl, loaderUrl, normalizerUrl, variantsUrl,
     configUrl, enrichmentUrl, metadataUrl].map(
     async (url) => [url.href, await readFile(url, 'utf8')],
   ),
