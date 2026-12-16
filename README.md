@@ -27,7 +27,43 @@ Authors compose the existing page shell and blocks through DA.live. Keep one exp
 
 ## MockAPI payments
 
-Mock mode targets `http://localhost:3002`. Card and UPI use `card-simulated` and `upi-simulated`; COD uses `cod-simulated`. Fictional Card details stay browser-local and are not sent to the backend. UPI QR fetches QuickChart only for `EDS-UPI-DEMO-NOT-PAYABLE`. No real Razorpay checkout or card transfer occurs in mock mode.
+Mock mode uses immutable profiles in [payment configuration](scripts/config/payment.js).
+The [payment service](scripts/services/payment-service.js) resolves the exact
+frontend origin for every submission, recovery, order lookup and QR request:
+
+| Frontend origin | Backend origin |
+| --- | --- |
+| `http://localhost:3000` or `http://localhost:4191` | `http://localhost:3002` |
+| `https://main--eds-block-product--manaswini-mahala.aem.page` or `https://main--eds-block-product--manaswini-mahala.aem.live` | `https://skillful-dedication-production-d1764fa4.up.railway.app` |
+
+Other origins, including branch previews, are disabled. There is no wildcard
+matching, backend URL override through page content, automatic retry or failover
+between local and hosted databases. Explicitly injected test configurations retain
+their own exact origin restrictions. Backend URLs are public configuration; MockAPI
+keys and other backend credentials must never be added here.
+
+Requests omit credentials and retain `X-EDS-Payment`, JSON content type and the
+submission's `Idempotency-Key`. Hosted 429 responses are errors, not successful
+orders; submission 503 responses remain uncertain. Recovery errors retain the
+existing uncertain state and submission ID instead of starting another submission
+or clearing the cart. Only validated successful orders use the existing clear-once
+and confirmation behavior. Local orders are not migrated to hosted storage.
+
+The published preview/live CSP currently permits HTTPS fetches without a
+`connect-src` or `default-src` restriction. If a restrictive connection policy is
+introduced later, explicitly allow the hosted backend; do not broaden script policy.
+Health and preflight checks do not prove provider availability or remaining budgets.
+The configuration must reach remote `main` through the normal reviewed release
+process before published EDS pages use it; code delivery does not require DA.live
+authoring changes.
+
+Focused native verification (mocked transport; no hosted payment submissions):
+
+```powershell
+node --experimental-vm-modules --test --test-concurrency=1 test/payment-service.test.mjs test/payment-ui.test.mjs test/order-context.test.mjs
+```
+
+Card and UPI use `card-simulated` and `upi-simulated`; COD uses `cod-simulated`. Fictional Card details stay browser-local and are not sent to the backend. UPI QR fetches QuickChart only for `EDS-UPI-DEMO-NOT-PAYABLE`. No real Razorpay checkout or card transfer occurs in mock mode.
 
 ## Local startup
 
