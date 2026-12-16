@@ -2,10 +2,12 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import { getState } from '../scripts/state/app-state.js';
 import createCurrencyService from '../scripts/services/currency-service.js';
+import createProductPricingService from '../scripts/services/product-pricing-service.js';
 import { selectOrder } from '../scripts/selectors/order-selectors.js';
 import validateCheckout, { validateCheckoutDetails } from '../scripts/checkout/validation.js';
 import { paymentDraftReady } from '../scripts/checkout/payment-entry.js';
@@ -15,7 +17,9 @@ import { prepareContactSchema } from '../scripts/checkout/contact.js';
 import { prepareAddressSchema } from '../scripts/checkout/address.js';
 import { dialCountryOptions } from '../scripts/config/countries.js';
 import { addressOptionProviders } from '../scripts/config/address-geography.js';
-import { readCommerceRoute, buildCommerceUrl } from '../scripts/utils/product-navigation.js';
+import {
+  readCommerceRoute, buildCommerceUrl, buildOrderConfirmationUrl,
+} from '../scripts/utils/product-navigation.js';
 import { PaymentServiceError } from '../scripts/services/payment-service.js';
 import { seedLocationOptions } from './fixtures/location-options.js';
 
@@ -23,6 +27,12 @@ await seedLocationOptions();
 
 const contextUrl = new URL('../scripts/utils/order-context.js', import.meta.url);
 const contextSource = await readFile(contextUrl, 'utf8');
+const paymentUrl = new URL('../blocks/payment/payment.js', import.meta.url);
+const paymentSource = await readFile(paymentUrl, 'utf8');
+const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
+// eslint-disable-next-line import/no-unresolved
+const { parseHTML } = require('linkedom');
+
 const contactDocument = JSON.parse(await readFile(
   new URL('./fixtures/forms-da-contact.json', import.meta.url),
 ));
@@ -36,10 +46,38 @@ const addressSchema = prepareAddressSchema(
   normalizeConfigurationDocuments(addressDocument, undefined, 1, addressOptionProviders),
 );
 
-async function fixture() {
+class MutationObserverStub {
+  observe(target) { this.target = target; }
+
+  disconnect() { this.disconnected = true; }
+}
+
+async function fixture({
+  targetCurrency = 'USD', cachedRate = 91.95, loadFreshRate = async () => 91.96,
+  refreshCatalogue = async () => {}, initialize = true,
+  validateCoupon = async (value) => value,
+} = {}) {
   const source = 'local';
-  const currency = createCurrencyService();
-  const quote = await currency.getRate('USD', 'USD');
+  let rate = cachedRate;
+  let refreshRate = loadFreshRate;
+  const rateRequests = [];
+  const currency = createCurrencyService({
+    rateCache: {
+      async loadRates({ refresh } = {}) {
+        if (refresh) rate = await refreshRate();
+        const fetchedAt = Date.now();
+        return ['INR', 'EUR', 'GBP'].map((target) => ({
+          base: 'USD',
+          target,
+          rate: target === 'INR' ? rate : 1,
+          asOf: new Date(fetchedAt).toISOString().slice(0, 10),
+          provider: 'frankfurter',
+          fetchedAt,
+          expiresAt: fetchedAt + 86400000,
+        }));
+      },
+    },
+  });
   const address = {
     addressLine1: '12 Test Road',
     addressLine2: '',
@@ -79,7 +117,9 @@ async function fixture() {
   const revealed = [];
   const focused = [];
   let couponChecks = 0;
-  let refresh = async () => {};
+  let catalogueChecks = 0;
+  let refresh = refreshCatalogue;
+  let checkCoupon = validateCoupon;
   const state = {
     getState: () => app,
     getContactSchema: () => contactSchema,
@@ -87,7 +127,19 @@ async function fixture() {
     initializeCheckoutDraft() {},
     initializeCheckoutPreferences() {},
     resumeCommerce() {},
-    refreshProducts: () => refresh(),
+    refreshProducts: async () => {
+      catalogueChecks += 1;
+      try {
+        await refresh();
+        app = { ...app, products: [...app.products], catalogueRefresh: { status: 'ready' } };
+      } catch (error) {
+        app = { ...app, catalogueRefresh: { status: 'error' } };
+        [...stateListeners].forEach((listener) => listener(app));
+        throw error;
+      }
+      [...stateListeners].forEach((listener) => listener(app));
+      return app;
+    },
     revalidateCoupon: async () => {
       couponChecks += 1;
       const coupon = app.checkout.appliedCoupon?.definition;
@@ -104,6 +156,8 @@ async function fixture() {
         };
         [...stateListeners].forEach((listener) => listener(app));
       }
+      app = await checkCoupon(app);
+      [...stateListeners].forEach((listener) => listener(app));
       return app;
     },
     resolveProductSourceSelection: () => ({ source, explicit: true }),
@@ -136,8 +190,23 @@ async function fixture() {
     },
     '../services/payment-service.js': { PaymentServiceError },
   };
+  const timers = new Set();
   const vm = createContext({
-    AbortController, Date, URL, setTimeout, clearTimeout,
+    AbortController,
+    Date,
+    URL,
+    setTimeout(callback, delay) {
+      const timer = globalThis.setTimeout(() => {
+        timers.delete(timer);
+        callback();
+      }, delay);
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout(timer) {
+      timers.delete(timer);
+      globalThis.clearTimeout(timer);
+    },
   });
   const module = new SourceTextModule(contextSource, { context: vm, identifier: contextUrl.href });
   await module.link((specifier) => {
@@ -158,32 +227,54 @@ async function fixture() {
     addEventListener(name, callback) { lifecycleListeners.set(name, callback); },
     removeEventListener(name) { lifecycleListeners.delete(name); },
     defaultView: {
-      MutationObserver: class {
-        observe(target) { this.target = target; }
-
-        disconnect() { this.disconnected = true; }
-      },
+      MutationObserver: MutationObserverStub,
       addEventListener() {},
       removeEventListener() {},
     },
   };
-  const price = { status: 'ready', quote, amounts: { item: currency.convertAmount(100, quote) } };
+  const pricing = createProductPricingService({
+    store: state,
+    loadCurrency: async () => ({ currency: targetCurrency, expiresAt: Date.now() + 60000 }),
+    currencyService: {
+      ...currency,
+      getRate: (base, target, options) => {
+        rateRequests.push({ base, target, ...options });
+        return currency.getRate(base, target, options);
+      },
+    },
+  });
+  let cachedReady;
+  const cachedRequest = new Promise((resolve) => { cachedReady = resolve; });
+  const offCached = pricing.subscribe((value) => {
+    if (value.status === 'ready') cachedReady(value);
+  });
+  const cachedPricing = await cachedRequest;
   const context = module.namespace.createOrderContext({
     state,
     currencyService: currency,
-    pricing: { getSnapshot: () => price, subscribe: () => () => {} },
+    pricing,
     route: readCommerceRoute('/local/payment', { count: 1, value: source }),
     lifecycle,
   });
   const off = context.subscribe(() => {});
+  offCached();
   const registration = context.registerSection(billing, 'billing', {
     reveal: (errors) => revealed.push(errors),
     focus: (errors) => { focused.push(Object.keys(errors)[0]); return true; },
   });
   registration.update('ready');
-  await context.preparePaymentEntry();
+  const initialization = context.preparePaymentEntry();
+  if (initialize) await initialization;
   return {
     context,
+    billing,
+    pricing,
+    initialization,
+    cachedPricing,
+    rateRequests,
+    catalogueChecks: () => catalogueChecks,
+    stateListenerCount: () => stateListeners.size,
+    pendingTimers: () => timers.size,
     submitted,
     revealed,
     focused,
@@ -201,6 +292,8 @@ async function fixture() {
       [...stateListeners].forEach((listener) => listener(app));
     },
     setRefresh: (callback) => { refresh = callback; },
+    setFreshRate: (callback) => { refreshRate = callback; },
+    setCouponValidation: (callback) => { checkCoupon = callback; },
     visibility: (value) => {
       lifecycle.visibilityState = value;
       lifecycleListeners.get('visibilitychange')?.({ type: 'visibilitychange' });
@@ -215,6 +308,49 @@ async function fixture() {
       [...stateListeners].forEach((listener) => listener(app));
     },
     dispose: () => { registration.dispose(); off(); },
+  };
+}
+
+async function mountPayment(context) {
+  const { document } = parseHTML('<html lang="en"><body></body></html>');
+  const events = new Map();
+  Object.defineProperty(document, 'defaultView', {
+    value: {
+      MutationObserver: MutationObserverStub,
+      addEventListener: (name, callback) => events.set(name, callback),
+      removeEventListener: (name) => events.delete(name),
+    },
+  });
+  const dependencies = {
+    '../../scripts/utils/order-context.js': {
+      default: () => context,
+      resolveCommerceRoute: () => context.getSnapshot().route,
+    },
+    '../../scripts/utils/product-navigation.js': {
+      buildCommerceUrl, buildOrderConfirmationUrl,
+    },
+    '../../scripts/services/currency-service.js': { default: createCurrencyService },
+    '../../scripts/state/app-state.js': {
+      getState: () => context.getSnapshot().appState,
+      clearPurchasedCartOnce: () => assert.fail('Unexpected cart removal'),
+    },
+  };
+  const vm = createContext({ URL });
+  const module = new SourceTextModule(paymentSource, { context: vm, identifier: paymentUrl.href });
+  await module.link((specifier) => {
+    const exports = dependencies[specifier];
+    assert(exports, `Unexpected dependency: ${specifier}`);
+    return new SyntheticModule(Object.keys(exports), function evaluate() {
+      Object.entries(exports).forEach(([name, value]) => this.setExport(name, value));
+    }, { context: vm });
+  });
+  await module.evaluate();
+  const block = document.createElement('div');
+  document.body.append(block);
+  module.namespace.default(block);
+  return {
+    block,
+    dispose: () => events.get('pagehide')?.({ persisted: false }),
   };
 }
 
@@ -287,25 +423,27 @@ test('coupon expiry timer revalidates without cart changes and respects visibili
   };
   const setup = await fixture();
   setup.details({ billingSameAsDelivery: true });
+  const checks = setup.couponChecks();
   setup.setCoupon({ ...coupon, expiresAt: new Date(Date.now() + 1000).toISOString() });
   const { cart } = setup.app();
   context.mock.timers.tick(999);
-  assert.equal(setup.couponChecks(), 0);
+  assert.equal(setup.couponChecks(), checks);
   context.mock.timers.tick(1);
-  assert.equal(setup.couponChecks(), 1);
+  assert.equal(setup.couponChecks(), checks + 1);
   assert.equal(setup.app().checkout.appliedCoupon, null);
   assert.equal(setup.app().cart, cart);
   assert.equal(setup.context.getSnapshot().order.display.discount.minorUnits, 0);
   setup.setCoupon({ ...coupon, expiresAt: new Date(Date.now() + 1000).toISOString() });
   setup.visibility('hidden');
   context.mock.timers.tick(1000);
-  assert.equal(setup.couponChecks(), 1);
+  assert.equal(setup.couponChecks(), checks + 1);
   setup.visibility('visible');
-  assert.equal(setup.couponChecks(), 2);
+  await setup.context.preparePaymentEntry();
+  assert.equal(setup.couponChecks(), checks + 2);
   setup.setCoupon({ ...coupon, expiresAt: new Date(Date.now() + 1000).toISOString() });
   setup.dispose();
   context.mock.timers.tick(1000);
-  assert.equal(setup.couponChecks(), 2);
+  assert.equal(setup.couponChecks(), checks + 2);
 });
 
 test('coupon expiry during payment preparation requires changed-total review before submission', async (context) => {
@@ -330,4 +468,388 @@ test('coupon expiry during payment preparation requires changed-total review bef
   assert.equal(setup.submitted.length, 0);
   assert.equal(setup.app().checkout.appliedCoupon, null);
   setup.dispose();
+});
+
+test('Payment and Summary consumers share fresh INR initialization before Pay is enabled', async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const setup = await fixture({
+    targetCurrency: 'INR',
+    initialize: false,
+    loadFreshRate: async () => { await gate; return 91.96; },
+  });
+  setup.details({ billingSameAsDelivery: true });
+  const summaries = [];
+  const offSummary = setup.context.subscribe((value) => summaries.push(value));
+  const view = await mountPayment(setup.context);
+  t.after(() => { view.dispose(); offSummary(); setup.dispose(); });
+  assert.equal(setup.cachedPricing.quote.rate, 91.95);
+  assert.equal(setup.context.preparePaymentEntry(), setup.initialization);
+  assert.equal(setup.context.getSnapshot().paymentEntry.status, 'loading');
+  assert.equal(setup.context.getSnapshot().paymentEntry.verified, false);
+  assert.equal(view.block.querySelector('.payment-pay').disabled, true);
+  assert.match(view.block.querySelector('.payment-status').textContent, /Checking/);
+  release();
+  await setup.initialization;
+  const settled = summaries.at(-1);
+  assert.equal(settled.paymentEntry.ready, true);
+  assert.equal(settled.pricing.quote.rate, 91.96);
+  assert.equal(settled.order.display.total.minorUnits, 1085128);
+  assert.equal(view.block.querySelector('.payment-pay').disabled, false);
+  assert.equal(
+    view.block.querySelector('.payment-pay').textContent,
+    `Pay ${createCurrencyService().formatMoney(settled.order.display.total, 'en')}`,
+  );
+  assert.equal(setup.catalogueChecks(), 1);
+  assert.equal(setup.couponChecks(), 1);
+  assert.equal(setup.rateRequests.filter((request) => request.refresh).length, 1);
+  await setup.context.preparePaymentEntry();
+  assert.equal(setup.catalogueChecks(), 1);
+  assert.equal(setup.rateRequests.filter((request) => request.refresh).length, 1);
+  assert.equal(setup.submitted.length, 0);
+});
+
+test('USD and INR unchanged first-click submissions ignore quote metadata and revision refreshes', async () => {
+  for (const targetCurrency of ['USD', 'INR']) {
+    const setup = await fixture({ targetCurrency });
+    setup.details({ billingSameAsDelivery: true });
+    const before = setup.context.getSnapshot();
+    const result = await setup.context.submitPayment(
+      { method: 'cod', outcome: 'success' },
+      '11111111-1111-4111-8111-111111111111',
+    );
+    assert.equal(result.status, 'failed');
+    assert.equal(setup.submitted.length, 1);
+    assert.deepEqual(setup.submitted[0].input.expectedMoney, before.order.display.total);
+    const after = setup.context.getSnapshot();
+    assert.ok(after.pricing.revision > before.pricing.revision);
+    assert.notEqual(after.pricing.quote, before.pricing.quote);
+    assert.deepEqual(after.order.display, before.order.display);
+    assert.equal(setup.rateRequests.filter((request) => request.refresh).length, 2);
+    setup.dispose();
+  }
+});
+
+test('a genuine post-initialization FX change requires review before submission', async () => {
+  const setup = await fixture({ targetCurrency: 'INR' });
+  setup.details({ billingSameAsDelivery: true });
+  const before = setup.context.getSnapshot().order.display.total;
+  setup.setFreshRate(async () => 92);
+  const payment = { method: 'upi', option: 'id', outcome: 'success' };
+  const id = '11111111-1111-4111-8111-111111111111';
+  assert.equal((await setup.context.submitPayment(payment, id)).status, 'order_changed');
+  assert.equal(setup.submitted.length, 0);
+  assert.notDeepEqual(setup.context.getSnapshot().order.display.total, before);
+  await setup.context.submitPayment(payment, id);
+  assert.equal(setup.submitted.length, 1);
+  assert.deepEqual(
+    setup.submitted[0].input.expectedMoney,
+    setup.context.getSnapshot().order.display.total,
+  );
+  setup.dispose();
+});
+
+test('failed fresh initialization stays disabled with cached prices and can be retried', async (t) => {
+  const setup = await fixture({
+    targetCurrency: 'INR',
+    initialize: false,
+    loadFreshRate: async () => { throw new Error('Rates unavailable'); },
+  });
+  const view = await mountPayment(setup.context);
+  t.after(() => { view.dispose(); setup.dispose(); });
+  await assert.rejects(setup.initialization, { code: 'FX_REFRESH_FAILED' });
+  setup.details({ billingSameAsDelivery: true });
+  assert.equal(setup.context.getSnapshot().paymentEntry.status, 'error');
+  assert.equal(setup.context.getSnapshot().paymentEntry.verified, false);
+  assert.equal(view.block.querySelector('.payment-pay').disabled, true);
+  assert.match(view.block.querySelector('.payment-status').textContent, /could not be verified/);
+  assert.equal(view.block.querySelector('.payment-back').getAttribute('href'), '/local/checkout');
+  assert.equal(setup.submitted.length, 0);
+  setup.setFreshRate(async () => 91.96);
+  const retry = setup.context.preparePaymentEntry();
+  assert.equal(setup.context.preparePaymentEntry(), retry);
+  assert.equal(view.block.querySelector('.payment-pay').disabled, true);
+  await retry;
+  assert.equal(setup.context.getSnapshot().paymentEntry.ready, true);
+  assert.equal(view.block.querySelector('.payment-pay').disabled, false);
+  assert.equal(setup.submitted.length, 0);
+});
+
+test('catalogue initialization failure cannot reuse cached pricing and a fresh retry recovers', async () => {
+  const setup = await fixture({
+    initialize: false, refreshCatalogue: async () => { throw new Error('Catalogue unavailable'); },
+  });
+  await assert.rejects(setup.initialization, /Catalogue unavailable/);
+  setup.details({ billingSameAsDelivery: true });
+  assert.equal(setup.context.getSnapshot().paymentEntry.status, 'error');
+  assert.equal(setup.context.getSnapshot().paymentEntry.ready, false);
+  assert.equal(setup.submitted.length, 0);
+  setup.setRefresh(async () => {});
+  await setup.context.preparePaymentEntry();
+  assert.equal(setup.context.getSnapshot().paymentEntry.ready, true);
+  assert.equal(setup.catalogueChecks(), 2);
+  setup.dispose();
+});
+
+test('coupon verification errors block initialization even when old monetary totals remain available', async () => {
+  for (const status of ['error', 'invalid']) {
+    const setup = await fixture({
+      initialize: false,
+      validateCoupon: async (app) => ({
+        ...app,
+        checkout: {
+          ...app.checkout,
+          appliedCoupon: {
+            definition: {
+              code: 'CHECKED', type: 'percentage', basisPoints: 1000, active: true,
+            },
+            fingerprint: 'cart',
+          },
+          coupon: { ...app.checkout.coupon, status },
+        },
+      }),
+    });
+    await assert.rejects(setup.initialization, { code: 'COUPON_INVALID' });
+    setup.details({ billingSameAsDelivery: true });
+    assert.equal(setup.context.getSnapshot().pricing.status, 'ready');
+    assert.equal(setup.context.getSnapshot().order.canProceed, true);
+    assert.equal(setup.context.getSnapshot().paymentEntry.ready, false);
+    assert.equal(setup.submitted.length, 0);
+    setup.setCouponValidation(async (app) => ({
+      ...app,
+      checkout: {
+        ...app.checkout,
+        appliedCoupon: null,
+        coupon: { ...app.checkout.coupon, status: 'none' },
+      },
+    }));
+    await setup.context.preparePaymentEntry();
+    assert.equal(setup.context.getSnapshot().paymentEntry.ready, true);
+    setup.dispose();
+  }
+});
+
+test('the last-moment input guard still prevents submission after preparation', async () => {
+  const setup = await fixture();
+  setup.details({ billingSameAsDelivery: true });
+  const preparation = setup.context.preparePaymentReview();
+  const change = preparation.then(() => setup.details({
+    contact: { ...setup.app().checkoutDetails.contact },
+  }));
+  await assert.rejects(setup.context.submitPayment(
+    { method: 'card', outcome: 'success' },
+    '11111111-1111-4111-8111-111111111111',
+  ), { code: 'ORDER_CHANGED' });
+  await change;
+  assert.equal(setup.submitted.length, 0);
+  setup.dispose();
+});
+
+test('fresh re-entry verification between preparation and submission preserves the last-moment guard', async () => {
+  const setup = await fixture();
+  setup.details({ billingSameAsDelivery: true });
+  const preparation = setup.context.preparePaymentReview();
+  const resume = preparation.then(() => setup.visibility('visible'));
+  await assert.rejects(setup.context.submitPayment(
+    { method: 'cod', outcome: 'success' },
+    '11111111-1111-4111-8111-111111111111',
+  ), { code: 'ORDER_CHANGED' });
+  await resume;
+  await setup.context.preparePaymentEntry();
+  assert.equal(setup.submitted.length, 0);
+  setup.dispose();
+});
+
+test('disconnect during catalogue initialization prevents subsequent pricing and coupon refreshes', async (t) => {
+  const catalogue = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const setup = await fixture({
+    initialize: false,
+    refreshCatalogue: async () => { started.resolve(); await catalogue.promise; },
+  });
+  const refresh = t.mock.method(setup.pricing, 'refresh');
+  t.after(() => { catalogue.resolve(); setup.dispose(); });
+  await started.promise;
+  setup.dispose();
+  assert.equal(setup.stateListenerCount(), 0);
+  assert.equal(setup.pendingTimers(), 0);
+  catalogue.resolve();
+  await assert.rejects(setup.initialization, { code: 'PAYMENT_DISABLED' });
+  assert.equal(refresh.mock.callCount(), 0);
+  assert.equal(setup.couponChecks(), 0);
+  assert.equal(setup.context.getSnapshot().paymentEntry.status, 'idle');
+  assert.equal(setup.pricing.getSnapshot().status, 'idle');
+  assert.equal(setup.submitted.length, 0);
+});
+
+test('retired catalogue initialization cannot refresh or overwrite a reconnected activation', async (t) => {
+  const catalogue = Promise.withResolvers();
+  const catalogueStarted = Promise.withResolvers();
+  const rates = Promise.withResolvers();
+  const ratesStarted = Promise.withResolvers();
+  const setup = await fixture({
+    targetCurrency: 'INR',
+    initialize: false,
+    refreshCatalogue: async () => { catalogueStarted.resolve(); await catalogue.promise; },
+    loadFreshRate: async () => { ratesStarted.resolve(); return rates.promise; },
+  });
+  const refresh = t.mock.method(setup.pricing, 'refresh');
+  let off;
+  let registration;
+  t.after(() => {
+    catalogue.resolve();
+    rates.resolve(91.96);
+    registration?.dispose();
+    off?.();
+    setup.dispose();
+  });
+  await catalogueStarted.promise;
+  setup.dispose();
+  setup.setRefresh(async () => {});
+  off = setup.context.subscribe(() => {});
+  registration = setup.context.registerSection(setup.billing, 'billing');
+  registration.update('ready');
+  setup.details({ billingSameAsDelivery: true });
+  const current = setup.context.preparePaymentEntry();
+  await ratesStarted.promise;
+  await new Promise(setImmediate);
+  assert.equal(setup.pendingTimers(), 1);
+  catalogue.resolve();
+  await assert.rejects(setup.initialization, { code: 'PAYMENT_DISABLED' });
+  assert.equal(setup.context.preparePaymentEntry(), current);
+  assert.equal(setup.context.getSnapshot().paymentEntry.status, 'loading');
+  assert.equal(
+    refresh.mock.calls.filter(({ arguments: [options] }) => options?.refreshRates).length,
+    1,
+  );
+  assert.equal(setup.couponChecks(), 1);
+  rates.resolve(91.96);
+  await current;
+  assert.equal(setup.context.getSnapshot().paymentEntry.ready, true);
+  assert.equal(setup.pendingTimers(), 0);
+  assert.equal(setup.submitted.length, 0);
+});
+
+test('last disconnect immediately releases settlement subscriptions and timers before rates finish', async (t) => {
+  const rates = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const setup = await fixture({
+    targetCurrency: 'INR',
+    initialize: false,
+    loadFreshRate: async () => { started.resolve(); return rates.promise; },
+  });
+  t.after(() => { rates.resolve(91.96); setup.dispose(); });
+  await started.promise;
+  await new Promise(setImmediate);
+  assert.equal(setup.pricing.getSnapshot().status, 'loading');
+  assert.equal(setup.pendingTimers(), 1);
+  assert.equal(setup.stateListenerCount(), 3);
+  setup.dispose();
+  assert.equal(setup.pendingTimers(), 0);
+  assert.equal(setup.stateListenerCount(), 0);
+  assert.equal(setup.pricing.getSnapshot().status, 'idle');
+  await assert.rejects(setup.initialization, { code: 'PAYMENT_DISABLED' });
+  rates.reject(new Error('Late provider failure'));
+  await new Promise(setImmediate);
+  assert.equal(setup.context.getSnapshot().paymentEntry.status, 'idle');
+  assert.equal(setup.pricing.getSnapshot().status, 'idle');
+});
+
+test('one remaining context consumer keeps the shared initialization and settlement alive', async (t) => {
+  const rates = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const setup = await fixture({
+    targetCurrency: 'INR',
+    initialize: false,
+    loadFreshRate: async () => { started.resolve(); return rates.promise; },
+  });
+  const off = setup.context.subscribe(() => {});
+  t.after(() => { rates.resolve(91.96); off(); setup.dispose(); });
+  await started.promise;
+  await new Promise(setImmediate);
+  setup.dispose();
+  assert.equal(setup.context.preparePaymentEntry(), setup.initialization);
+  assert.equal(setup.pendingTimers(), 1);
+  assert.equal(setup.pricing.getSnapshot().status, 'loading');
+  rates.resolve(91.96);
+  await setup.initialization;
+  assert.equal(setup.context.getSnapshot().paymentEntry.status, 'ready');
+  assert.equal(setup.catalogueChecks(), 1);
+  assert.equal(setup.couponChecks(), 1);
+  assert.equal(setup.rateRequests.filter((request) => request.refresh).length, 1);
+  assert.equal(setup.pendingTimers(), 0);
+  off();
+  assert.equal(setup.stateListenerCount(), 0);
+  assert.equal(setup.pricing.getSnapshot().status, 'idle');
+});
+
+test('context cancellation preserves pricing work required by an independent pricing consumer', async (t) => {
+  const rates = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const setup = await fixture({
+    targetCurrency: 'INR',
+    initialize: false,
+    loadFreshRate: async () => { started.resolve(); return rates.promise; },
+  });
+  const snapshots = [];
+  const off = setup.pricing.subscribe((value) => snapshots.push(value));
+  t.after(() => { rates.resolve(91.96); off(); setup.dispose(); });
+  await started.promise;
+  await new Promise(setImmediate);
+  setup.dispose();
+  assert.equal(setup.pendingTimers(), 0);
+  assert.equal(setup.stateListenerCount(), 1);
+  assert.equal(setup.pricing.getSnapshot().status, 'loading');
+  await assert.rejects(setup.initialization, { code: 'PAYMENT_DISABLED' });
+  rates.resolve(91.96);
+  await new Promise(setImmediate);
+  assert.equal(snapshots.at(-1).status, 'ready');
+  assert.equal(snapshots.at(-1).quote.rate, 91.96);
+  assert.equal(setup.context.getSnapshot().paymentEntry.status, 'idle');
+  off();
+  assert.equal(setup.stateListenerCount(), 0);
+  assert.equal(setup.pricing.getSnapshot().status, 'idle');
+});
+
+test('retired payment preparation cannot submit or clear a new activation request', async (t) => {
+  const setup = await fixture();
+  const retiredCatalogue = Promise.withResolvers();
+  const retiredStarted = Promise.withResolvers();
+  const currentCatalogue = Promise.withResolvers();
+  const currentStarted = Promise.withResolvers();
+  let off;
+  let registration;
+  t.after(() => {
+    retiredCatalogue.resolve();
+    currentCatalogue.resolve();
+    registration?.dispose();
+    off?.();
+    setup.dispose();
+  });
+  setup.details({ billingSameAsDelivery: true });
+  setup.setRefresh(async () => { retiredStarted.resolve(); await retiredCatalogue.promise; });
+  const payment = { method: 'cod', outcome: 'success' };
+  const retired = setup.context.submitPayment(payment, '11111111-1111-4111-8111-111111111111');
+  retired.catch(() => {});
+  await retiredStarted.promise;
+  setup.dispose();
+  setup.setRefresh(async () => {});
+  off = setup.context.subscribe(() => {});
+  registration = setup.context.registerSection(setup.billing, 'billing');
+  registration.update('ready');
+  await setup.context.preparePaymentEntry();
+  setup.setRefresh(async () => { currentStarted.resolve(); await currentCatalogue.promise; });
+  const id = '22222222-2222-4222-8222-222222222222';
+  const current = setup.context.submitPayment(payment, id);
+  const preparation = setup.context.preparePaymentReview();
+  await currentStarted.promise;
+  retiredCatalogue.resolve();
+  await assert.rejects(retired, { code: 'PAYMENT_DISABLED' });
+  assert.equal(setup.submitted.length, 0);
+  assert.equal(setup.context.submitPayment(payment, id), current);
+  assert.equal(setup.context.preparePaymentReview(), preparation);
+  currentCatalogue.resolve();
+  assert.equal((await current).status, 'failed');
+  assert.equal(setup.submitted.length, 1);
+  assert.equal(setup.submitted[0].id, id);
 });
