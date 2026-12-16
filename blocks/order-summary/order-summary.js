@@ -4,6 +4,8 @@ import createCurrencyService from '../../scripts/services/currency-service.js';
 import checkoutConfig from '../../scripts/config/checkout.js';
 import { buildCartUrl } from '../../scripts/utils/product-navigation.js';
 import { cartIdentity } from '../../scripts/selectors/cart-selectors.js';
+import createToastNotification from '../../scripts/utils/toast-notification.js';
+import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -144,9 +146,7 @@ export default function decorate(block) {
   couponStatus.setAttribute('role', 'status');
   input.setAttribute('aria-describedby', couponStatus.id);
   const remove = button('remove-coupon', 'Remove coupon');
-  const appliedStatus = element('p', 'applied-coupon');
-  appliedStatus.setAttribute('role', 'status');
-  form.append(couponLabel, controls, couponStatus, appliedStatus, remove);
+  form.append(couponLabel, controls, couponStatus, remove);
   const warning = element('p', 'warning');
   warning.setAttribute('role', 'status');
   const retry = button('retry-save', 'Retry saving preferences');
@@ -165,7 +165,7 @@ export default function decorate(block) {
   const clearDetails = button('clear-details', 'Clear checkout details');
   if (checkout) {
     const couponInformation = element('div', 'coupon-information');
-    couponInformation.append(appliedStatus, couponStatus, remove);
+    couponInformation.append(couponStatus, remove);
     proceed.setAttribute('aria-describedby', issues.id);
     content.append(heading, products, breakdown, total, couponInformation);
     const cartLink = element('a', 'cart-link', 'Return to Cart');
@@ -173,7 +173,7 @@ export default function decorate(block) {
     content.append(warning, retry, draftWarning, retryDraft, clearDetails, issues);
     content.append(actionStatus, proceed, cartLink);
   } else if (payment) {
-    content.append(heading, products, breakdown, total, appliedStatus, couponStatus, issues);
+    content.append(heading, products, breakdown, total, couponStatus, issues);
     const cartLink = element('a', 'cart-link', 'Return to Cart');
     cartLink.href = buildCartUrl(route.source);
     content.append(cartLink);
@@ -187,6 +187,8 @@ export default function decorate(block) {
   let registration;
   let resizeObserver;
   let layoutSection;
+  let toast;
+  let couponAction = 0;
   function layout() {
     if (!compact || !connected) return;
     const section = block.closest('.section');
@@ -211,20 +213,53 @@ export default function decorate(block) {
   function showError(error) {
     if (connected && block.isConnected) {
       couponStatus.textContent = error.message;
+      couponStatus.hidden = false;
+      couponStatus.dataset.tone = 'error';
       input.setAttribute('aria-invalid', 'true');
     }
   }
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!connected || !block.isConnected) return;
-    try { Promise.resolve(store.applyCoupon(input.value)).catch(showError); } catch (error) {
+    couponAction += 1;
+    const action = couponAction;
+    const previousCode = store.getState().checkout.appliedCoupon?.definition.code;
+    const requestedCode = input.value.trim().toUpperCase();
+    try {
+      Promise.resolve(store.applyCoupon(input.value)).then(() => {
+        if (!connected || !block.isConnected || action !== couponAction) return;
+        const { appliedCoupon, coupon } = store.getState().checkout;
+        const code = appliedCoupon?.definition.code;
+        if (coupon.status !== 'valid' || code !== requestedCode || code === previousCode) return;
+        toast.show({
+          key: 'coupon',
+          title: previousCode ? 'Coupon replaced' : 'Coupon applied',
+          message: previousCode
+            ? `${code} has replaced ${previousCode}.` : `${code} has been applied.`,
+          returnFocus: () => input,
+        });
+      }).catch((error) => {
+        if (action === couponAction) showError(error);
+      });
+    } catch (error) {
       showError(error);
     }
   });
   remove.addEventListener('click', () => {
     if (!connected || !block.isConnected) return;
+    couponAction += 1;
+    const code = store.getState().checkout.appliedCoupon?.definition.code;
     try {
       store.removeCoupon(); input.value = '';
+      if (code && !store.getState().checkout.appliedCoupon) {
+        toast.show({
+          key: 'coupon',
+          type: 'neutral',
+          title: 'Coupon removed',
+          message: `${code} has been removed.`,
+          returnFocus: () => (checkout ? proceed : input),
+        });
+      }
       if (!checkout) input.focus();
     } catch (error) { showError(error); }
   });
@@ -312,7 +347,8 @@ export default function decorate(block) {
     remove.disabled = !ready;
     remove.setAttribute('aria-label', `Remove coupon ${appliedCode ?? ''}`.trim());
     if (doc.activeElement !== input) input.value = preferences.coupon.code ?? appliedCode ?? '';
-    let couponMessage = preferences.coupon.status === 'valid' ? '' : preferences.coupon.message;
+    let couponMessage = ['valid', 'none'].includes(preferences.coupon.status)
+      ? '' : preferences.coupon.message;
     const minimum = preferences.coupon.minimumSubtotalMinor;
     if (minimum !== undefined && snapshot.pricing?.status === 'ready') {
       const threshold = currency.convertMoney({
@@ -324,8 +360,6 @@ export default function decorate(block) {
     couponStatus.hidden = !couponMessage;
     couponStatus.dataset.tone = ['invalid', 'error'].includes(preferences.coupon.status)
       ? 'error' : 'info';
-    appliedStatus.hidden = !appliedCode;
-    appliedStatus.textContent = appliedCode ? `${appliedCode} applied.` : '';
     input.setAttribute('aria-invalid', String(['invalid', 'error'].includes(preferences.coupon.status)));
     const count = order.calculation.itemCount ?? 0;
     labels.get('subtotal').textContent = `Subtotal (${count} ${checkout && count === 1 ? 'item' : 'items'})`;
@@ -356,6 +390,8 @@ export default function decorate(block) {
   }
   function disconnect() {
     connected = false;
+    couponAction += 1;
+    toast?.dispose();
     off?.();
     observer?.disconnect();
     registration?.dispose();
@@ -366,6 +402,16 @@ export default function decorate(block) {
   function connect() {
     if (connected) return;
     connected = true;
+    toast = createToastNotification(doc, {
+      getPosition: () => {
+        const desktop = win.matchMedia(discoveryDesktopMedia).matches;
+        return {
+          placement: desktop ? 'top' : 'bottom',
+          offset: desktop
+            ? Math.max(0, doc.querySelector('header')?.getBoundingClientRect().bottom ?? 0) : 0,
+        };
+      },
+    });
     registration = registerCheckoutSection(block, 'summary');
     registration.update('ready');
     if (compact && win.ResizeObserver) {

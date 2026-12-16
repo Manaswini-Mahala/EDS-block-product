@@ -11,6 +11,14 @@ Pay action. See the [Payment contract](../payment/README.md) for the current
 35-file manifest, authoring and fictional-only verification boundary. No backend,
 deployment or publishing changes are included.
 
+Coupon Apply/Replace and Remove actions reuse the shared toast utility and stylesheet.
+Notifications follow successful user-triggered commits only, never hydration or
+totals recalculation. Reapplying the same coupon stays quiet; newer actions supersede
+pending feedback. Removal uses the shared neutral icon, and all coupon toasts share
+the existing single-notification timer, responsive positioning and dismissal behavior.
+Coupon validation/eligibility failures remain inline. The full-width outlined Remove
+button and the coupon input/Apply layout are unchanged.
+
 ## Block 12.4 Compact Checkout
 
 Valid source-matched Checkout routes render keyed current Cart products: actual

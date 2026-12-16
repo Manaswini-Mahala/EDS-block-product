@@ -84,7 +84,8 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
       await page.waitForFunction(() => document.querySelector('.order-summary-proceed')?.disabled === false);
       await page.locator('.order-summary-coupon-input').fill('TECH10');
       await page.getByRole('button', { name: 'Apply', exact: true }).click();
-      await page.waitForFunction(() => document.querySelector('.order-summary-applied-coupon')?.textContent.includes('TECH10'));
+      await page.waitForFunction(() => document.querySelector('.order-summary-remove-coupon')
+        ?.getAttribute('aria-label') === 'Remove coupon TECH10');
       price = 120;
       await proceed.click();
       await page.getByText('Prices updated. Review your order, then proceed to Checkout again.', { exact: true }).waitFor();
