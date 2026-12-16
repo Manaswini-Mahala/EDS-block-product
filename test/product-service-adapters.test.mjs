@@ -16,6 +16,17 @@ const catalogueUrl = new URL('../data/products.json', import.meta.url);
 const enrichmentDataUrl = new URL('../data/product-enrichment.json', import.meta.url);
 const enrichmentText = await readFile(enrichmentDataUrl, 'utf8');
 const enrichmentRecords = JSON.parse(enrichmentText);
+const enrichmentFixture = {
+  local: {},
+  dummyjson: {
+    1: {
+      subtitle: 'Fixture subtitle',
+      badge: 'Fixture badge',
+      highlights: ['Fixture highlight'],
+      pdpContentProvenance: { kind: 'demonstration', source: 'Native test fixture' },
+    },
+  },
+};
 const moduleSources = new Map(await Promise.all(
   [localUrl, apiUrl, loaderUrl, normalizerUrl, variantsUrl, configUrl, enrichmentUrl]
     .map(async (url) => [url.href, await readFile(url, 'utf8')]),
@@ -61,10 +72,10 @@ async function createAdapters(context, implementation = async (url) => (
   url.href === catalogueUrl.href
     ? { ok: true, json: async () => structuredClone(localRecords) }
     : responseFor()
-)) {
+), configuration = enrichmentFixture) {
   const fetchMock = context.mock.fn(implementation);
   const enrichmentFetchMock = context.mock.fn(async () => ({
-    ok: true, json: async () => structuredClone(enrichmentRecords),
+    ok: true, json: async () => structuredClone(configuration),
   }));
   context.mock.method(globalThis, 'fetch', (...args) => (
     args[0].href === enrichmentDataUrl.href ? enrichmentFetchMock(...args) : fetchMock(...args)
@@ -92,7 +103,7 @@ async function createAdapters(context, implementation = async (url) => (
     createAPI: apiModule.namespace.default,
     loader: modules.get(loaderUrl.href).namespace,
     normalizer: modules.get(normalizerUrl.href).namespace,
-    enrichment: enrichmentRecords,
+    enrichment: configuration,
     loadEnrichment: modules.get(enrichmentUrl.href).namespace.default,
     invalidateEnrichment: modules.get(enrichmentUrl.href).namespace.invalidateProductEnrichment,
     enrichmentFetchMock,
@@ -128,27 +139,22 @@ test('authored enrichment JSON has unique decoded keys and only the approved dem
   assert.deepEqual(enrichmentRecords.local, {});
   assert.deepEqual(Object.keys(enrichmentRecords.dummyjson), ['1', '78', '79', '80', '81', '82']);
   assert.deepEqual(enrichmentRecords.dummyjson['1'], {
-    subtitle: 'Demonstration merchandising content',
-    badge: 'Demo selection',
-    highlights: ['Sample presentation content; not a verified product claim.'],
     pdpContentProvenance: { kind: 'demonstration', source: 'Storefront example configuration' },
   });
   [
     ['78', { processor: 'M1 Pro', display: 'Retina display' },
       ['M1 Pro', '8 GB', '512 GB SSD', 'Retina display'],
-      ['Powerful and sleek design', 'Space Grey finish', 'Sample feature: creative workflows']],
+      ['Powerful and sleek design', 'Space Grey finish']],
     ['79', { display: 'Dual screens' }, ['Intel Core i7', '8 GB', '1 TB SSD', 'Dual screens'],
-      ['Productivity for creative professionals', 'Versatile creative workflows',
-        'Sample feature: a dedicated creative workspace']],
+      ['Productivity for creative professionals', 'Versatile creative workflows']],
     ['80', { display: 'High-resolution touchscreen' },
       ['Intel Core i7', '8 GB', '512 GB SSD', 'Touchscreen'],
-      ['Slim and stylish design', 'For users on the go', 'Sample feature: mobile productivity']],
+      ['Slim and stylish design', 'For users on the go']],
     ['81', { 'form factor': '2-in-1 convertible', hinge: 'Flexible hinge' },
       ['Intel Core i7', '8 GB', '512 GB SSD', '13.9-inch FHD'],
-      ['Laptop and tablet modes', 'Versatile and portable design',
-        'Sample feature: adaptable everyday workflows']],
+      ['Laptop and tablet modes', 'Versatile and portable design']],
     ['82', { display: 'InfinityEdge' }, ['Intel Core i7', '8 GB', '512 GB SSD', 'InfinityEdge'],
-      ['Compact design', 'Performance for varied tasks', 'Sample feature: a portable work setup']],
+      ['Compact design', 'Performance for varied tasks']],
   ].forEach(([id, specifications, values, highlights]) => {
     const entry = enrichmentRecords.dummyjson[id];
     assert.deepEqual(entry.specifications, specifications);
@@ -192,14 +198,14 @@ test('approved laptop enrichment resolves exact IDs without changing provider fi
   } = await createAdapters(context, async (url) => {
     assert.equal(url.href, 'https://dummyjson.com/products?limit=0&skip=0');
     return responseFor(records);
-  });
+  }, enrichmentRecords);
   const service = createAPI();
   const products = await service.loadProducts();
   products.slice(0, 5).forEach((product, index) => {
     const entry = enrichmentRecords.dummyjson[product.id];
     assert.equal(product.name, records[index].title);
     assert.deepEqual(product.specificationHighlightKeys, entry.specificationHighlightKeys);
-    assert.deepEqual(product.highlights, entry.variantGroups[0].options[0].overrides.highlights);
+    assert.deepEqual(product.highlights, entry.highlights);
     assert.deepEqual(product.specificationHighlights, entry.specificationHighlights);
     assert(Object.isFrozen(product.specificationHighlights)
       && product.specificationHighlights.every(Object.isFrozen));
@@ -274,8 +280,9 @@ test('enrichment loading is lazy, module-relative, cached, detached and deeply f
   const pending = loadEnrichment();
   assert.equal(loadEnrichment(), pending);
   const configuration = await pending;
-  assert.deepEqual(configuration, enrichmentRecords);
-  assert.notEqual(configuration, enrichmentRecords);
+  assert.deepEqual(configuration, enrichmentFixture);
+  assert.notEqual(configuration, enrichmentFixture);
+  assert.notEqual(configuration.dummyjson['1'].highlights, enrichmentFixture.dummyjson['1'].highlights);
   assert.equal(await loadEnrichment(), configuration);
   assert.equal(enrichmentFetchMock.mock.callCount(), 1);
   const [url, options] = enrichmentFetchMock.mock.calls[0].arguments;
@@ -302,7 +309,7 @@ test('concurrent adapter factories share one enrichment read but retain independ
   const second = createAPI().loadProducts();
   assert.equal(fetchMock.mock.callCount(), 2);
   assert.equal(enrichmentFetchMock.mock.callCount(), 1);
-  finish({ ok: true, json: async () => structuredClone(enrichmentRecords) });
+  finish({ ok: true, json: async () => structuredClone(enrichmentFixture) });
   const [firstProducts, secondProducts] = await Promise.all([first, second]);
   assert.deepEqual(firstProducts, secondProducts);
   assert.notEqual(firstProducts, secondProducts);
@@ -388,7 +395,7 @@ test('consumed or locked enrichment responses reject without fallback and allow 
     nestedContext.mock.timers.enable({ apis: ['setTimeout'] });
     const { createAPI, enrichmentFetchMock } = await createAdapters(nestedContext);
     const warning = nestedContext.mock.method(console, 'warn', () => {});
-    const response = Response.json(enrichmentRecords);
+    const response = Response.json(enrichmentFixture);
     let reader;
     if (usage === 'consumed') {
       await response.text();
@@ -410,8 +417,8 @@ test('consumed or locked enrichment responses reject without fallback and allow 
       assert.equal(warning.mock.callCount(), 0);
       nestedContext.mock.timers.tick(10000);
       assert.equal(enrichmentFetchMock.mock.calls[0].arguments[1].signal.aborted, false);
-      enrichmentFetchMock.mock.mockImplementation(async () => Response.json(enrichmentRecords));
-      assert.equal((await service.loadProducts())[0].badge, 'Demo selection');
+      enrichmentFetchMock.mock.mockImplementation(async () => Response.json(enrichmentFixture));
+      assert.equal((await service.loadProducts())[0].badge, 'Fixture badge');
       assert.equal(enrichmentFetchMock.mock.callCount(), 2);
       assert.equal(warning.mock.callCount(), 0);
     } finally {
@@ -431,9 +438,9 @@ test('unexpected enrichment body errors propagate without fallback and allow exp
   await assert.rejects(service.loadProducts(), (error) => error === failure);
   assert.equal(warning.mock.callCount(), 0);
   enrichmentFetchMock.mock.mockImplementation(async () => ({
-    ok: true, json: async () => structuredClone(enrichmentRecords),
+    ok: true, json: async () => structuredClone(enrichmentFixture),
   }));
-  assert.equal((await service.loadProducts())[0].badge, 'Demo selection');
+  assert.equal((await service.loadProducts())[0].badge, 'Fixture badge');
   assert.equal(enrichmentFetchMock.mock.callCount(), 2);
 });
 
@@ -479,9 +486,9 @@ test('malformed JSON and invalid envelopes reject and permit explicit loader ret
     });
     assert.equal(warning.mock.callCount(), 0);
     enrichmentFetchMock.mock.mockImplementation(async () => ({
-      ok: true, json: async () => structuredClone(enrichmentRecords),
+      ok: true, json: async () => structuredClone(enrichmentFixture),
     }));
-    assert.equal((await service.loadProducts())[0].subtitle, enrichmentRecords.dummyjson['1'].subtitle);
+    assert.equal((await service.loadProducts())[0].subtitle, 'Fixture subtitle');
     assert.equal(await loadEnrichment(), await loadEnrichment());
     assert.equal(enrichmentFetchMock.mock.callCount(), 2);
   });
@@ -501,9 +508,9 @@ test('invalid matched fields and provenance invalidate authored cache for explic
     const service = createAPI();
     await assert.rejects(service.loadProducts(), { code: 'INVALID_DATA' });
     enrichmentFetchMock.mock.mockImplementation(async () => ({
-      ok: true, json: async () => structuredClone(enrichmentRecords),
+      ok: true, json: async () => structuredClone(enrichmentFixture),
     }));
-    assert.equal((await service.loadProducts())[0].badge, 'Demo selection');
+    assert.equal((await service.loadProducts())[0].badge, 'Fixture badge');
     assert.equal(enrichmentFetchMock.mock.callCount(), 2);
   });
 });
@@ -585,7 +592,7 @@ test('API failures reject promptly while a shared enrichment read remains pendin
   fetchMock.mock.mockImplementation(async () => responseFor());
   const retry = service.loadProducts();
   assert.equal(enrichmentFetchMock.mock.callCount(), 1);
-  finish({ ok: true, json: async () => structuredClone(enrichmentRecords) });
+  finish({ ok: true, json: async () => structuredClone(enrichmentFixture) });
   assert.equal((await retry).length, 45);
   await loadEnrichment();
   assert.equal(fetchMock.mock.callCount(), 2);
@@ -765,6 +772,8 @@ test('API enriches only configured IDs before caching without changing canonical
   assert.equal(Object.isFrozen(products[0].highlights), true);
   assert.equal(Object.isFrozen(products[0].pdpContentProvenance), true);
   assert.notEqual(products[0].highlights, enrichment.dummyjson['1'].highlights);
+  assert.notEqual(products[0].pdpContentProvenance, enrichment.dummyjson['1'].pdpContentProvenance);
+  assert.throws(() => products[0].highlights.push('Mutation'), TypeError);
   assert.deepEqual(enrichment, originalConfiguration);
   assert.deepEqual(apiRecords, originalRecords);
   assert.equal(fetchMock.mock.callCount(), 1);
