@@ -103,6 +103,27 @@ export default function decorate(block) {
   let locationKey;
   let locationFailed = false;
 
+  function updateRegistration(sectionStatus) {
+    registration?.update(sectionStatus);
+  }
+
+  function reviewedErrors(result) {
+    return Object.fromEntries(Object.entries(result.errors).filter(([id]) => touched.has(id)));
+  }
+  function validate(focus = false) {
+    if (!schema || !handle || !connected) return null;
+    const snapshot = store.getState();
+    const inherited = billing && snapshot.checkoutDetails.billingSameAsDelivery;
+    const result = validateAddressDetails(inherited
+      ? snapshot.checkoutDetails.deliveryAddress : valuesFrom(snapshot), schema);
+    if (focus) schema.fields.forEach((field) => touched.add(field.id));
+    handle.update({ errors: inherited ? {} : reviewedErrors(result) });
+    if (focus && !result.valid && !inherited) {
+      Object.keys(result.errors).some((id) => handle.focusField(id));
+    }
+    return result;
+  }
+
   async function loadLocations() {
     locationGeneration += 1;
     const current = locationGeneration;
@@ -143,26 +164,6 @@ export default function decorate(block) {
     }
   }
 
-  function updateRegistration(sectionStatus) {
-    registration?.update(sectionStatus);
-  }
-
-  function reviewedErrors(result) {
-    return Object.fromEntries(Object.entries(result.errors).filter(([id]) => touched.has(id)));
-  }
-  function validate(focus = false) {
-    if (!schema || !handle || !connected) return null;
-    const snapshot = store.getState();
-    const inherited = billing && snapshot.checkoutDetails.billingSameAsDelivery;
-    const result = validateAddressDetails(inherited
-      ? snapshot.checkoutDetails.deliveryAddress : valuesFrom(snapshot), schema);
-    if (focus) schema.fields.forEach((field) => touched.add(field.id));
-    handle.update({ errors: inherited ? {} : reviewedErrors(result) });
-    if (focus && !result.valid && !inherited) {
-      Object.keys(result.errors).some((id) => handle.focusField(id));
-    }
-    return result;
-  }
   async function load() {
     generation += 1;
     locationGeneration += 1;
@@ -206,7 +207,8 @@ export default function decorate(block) {
         const selected = inherited ? snapshot.checkoutDetails.deliveryAddress : values;
         const selectedKey = JSON.stringify([selected.country, selected.state, inherited]);
         if (!connected || !block.isConnected
-          || (values === lastValues && inherited === lastSame && selectedKey === locationKey)) return;
+          || (values === lastValues && inherited === lastSame
+            && selectedKey === locationKey)) return;
         if (billing && inherited !== lastSame) touched.clear();
         lastValues = values;
         lastSame = inherited;

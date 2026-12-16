@@ -17,7 +17,7 @@ import { dialCountryOptions } from '../scripts/config/countries.js';
 import { addressOptionProviders } from '../scripts/config/address-geography.js';
 import { readCommerceRoute, buildCommerceUrl } from '../scripts/utils/product-navigation.js';
 import { PaymentServiceError } from '../scripts/services/payment-service.js';
-import { seedLocationOptions } from './fixtures/location-options.mjs';
+import { seedLocationOptions } from './fixtures/location-options.js';
 
 await seedLocationOptions();
 

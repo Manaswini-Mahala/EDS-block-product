@@ -17,7 +17,9 @@ const mandatory = Object.freeze({
   mobile: { type: 'tel', autocomplete: 'tel-national' },
 });
 const contactAutocomplete = { email: 'email', tel: 'tel-national' };
-const spans = { firstName: 6, lastName: 6, email: 6, dialCountry: 2, mobile: 4 };
+const spans = {
+  firstName: 6, lastName: 6, email: 6, dialCountry: 2, mobile: 4,
+};
 
 /** @param {FormSchema} source @returns {FormSchema} */
 export function prepareContactSchema(source) {
@@ -31,8 +33,12 @@ export function prepareContactSchema(source) {
     }
     const fields = schema.fields.flatMap((field) => (field.id === 'fullName'
       ? [
-        { ...field, id: 'firstName', label: 'First Name', placeholder: 'Enter first name', autocomplete: 'given-name' },
-        { ...field, id: 'lastName', label: 'Last Name', placeholder: 'Enter last name', autocomplete: 'family-name' },
+        {
+          ...field, id: 'firstName', label: 'First Name', placeholder: 'Enter first name', autocomplete: 'given-name',
+        },
+        {
+          ...field, id: 'lastName', label: 'Last Name', placeholder: 'Enter last name', autocomplete: 'family-name',
+        },
       ] : [field])).map((field, index) => ({ ...field, order: (index + 1) * 10 }));
     schema = normalizeConfiguration({ ...schema, fields });
   }
@@ -80,9 +86,11 @@ export function contactFullName(values) {
 export function validateContactDetails(values, schema) {
   const available = locationService.peekCountries();
   const generic = validateValues(schema, values, {
-    dialCountry: { options: available?.map((item) => ({
-      value: item.iso2, label: `${item.name} (${item.dialCode})`,
-    })) ?? [] },
+    dialCountry: {
+      options: available?.map((item) => ({
+        value: item.iso2, label: `${item.name} (${item.dialCode})`,
+      })) ?? [],
+    },
   });
   const errors = { ...generic.errors };
   ['firstName', 'lastName'].forEach((id) => {
@@ -95,7 +103,8 @@ export function validateContactDetails(values, schema) {
   });
   if (errors.dialCountry) errors.dialCountry = 'Choose a code.';
   const country = countries.find((item) => item.id === values.dialCountry);
-  if (values.dialCountry && (!country || !available?.some((item) => item.iso2 === values.dialCountry))) {
+  if (values.dialCountry
+    && (!country || !available?.some((item) => item.iso2 === values.dialCountry))) {
     errors.dialCountry = 'Choose a valid code.';
   }
   const { mobile } = values;

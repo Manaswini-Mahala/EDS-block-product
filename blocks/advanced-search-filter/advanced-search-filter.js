@@ -347,9 +347,8 @@ export default function decorate(block) {
   function buildDialogOptions(key) {
     const buckets = new Map(alphabet.map((letter) => [letter, []]));
     dialogInputs = groups[key].inputs.map((original) => {
-      const input = createOption(
-        key, original.value, groups[key].counts.get(original.value.toLowerCase()),
-      );
+      const count = groups[key].counts.get(original.value.toLowerCase());
+      const input = createOption(key, original.value, count);
       buckets.get(optionInitial(input.value)).push(input);
       return input;
     });

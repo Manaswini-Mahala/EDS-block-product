@@ -35,8 +35,7 @@ async function waitFor(condition, message = 'Timed out waiting for fixture') {
       if (condition()) resolve();
       else if (performance.now() > deadline) {
         reject(new Error(typeof message === 'function' ? message() : message));
-      }
-      else setTimeout(check, 0);
+      } else setTimeout(check, 0);
     }
     check();
   });
@@ -287,7 +286,7 @@ async function setup(products, options = {}) {
     let summary;
     if (shell) {
       document.body.append(fixtureRoot, node('footer'));
-      const fetch = window.fetch;
+      const { fetch } = window;
       window.fetch = (input, ...args) => {
         const path = new URL(input, window.location.href).pathname;
         if (path === '/nav.plain.html') {
@@ -304,8 +303,10 @@ async function setup(products, options = {}) {
       header = node('header');
       document.body.prepend(header);
       await import('../blocks/header/header.js');
-      await waitFor(() => header.querySelector('.nav-cart-count'),
-        'The EDS Header did not initialize');
+      await waitFor(
+        () => header.querySelector('.nav-cart-count'),
+        'The EDS Header did not initialize',
+      );
       const { default: decorateSummary } = await import('../blocks/order-summary/order-summary.js');
       summary = node('div');
       summary.className = 'order-summary';
@@ -313,7 +314,9 @@ async function setup(products, options = {}) {
       decorateSummary(summary);
     }
     await waitFor(() => store.getState().catalogueRefresh.status === 'ready');
-    return { cart, header, summary, errors };
+    return {
+      cart, header, summary, errors,
+    };
   }
   const block = options.noListing ? null : mount(options.currency);
   async function waitForPrices() {
@@ -423,7 +426,8 @@ const tests = [
     const win = result.frame.contentWindow;
     const doc = result.frame.contentDocument;
     const style = (element) => win.getComputedStyle(element);
-    for (const width of [320, 768, 1064, 1065, 1440]) {
+    await [320, 768, 1064, 1065, 1440].reduce(async (previous, width) => {
+      await previous;
       result.frame.style.width = `${width}px`;
       await waitFor(() => win.innerWidth === width);
       const cards = [...result.block.querySelectorAll('.product-listing-item')];
@@ -438,16 +442,20 @@ const tests = [
         assert(title.scrollHeight <= title.clientHeight + 1, 'Natural title is not clipped');
         const peers = cards.filter((peer) => Math.abs(peer.getBoundingClientRect().top
           - card.getBoundingClientRect().top) < 1);
-        for (const selector of [
+        [
           '.product-listing-price', '.product-listing-compare', '.product-listing-add',
-        ]) {
-          const positions = peers.map((peer) => peer.querySelector(selector).getBoundingClientRect().top);
-          assert(positions.every((top) => Math.abs(top - positions[0]) < 1),
-            `${width}px ${selector} remains aligned`);
-        }
+        ].forEach((selector) => {
+          const positions = peers.map((peer) => (
+            peer.querySelector(selector).getBoundingClientRect().top
+          ));
+          assert(
+            positions.every((top) => Math.abs(top - positions[0]) < 1),
+            `${width}px ${selector} remains aligned`,
+          );
+        });
       });
       assert(doc.documentElement.scrollWidth <= win.innerWidth, `${width}px overflow`);
-    }
+    }, Promise.resolve());
     result.block.querySelectorAll('.product-listing-views button')[1].click();
     equal(style(result.block.querySelector('.product-listing-name')).fontSize, '16px');
     equal(style(result.block.querySelector('.product-listing-price')).fontSize, '16px');
@@ -1478,13 +1486,17 @@ tests.push(
     const { cart, header, summary } = await result.mountCart({ shell: true });
     const requests = result.control.calls;
     const doc = cart.ownerDocument;
-    await waitFor(() => !cart.querySelector('.shopping-cart-line-total')
-      .textContent.includes('unavailable')
+    await waitFor(
+      () => !cart.querySelector('.shopping-cart-line-total')
+        .textContent.includes('unavailable')
       && summary.querySelector('.order-summary-subtotal').textContent !== '--',
-    'Cart and Order Summary prices did not become ready');
+      'Cart and Order Summary prices did not become ready',
+    );
     assert(!cart.querySelector('.shopping-cart-feedback'));
-    assert(cart.querySelector('.shopping-cart-status').hidden,
-      `Cart status: ${cart.querySelector('.shopping-cart-status').textContent}`);
+    assert(
+      cart.querySelector('.shopping-cart-status').hidden,
+      `Cart status: ${cart.querySelector('.shopping-cart-status').textContent}`,
+    );
     const originalTotal = summary.querySelector('.order-summary-total').textContent;
     const increase = cart.querySelector('.shopping-cart-increase');
     increase.click();
@@ -1496,10 +1508,14 @@ tests.push(
     assert(doc.querySelector('.toast-notification') === toast);
     equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 32.');
     equal(header.querySelector('.nav-cart-count').textContent, '32');
-    assert(cart.querySelector('.shopping-cart-line-total').textContent.includes('320'),
-      'Cart line total did not update immediately');
-    assert(summary.querySelector('.order-summary-subtotal').textContent.includes('320'),
-      'Order Summary subtotal did not update immediately');
+    assert(
+      cart.querySelector('.shopping-cart-line-total').textContent.includes('320'),
+      'Cart line total did not update immediately',
+    );
+    assert(
+      summary.querySelector('.order-summary-subtotal').textContent.includes('320'),
+      'Order Summary subtotal did not update immediately',
+    );
     assert(summary.querySelector('.order-summary-total').textContent !== originalTotal);
     cart.querySelector('.shopping-cart-decrease').click();
     equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 31.');
@@ -1530,14 +1546,20 @@ tests.push(
     const { cart, errors } = await result.mountCart();
     const doc = cart.ownerDocument;
     cart.querySelector('.shopping-cart-save').click();
-    await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'),
-      () => `Save toast: ${doc.querySelector('.toast-notification')?.outerHTML}; ${errors}`);
-    equal(doc.querySelector('.toast-notification p').textContent,
-      'Alpha Laptop has been saved for later.');
+    await waitFor(
+      () => doc.querySelector('.toast-notification:not([hidden])'),
+      () => `Save toast: ${doc.querySelector('.toast-notification')?.outerHTML}; ${errors}`,
+    );
+    equal(
+      doc.querySelector('.toast-notification p').textContent,
+      'Alpha Laptop has been saved for later.',
+    );
     cart.querySelector('.shopping-cart-restore').click();
     await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'));
-    equal(doc.querySelector('.toast-notification p').textContent,
-      'Alpha Laptop has been moved back to your cart.');
+    equal(
+      doc.querySelector('.toast-notification p').textContent,
+      'Alpha Laptop has been moved back to your cart.',
+    );
     cart.querySelector('.shopping-cart-remove').click();
     await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'));
     const removal = doc.querySelector('.toast-notification');
@@ -1547,11 +1569,15 @@ tests.push(
     assert(removal.querySelector('button').getBoundingClientRect().left
       > removal.querySelector('svg').getBoundingClientRect().right);
     result.block.querySelector('.product-listing-add').click();
-    await waitFor(() => doc.querySelector('.toast-notification-action'),
-      'PLP View Cart action did not appear');
+    await waitFor(
+      () => doc.querySelector('.toast-notification-action'),
+      'PLP View Cart action did not appear',
+    );
     equal(doc.querySelectorAll('.toast-notification').length, 1);
-    equal(doc.querySelector('.toast-notification-action').getAttribute('href'),
-      source === 'local' ? '/local/cart' : '/cart');
+    equal(
+      doc.querySelector('.toast-notification-action').getAttribute('href'),
+      source === 'local' ? '/local/cart' : '/cart',
+    );
     equal(doc.querySelector('.toast-notification-action').textContent, 'View Cart');
     const input = cart.querySelector('.shopping-cart-quantity');
     input.value = '2';
@@ -1570,11 +1596,15 @@ tests.push(
     const bounds = quantityToast.getBoundingClientRect();
     assert(bounds.left >= 0 && bounds.right <= doc.documentElement.clientWidth + 1);
     quantityToast.querySelector('button').click();
-    await waitFor(() => !doc.querySelector('.toast-notification'),
-      'Quantity toast did not dismiss manually');
+    await waitFor(
+      () => !doc.querySelector('.toast-notification'),
+      'Quantity toast did not dismiss manually',
+    );
     cart.querySelector('.shopping-cart-save').click();
-    await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'),
-      'Second Save for Later toast did not appear');
+    await waitFor(
+      () => doc.querySelector('.toast-notification:not([hidden])'),
+      'Second Save for Later toast did not appear',
+    );
     doc.querySelector('.toast-notification button').click();
     await waitFor(() => !doc.querySelector('.toast-notification'));
     const staleRestore = cart.querySelector('.shopping-cart-restore');

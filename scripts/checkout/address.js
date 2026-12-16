@@ -72,7 +72,8 @@ export function addressLocation(values) {
     state: stateName,
     city: city?.id === 'IN-KA-MYS' ? 'Mysore' : city?.name ?? String(values.city ?? ''),
     stateMatches: !state || state.countryId === values.country,
-    cityMatches: !city || (cityParent?.countryId === values.country && cityParent?.name === stateName),
+    cityMatches: !city
+      || (cityParent?.countryId === values.country && cityParent?.name === stateName),
   };
 }
 
@@ -126,6 +127,18 @@ export function resolveAddressRuntime(schema, values, failed = false) {
   const cityOptions = availableCities?.map((city) => ({
     value: city === selected.city ? String(values.city) : city, label: city,
   })) ?? savedOption(String(values.city ?? ''), selected.city);
+  let stateHelp = '';
+  if (selected.country) {
+    if (selected.state && availableStates && !validState) {
+      stateHelp = 'Previously selected state is unavailable. Choose another state.';
+    } else if (!availableStates?.length) stateHelp = pending;
+  }
+  let cityHelp = '';
+  if (selected.state) {
+    if (selected.city && availableCities && !availableCities.includes(selected.city)) {
+      cityHelp = 'Previously selected city is unavailable. Choose another city.';
+    } else if (!availableCities?.length) cityHelp = pending;
+  }
   return normalizeFieldRuntime(schema, {
     country: {
       options: availableCountries?.map((item) => ({ value: item.iso2, label: item.name }))
@@ -136,17 +149,12 @@ export function resolveAddressRuntime(schema, values, failed = false) {
     state: {
       options: stateOptions,
       disabled: !availableStates?.length,
-      help: !selected.country ? ''
-        : selected.state && availableStates && !validState ? 'Previously selected state is unavailable. Choose another state.'
-          : availableStates?.length ? '' : pending,
+      help: stateHelp,
     },
     city: {
       options: cityOptions,
       disabled: !availableCities?.length,
-      help: !selected.state ? ''
-        : selected.city && availableCities && !availableCities.includes(selected.city)
-          ? 'Previously selected city is unavailable. Choose another city.'
-          : availableCities?.length ? '' : pending,
+      help: cityHelp,
     },
   });
 }
@@ -159,7 +167,10 @@ export function applyAddressPatch(schema, previous, patch, verify = true) {
     throw new TypeError('Address updates must contain known field IDs.');
   }
   const next = { ...initializeValues(schema, { ...previous, ...patch }) };
-  if (next.country !== previous.country) { next.state = ''; next.city = ''; } else if (next.state !== previous.state) next.city = '';
+  if (next.country !== previous.country) {
+    next.state = '';
+    next.city = '';
+  } else if (next.state !== previous.state) next.city = '';
   assertAddressGeography(next, verify);
   return Object.freeze(next);
 }
@@ -177,11 +188,14 @@ export function validateAddressDetails(values, schema) {
     }
   });
   const selected = addressLocation(initialized);
-  if (selected.country && !locationService.peekCountries()?.some((item) => item.iso2 === selected.country)) {
+  if (selected.country
+    && !locationService.peekCountries()?.some((item) => item.iso2 === selected.country)) {
     errors.country = 'Choose a supported country after location options load.';
   }
   if (selected.state && (!selected.stateMatches
-    || !locationService.peekStates(selected.country)?.some((item) => item.name === selected.state))) {
+    || !locationService.peekStates(selected.country)?.some(
+      (item) => item.name === selected.state,
+    ))) {
     errors.state = 'Choose a verified state in the selected country.';
   }
   if (selected.city && (!selected.cityMatches

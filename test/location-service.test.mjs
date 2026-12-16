@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLocationService, LocationServiceError } from '../scripts/services/location-service.js';
-import { locationPayload, locationResponse } from './fixtures/location-options.mjs';
+import { locationPayload, locationResponse } from './fixtures/location-options.js';
 
 test('location metadata joins by ISO2, normalizes duplicates and reuses successful/concurrent lookups', async () => {
   const calls = [];

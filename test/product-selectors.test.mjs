@@ -14,6 +14,8 @@ const moduleSources = new Map(await Promise.all(
     new URL('../scripts/config/payment.js', import.meta.url),
     new URL('../scripts/selectors/payment-selectors.js', import.meta.url),
     new URL('../scripts/selectors/product-variant-selectors.js', import.meta.url),
+    new URL('../scripts/selectors/order-selectors.js', import.meta.url),
+    new URL('../scripts/services/location-service.js', import.meta.url),
     new URL('../scripts/services/checkout-draft-service.js', import.meta.url),
     new URL('../scripts/forms/schema.js', import.meta.url),
     new URL('../scripts/forms/validation.js', import.meta.url),

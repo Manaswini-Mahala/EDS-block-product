@@ -52,9 +52,13 @@ if (scenario.startsWith('upi') || scenario.startsWith('cod') || scenario.startsW
   currencyRateCache.loadRates = async () => {
     fixture.fxRequests += 1;
     return ['INR', 'EUR', 'GBP'].map((target) => ({
-      base: 'USD', target, rate: fixture.fxRate, provider: 'frankfurter',
+      base: 'USD',
+      target,
+      rate: fixture.fxRate,
+      provider: 'frankfurter',
       asOf: new Date().toISOString().slice(0, 10),
-      fetchedAt: Date.now(), expiresAt: Date.now() + 86400000,
+      fetchedAt: Date.now(),
+      expiresAt: Date.now() + 86400000,
     }));
   };
 }
@@ -93,10 +97,13 @@ function checkout(id = fixture.replaced ? 'fictional-successor' : 'fictional-che
   const historical = id === 'fictional-checkout';
   const completed = fixture.completed && fixture.completedCheckoutId === id;
   const latest = fixture.currentAttempt ?? (fixture.created ? attempt() : null);
+  let lifecycle = 'open';
+  if (completed) lifecycle = 'completed';
+  else if (historical && fixture.replaced) lifecycle = 'replaced';
   return {
     checkoutId: id,
-    lifecycle: completed ? 'completed' : historical && fixture.replaced ? 'replaced' : 'open',
-    version: completed ? 2 : historical && fixture.replaced ? 2 : 1,
+    lifecycle,
+    version: completed || (historical && fixture.replaced) ? 2 : 1,
     predecessorId: historical ? null : 'fictional-checkout',
     createdAt: 1,
     completedAt: completed ? fixture.completedAt : null,
@@ -121,9 +128,12 @@ function makeCompletedOrder(checkoutId) {
     source,
     completedAt: new Date(fixture.completedAt).toISOString(),
     lines: snapshot.cart.lines.map((line) => ({
-      productId: line.productId, name: line.product.name,
-      image: scenario.includes('partial') ? null : (line.product.image ?? null), quantity: line.quantity,
-      unitPrice: line.unitPrice, lineTotal: line.lineTotal,
+      productId: line.productId,
+      name: line.product.name,
+      image: scenario.includes('partial') ? null : (line.product.image ?? null),
+      quantity: line.quantity,
+      unitPrice: line.unitPrice,
+      lineTotal: line.lineTotal,
     })),
     canonicalTotals: snapshot.calculation.totals,
     displayedTotals: snapshot.display,
@@ -195,17 +205,20 @@ window.fetch = async (input, init = {}) => {
   if (url.pathname === '/data/product-enrichment.json') return json({ local: {}, dummyjson: {} });
   if (url.origin === 'http://localhost:3002') {
     if (init.body && /billing|Independent/.test(init.body)) throw new Error('Customer billing escaped.');
-    if (init.body && /4242 4242 4242 4242|TEST USER|\"cvv\"|\"expiry\"/.test(init.body)) {
+    if (init.body && /4242 4242 4242 4242|TEST USER|"cvv"|"expiry"/.test(init.body)) {
       throw new Error('Fictional Card fields escaped the browser.');
     }
     fixture.calls.push({ path: url.pathname, method: init.method, key: init.headers?.['Idempotency-Key'] });
     if (fixture.unavailable) throw new Error('Fictional backend unavailable');
     if (url.pathname === '/v1/session') {
+      let checkoutId = null;
+      if (!fixture.completed) {
+        checkoutId = fixture.replaced ? 'fictional-successor' : 'fictional-checkout';
+      }
       return json({
         token: 'b'.repeat(64),
         expiresAt: Date.now() + 100000,
-        checkoutId: fixture.completed ? null
-          : fixture.replaced ? 'fictional-successor' : 'fictional-checkout',
+        checkoutId,
         checkout: fixture.completed ? null : checkout(),
         singleUserLocalTest: true,
         attempts: [...(fixture.created ? [attempt()] : []),
@@ -225,18 +238,30 @@ window.fetch = async (input, init = {}) => {
       else if (card) fixture.cardCount += 1;
       else fixture.upiCount += 1;
       const id = crypto.randomUUID();
-      const outcome = cod ? (inputValue.cod.contactCheck === 'pass' ? 'success' : 'failure')
-        : card ? inputValue.card.outcome : inputValue.upi.outcome;
+      let outcome;
+      if (cod) outcome = inputValue.cod.contactCheck === 'pass' ? 'success' : 'failure';
+      else if (card) outcome = inputValue.card.outcome;
+      else outcome = inputValue.upi.outcome;
       const successful = outcome === 'success';
+      let localTimeoutReason = null;
+      if (outcome === 'timeout') {
+        localTimeoutReason = card ? 'MOCKAPI_SIMULATED_TIMEOUT' : 'UPI_SIMULATED_TIMEOUT';
+      }
       fixture.currentAttempt = {
-        ...attempt(), attemptId: id, kind: inputValue.kind,
-        quoteId: inputValue.quoteId, money: inputValue.expectedMoney,
+        ...attempt(),
+        attemptId: id,
+        kind: inputValue.kind,
+        quoteId: inputValue.quoteId,
+        money: inputValue.expectedMoney,
         status: { success: 'Successful', failure: 'Failed', timeout: 'Timed out' }[outcome],
-        provider: null, paymentVerified: false, providerOrderStatus: null,
-        paymentAuthorization: null, successfulAttemptId: successful ? id : null,
-        localTimeoutReason: outcome === 'timeout'
-          ? card ? 'MOCKAPI_SIMULATED_TIMEOUT' : 'UPI_SIMULATED_TIMEOUT' : null,
-        reconciliationRequired: false, retryAllowed: !successful,
+        provider: null,
+        paymentVerified: false,
+        providerOrderStatus: null,
+        paymentAuthorization: null,
+        successfulAttemptId: successful ? id : null,
+        localTimeoutReason,
+        reconciliationRequired: false,
+        retryAllowed: !successful,
       };
       if (fixture.loseResponse) throw new Error('Fictional lost local response');
       return json(fixture.currentAttempt);
@@ -263,7 +288,9 @@ window.fetch = async (input, init = {}) => {
           store.setCartQuantity(productId, 5);
         }
         sessionStorage.setItem('order-confirmation-fixture', JSON.stringify({
-          checkout: checkout(checkoutId), calls: fixture.calls, completeCount: fixture.completeCount,
+          checkout: checkout(checkoutId),
+          calls: fixture.calls,
+          completeCount: fixture.completeCount,
           commerceBeforeCompletion: localStorage.getItem(`product-discovery.commerce.v2.${source}`),
         }));
       }
@@ -347,9 +374,15 @@ async function run() {
   if (scenario === 'upi-blocked') { fixture.created = true; fixture.status = 'Timed out'; }
   if (scenario === 'cod-card-blocked') { fixture.created = true; fixture.status = 'Timed out'; }
   if (scenario === 'cod-upi-blocked') {
-    fixture.currentAttempt = { ...attempt(), kind: 'upi-simulated', status: 'Timed out',
+    fixture.currentAttempt = {
+      ...attempt(),
+      kind: 'upi-simulated',
+      status: 'Timed out',
       money: { currency: 'INR', fractionDigits: 2, minorUnits: 11800 },
-      provider: null, reconciliationRequired: true, retryAllowed: false };
+      provider: null,
+      reconciliationRequired: true,
+      retryAllowed: false,
+    };
   }
   if (scenario.startsWith('successor-')) {
     fixture.replaced = true;

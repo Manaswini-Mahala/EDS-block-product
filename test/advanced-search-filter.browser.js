@@ -1289,8 +1289,12 @@ tests.push(
     selectOption(group, 'out-of-stock');
     equal(listingIds(result.block), [three, two, five, one, four]);
     result.store.applyFilters({
-      searchQuery: 'portable', selectedCategories: ['Computers'], selectedBrands: ['Acme'],
-      minPrice: 1000, maxPrice: 1200, selectedAvailability: ['in-stock'],
+      searchQuery: 'portable',
+      selectedCategories: ['Computers'],
+      selectedBrands: ['Acme'],
+      minPrice: 1000,
+      maxPrice: 1200,
+      selectedAvailability: ['in-stock'],
     });
     equal(listingIds(result.block), [one]);
     equal(counts(), ['(3)', '(2)']);
@@ -1302,7 +1306,8 @@ tests.push(
   }],
   ['availability chips and mobile controls synchronize shared state', async (use) => {
     const result = await use({
-      pageSize: 1, config: { Layout: 'Sidebar' },
+      pageSize: 1,
+      config: { Layout: 'Sidebar' },
       records: records.map((product, index) => ({
         ...product, ...(index === 1 ? { availability: false } : {}),
       })),
@@ -1330,8 +1335,10 @@ tests.push(
       await resize(result, width);
       result.block.querySelector('.product-listing-filter-action').click();
       const dialog = result.filter.querySelector('.advanced-search-filter-dialog');
-      equal([...dialog.querySelectorAll('[data-group]')].map((button) => button.dataset.group),
-        ['category', 'brand', 'price', 'availability']);
+      equal(
+        [...dialog.querySelectorAll('[data-group]')].map((button) => button.dataset.group),
+        ['category', 'brand', 'price', 'availability'],
+      );
       dialog.querySelector('[data-group="availability"]').click();
       assert(choices.every((control) => control.getClientRects().length > 0));
       assert(choices.every((control) => (

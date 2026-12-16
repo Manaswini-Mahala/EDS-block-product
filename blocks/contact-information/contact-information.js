@@ -96,14 +96,18 @@ export default function decorate(block) {
   function updateCountries() {
     const values = store.getState().checkoutDetails.contact;
     const countries = locationService.peekCountries();
-    handle?.update({ runtime: {
-      dialCountry: {
-        options: countries?.map((country) => ({
-          value: country.iso2, label: `${country.name} (${country.dialCode})`,
-        })) ?? (values.dialCountry ? [{ value: String(values.dialCountry), label: String(values.dialCountry) }] : []),
-        disabled: !countries,
+    handle?.update({
+      runtime: {
+        dialCountry: {
+          options: countries?.map((country) => ({
+            value: country.iso2, label: `${country.name} (${country.dialCode})`,
+          })) ?? (values.dialCountry ? [{
+            value: String(values.dialCountry), label: String(values.dialCountry),
+          }] : []),
+          disabled: !countries,
+        },
       },
-    } });
+    });
     const selected = countries?.find((country) => country.iso2 === values.dialCountry);
     if (!dialDisplay) return;
     dialCode.textContent = selected?.dialCode ?? 'Code';
@@ -117,6 +121,18 @@ export default function decorate(block) {
       dialFallback.hidden = false;
       dialFlag.removeAttribute('src');
     }
+  }
+
+  function validate(focus = false) {
+    if (!schema || !handle || !connected) return null;
+    const result = validateContactDetails(store.getState().checkoutDetails.contact, schema);
+    const errors = Object.fromEntries(Object.entries(result.errors).filter(([id]) => (
+      focus || touched.has(id)
+    )));
+    if (focus) schema.fields.forEach((field) => touched.add(field.id));
+    handle.update({ errors });
+    if (focus && !result.valid) Object.keys(result.errors).some((id) => handle.focusField(id));
+    return result;
   }
 
   async function loadCountries() {
@@ -146,17 +162,6 @@ export default function decorate(block) {
     }
   }
 
-  function validate(focus = false) {
-    if (!schema || !handle || !connected) return null;
-    const result = validateContactDetails(store.getState().checkoutDetails.contact, schema);
-    const errors = Object.fromEntries(Object.entries(result.errors).filter(([id]) => (
-      focus || touched.has(id)
-    )));
-    if (focus) schema.fields.forEach((field) => touched.add(field.id));
-    handle.update({ errors });
-    if (focus && !result.valid) Object.keys(result.errors).some((id) => handle.focusField(id));
-    return result;
-  }
   function groupPhone() {
     const dial = form.querySelector('[data-field-id="dialCountry"]');
     const mobile = form.querySelector('[data-field-id="mobile"]');
@@ -225,7 +230,8 @@ export default function decorate(block) {
           || (lastValues === values && savedName === lastLegacyName)) return;
         lastValues = snapshot.checkoutDetails.contact;
         lastLegacyName = savedName;
-        legacyName.hidden = !savedName || !!(lastValues.firstName.trim() && lastValues.lastName.trim());
+        legacyName.hidden = !savedName
+          || !!(lastValues.firstName.trim() && lastValues.lastName.trim());
         legacyName.textContent = savedName
           ? `Previously entered name: ${savedName}. Please complete First Name and Last Name.` : '';
         handle.update({ values: lastValues });

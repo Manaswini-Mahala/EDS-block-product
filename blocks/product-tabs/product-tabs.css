@@ -132,10 +132,6 @@
   line-height: var(--ds-line-height-body);
 }
 
-.product-tabs .product-tabs-review .product-tabs-rating {
-  --ds-checkbox-size: var(--ds-space-4);
-}
-
 .product-tabs .product-tabs-review-form {
   --ds-color-border: color-mix(in srgb, var(--ds-color-muted) 65%, var(--ds-color-surface));
   --ds-color-commerce-muted: var(--ds-color-muted);
@@ -168,11 +164,6 @@
   min-height: calc(var(--ds-space-6) * 4);
 }
 
-.product-tabs .product-tabs-review-form > button {
-  justify-self: start;
-  margin-top: var(--ds-space-1);
-}
-
 .product-tabs .product-tabs-rating {
   display: flex;
   flex-wrap: wrap;
@@ -186,6 +177,10 @@
 
 .product-tabs .product-tabs-rating-stars {
   display: inline-flex;
+}
+
+.product-tabs .product-tabs-review .product-tabs-rating {
+  --ds-checkbox-size: var(--ds-space-4);
 }
 
 .product-tabs .product-tabs-star {
@@ -268,10 +263,6 @@
   }
 }
 
-.product-tabs .product-tabs-review-list .product-tabs-empty {
-  color: var(--ds-color-muted);
-}
-
 .product-tabs :is(button, input, textarea, [tabindex]):focus-visible {
   outline: var(--ds-focus-ring);
   outline-offset: var(--ds-focus-offset-compact);
@@ -325,6 +316,15 @@
 
 .product-tabs button {
   min-width: var(--product-control-height);
+}
+
+.product-tabs .product-tabs-review-list .product-tabs-empty {
+  color: var(--ds-color-muted);
+}
+
+.product-tabs .product-tabs-review-form > button {
+  justify-self: start;
+  margin-top: var(--ds-space-1);
 }
 
 @media (width < 480px) {

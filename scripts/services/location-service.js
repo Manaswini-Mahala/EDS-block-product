@@ -43,7 +43,10 @@ function sorted(values) {
     .map((value) => Object.freeze(value)));
 }
 
-/** @param {{fetchImpl?: typeof fetch, supportedCountries?: readonly string[], timeoutMs?: number}} [settings] */
+/**
+ * @param {{fetchImpl?: typeof fetch, supportedCountries?: readonly string[],
+ * timeoutMs?: number}} [settings]
+ */
 export function createLocationService({
   fetchImpl = (...args) => fetch(...args),
   supportedCountries = supportedCountryCodes,
@@ -55,7 +58,10 @@ export function createLocationService({
     || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
     throw new TypeError('Invalid location service configuration.');
   }
-  /** @typedef {{name: string, iso2: string, iso3: string, dialCode: string, flagUrl: string}} Country */
+  /**
+   * @typedef {{name: string, iso2: string, iso3: string,
+   * dialCode: string, flagUrl: string}} Country
+   */
   /** @typedef {{name: string, id: string, stateCode: string}} State */
   /** @type {readonly Readonly<Country>[] | undefined} */
   let countries;
@@ -162,7 +168,9 @@ export function createLocationService({
         if (url.protocol !== 'https:' || url.username || url.password) {
           throw new LocationServiceError('Invalid country flag URL.');
         }
-        return { name: name(code.name), iso2, iso3: flag.iso3, dialCode, flagUrl: url.href };
+        return {
+          name: name(code.name), iso2, iso3: flag.iso3, dialCode, flagUrl: url.href,
+        };
       });
       if (new Set(result.map((item) => item.name)).size !== result.length) {
         codesCache = undefined;
@@ -230,7 +238,9 @@ export function createLocationService({
   }
 
   return Object.freeze({
-    getCountries, getStates, getCities,
+    getCountries,
+    getStates,
+    getCities,
     peekCountries: () => countries,
     /** @param {unknown} country */
     peekStates: (country) => states.get(String(country)),

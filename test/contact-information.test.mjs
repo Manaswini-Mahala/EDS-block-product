@@ -8,7 +8,7 @@ import { dialCountryOptions } from '../scripts/config/countries.js';
 import {
   prepareContactSchema, validateContactDetails, contactFullName,
 } from '../scripts/checkout/contact.js';
-import { seedLocationOptions } from './fixtures/location-options.mjs';
+import { seedLocationOptions } from './fixtures/location-options.js';
 
 await seedLocationOptions();
 

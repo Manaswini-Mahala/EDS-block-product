@@ -2,7 +2,7 @@
 import decorateContact, { validateContactInformation } from '../blocks/contact-information/contact-information.js';
 import decorateAddress, { validateDeliveryAddress } from '../blocks/delivery-address/delivery-address.js';
 import * as store from '../scripts/state/app-state.js';
-import { locationPayload } from './fixtures/location-options.mjs';
+import { locationPayload } from './fixtures/location-options.js';
 import { validateCheckoutDetails } from '../scripts/checkout/validation.js';
 import { validateAddressDetails } from '../scripts/checkout/address.js';
 import createPaymentEntry from '../scripts/checkout/payment-entry.js';
@@ -64,33 +64,52 @@ function change(block, id, value) {
 async function run() {
   // Isolate customer draft storage inside this fixture document.
   const memory = new Map();
-  Object.defineProperty(window, 'sessionStorage', { configurable: true, value: {
-    getItem: (key) => memory.get(key) ?? null,
-    setItem: (key, value) => memory.set(key, value),
-    removeItem: (key) => memory.delete(key),
-  } });
+  Object.defineProperty(window, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: (key) => memory.get(key) ?? null,
+      setItem: (key, value) => memory.set(key, value),
+      removeItem: (key) => memory.delete(key),
+    },
+  });
   const saved = {
-    addressLine1: '12 Main Road', addressLine2: '', country: 'US',
-    state: 'US-CA', city: 'US-CA-SFO', postalCode: '94105',
+    addressLine1: '12 Main Road',
+    addressLine2: '',
+    country: 'US',
+    state: 'US-CA',
+    city: 'US-CA-SFO',
+    postalCode: '94105',
   };
   const now = Date.now();
   memory.set('product-discovery.checkout-draft.v3.dummyjson', JSON.stringify({
-    version: 3, source: 'dummyjson', checkoutId: null, createdAt: now, expiresAt: now + 1800000,
+    version: 3,
+    source: 'dummyjson',
+    checkoutId: null,
+    createdAt: now,
+    expiresAt: now + 1800000,
     contact: { fieldTypes: { fullName: 'text' }, values: { fullName: 'Unsplit Legacy Name' } },
-    billingAddress: null, billingSameAsDelivery: true,
-    deliveryAddress: { values: saved, fieldTypes: {
-      addressLine1: 'text', addressLine2: 'text', country: 'select',
-      state: 'select', city: 'select', postalCode: 'text',
-    } },
+    billingAddress: null,
+    billingSameAsDelivery: true,
+    deliveryAddress: {
+      values: saved,
+      fieldTypes: {
+        addressLine1: 'text',
+        addressLine2: 'text',
+        country: 'select',
+        state: 'select',
+        city: 'select',
+        postalCode: 'text',
+      },
+    },
   }));
-  const nativeFetch = globalThis.fetch;
+  const nativeFetch = window.fetch;
   let releaseUS;
   let releaseIN;
   let deferIN = false;
   let failCalifornia = true;
   const requests = [];
-  globalThis.fetch = async (input, options) => {
-    const url = new URL(String(input), location.href);
+  window.fetch = async (input, options) => {
+    const url = new URL(String(input), window.location.href);
     if (url.hostname !== 'countriesnow.space') return nativeFetch(input, options);
     requests.push(url.href);
     if (url.pathname.endsWith('/states/q') && url.searchParams.get('country') === 'United States') {
@@ -101,10 +120,13 @@ async function run() {
     }
     if (url.pathname.endsWith('/state/cities/q') && url.searchParams.get('state') === 'California') {
       if (failCalifornia) { failCalifornia = false; throw new Error('Expected location failure'); }
-      return Response.json({ error: false, data: [
-        'San Francisco', 'Los Angeles', 'Buffalo',
-        ...Array.from({ length: 1120 }, (_, index) => `City ${index}`),
-      ] });
+      return Response.json({
+        error: false,
+        data: [
+          'San Francisco', 'Los Angeles', 'Buffalo',
+          ...Array.from({ length: 1120 }, (_, index) => `City ${index}`),
+        ],
+      });
     }
     return Response.json({ error: false, data: locationPayload(url) });
   };
@@ -120,15 +142,19 @@ async function run() {
   assert(store.getState().checkoutDetails.deliveryAddress.city === saved.city, 'Draft city was discarded.');
   assert(control(delivery, 'state').disabled, 'Pending states must be disabled.');
   assert(!fixture.querySelector('.generic-form-error-summary'), 'Checkout summaries must be absent.');
-  assert(!fixture.querySelector(".generic-form-error:not([hidden])"), 'Untouched errors must be hidden.');
+  assert(!fixture.querySelector('.generic-form-error:not([hidden])'), 'Untouched errors must be hidden.');
   assert(control(contact, 'firstName').value === '' && control(contact, 'lastName').value === '', 'Legacy names must never be split.');
   assert(contact.querySelector('.contact-information-legacy-name').textContent.includes('Unsplit Legacy Name'), 'Legacy name must remain available for correction.');
   passed('Asynchronous draft restoration preserves saved IDs; untouched forms have no errors or summaries');
   assert(!validateDeliveryAddress(delivery).valid, 'Unverified mandatory geography must block validation.');
-  assert(control(delivery, 'state').getAttribute('aria-invalid') === 'false',
-    'Disabled pending fields must not show invalid state.');
-  assert(delivery.querySelector('[data-field-id="state"] .generic-form-error').hidden,
-    'Disabled pending fields must hide required errors without weakening eligibility.');
+  assert(
+    control(delivery, 'state').getAttribute('aria-invalid') === 'false',
+    'Disabled pending fields must not show invalid state.',
+  );
+  assert(
+    delivery.querySelector('[data-field-id="state"] .generic-form-error').hidden,
+    'Disabled pending fields must hide required errors without weakening eligibility.',
+  );
   releaseUS();
   await until(() => delivery.dataset.addressStatus === 'error');
   assert(store.getState().checkoutDetails.deliveryAddress.addressLine1 === saved.addressLine1, 'API failure lost address text.');
@@ -137,8 +163,10 @@ async function run() {
   await until(() => delivery.dataset.addressStatus === 'ready');
   assert(control(delivery, 'city').options.length === 1124, 'Large city list was truncated.');
   assert(validateDeliveryAddress(delivery).valid, 'Legacy geography did not validate after retry.');
-  assert(!validateAddressDetails({ ...saved, city: 'US-NY-BUF' }, store.getDeliveryAddressSchema()).valid,
-    'A legacy city ID from another state must not validate merely because its name exists.');
+  assert(
+    !validateAddressDetails({ ...saved, city: 'US-NY-BUF' }, store.getDeliveryAddressSchema()).valid,
+    'A legacy city ID from another state must not validate merely because its name exists.',
+  );
   passed('API failure/retry keeps address data; 1,123 cities and legacy selections validate');
 
   deferIN = true;
@@ -188,9 +216,11 @@ async function run() {
   assert(email.getAttribute('aria-invalid') === 'false', 'Untouched email must not show errors.');
   email.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
   assert(email.getAttribute('aria-invalid') === 'true', 'Blur must validate email.');
-  assert(getComputedStyle(email).borderTopColor
+  assert(
+    getComputedStyle(email).borderTopColor
     === getComputedStyle(contact.querySelector('[data-field-id="email"] .generic-form-error')).color,
-  'Invalid email must have the existing red error border.');
+    'Invalid email must have the existing red error border.',
+  );
   assert(email.getAttribute('aria-describedby')?.includes('-error'), 'Error must be associated with email.');
   change(contact, 'email', 'test@example.test');
   assert(email.getAttribute('aria-invalid') === 'false', 'Correction must clear error immediately.');
@@ -211,19 +241,28 @@ async function run() {
   assert(savedContact.fullName === 'Unsplit Legacy Name' && savedContact.firstName === 'Mary Jane'
     && savedContact.lastName === 'de la Cruz', 'Draft writes must preserve both new fields and original legacy name.');
   assert(store.associateOrderDraft('stage3_fixture'), 'Fixture draft association failed.');
-  assert(store.getConfirmedContactDetails('stage3_fixture').fullName === 'Mary Jane de la Cruz',
-    'Confirmation must derive a compatible name from new fields.');
+  assert(
+    store.getConfirmedContactDetails('stage3_fixture').fullName === 'Mary Jane de la Cruz',
+    'Confirmation must derive a compatible name from new fields.',
+  );
   contact.querySelector('.contact-information-dial-flag').dispatchEvent(new Event('error'));
   assert(contact.querySelector('.contact-information-dial-fallback').textContent === 'IN', 'Flag fallback must identify country.');
   passed('Blur/proceed validation, immediate correction, focus, phone rules and accessible flag fallback');
 
   const app = store.getState();
   const details = validateCheckoutDetails({
-    contactSchema: store.getContactSchema(), addressSchema: store.getDeliveryAddressSchema(),
-    billingSchema: store.getDeliveryAddressSchema('billing'), billingRequired: true,
-    contactValues: app.checkoutDetails.contact, addressValues: app.checkoutDetails.deliveryAddress,
-    billingValues: app.checkoutDetails.billingAddress, shippingMethodId: 'standard', couponStatus: 'none',
-    order: { reasons: [], merchandiseEligible: true, calculationValid: true, persistenceReady: true },
+    contactSchema: store.getContactSchema(),
+    addressSchema: store.getDeliveryAddressSchema(),
+    billingSchema: store.getDeliveryAddressSchema('billing'),
+    billingRequired: true,
+    contactValues: app.checkoutDetails.contact,
+    addressValues: app.checkoutDetails.deliveryAddress,
+    billingValues: app.checkoutDetails.billingAddress,
+    shippingMethodId: 'standard',
+    couponStatus: 'none',
+    order: {
+      reasons: [], merchandiseEligible: true, calculationValid: true, persistenceReady: true,
+    },
   });
   assert(details.valid, 'Checkout/Payment details eligibility changed.');
   passed('Combined Checkout/Payment validation and both postal rules');
@@ -232,14 +271,21 @@ async function run() {
   shipping.className = 'shipping-method';
   shipping.innerHTML = '<div><div>Heading</div><div>Shipping</div></div><div><div>Description</div><div>Delivery</div></div><div><div>Schema version</div><div>1</div></div><div><div>Methods</div><div><a href="/data/forms/shipping-presentation.json">Methods</a></div></div>';
   const entry = createPaymentEntry({
-    source: 'dummyjson', document,
+    source: 'dummyjson',
+    document,
     state: {
       initializeCheckoutDraft() {},
       initializeContactDetails() {},
       initializeDeliveryAddressDetails() {},
       releaseContactDetails() {},
       releaseDeliveryAddressDetails() {},
-      getState: () => ({ checkoutDetails: { deliveryAddress: { ...saved, country: 'IN', state: 'IN-MH', city: 'IN-MH-PNQ', postalCode: '411001' } } }),
+      getState: () => ({
+        checkoutDetails: {
+          deliveryAddress: {
+            ...saved, country: 'IN', state: 'IN-MH', city: 'IN-MH-PNQ', postalCode: '411001',
+          },
+        },
+      }),
     },
     fetchImpl: async () => new Response(`<html><head><meta name="custom-meta-key" content="product-source"><meta name="custom-meta-value" content="dummyjson"></head><body><main>${authored('contact-information').outerHTML}${authored('delivery-address', 'delivery').outerHTML}${shipping.outerHTML}</main></body></html>`),
     loadFields: async (url) => (url.includes('contact') ? store.getContactSchema() : store.getDeliveryAddressSchema()),
@@ -248,7 +294,9 @@ async function run() {
   await entry.load();
   assert(entry.getStatus() === 'ready', 'Payment headless schemas must load geography.');
   assert(requests.some((url) => url.includes('state=Maharashtra')), 'Payment entry skipped geography fetch.');
-  assert(validateAddressDetails({ ...saved, country: 'IN', state: 'IN-MH', city: 'IN-MH-PNQ', postalCode: '411001' }, store.getDeliveryAddressSchema()).valid, 'Recovered payment address must validate.');
+  assert(validateAddressDetails({
+    ...saved, country: 'IN', state: 'IN-MH', city: 'IN-MH-PNQ', postalCode: '411001',
+  }, store.getDeliveryAddressSchema()).valid, 'Recovered payment address must validate.');
   entry.dispose();
   passed('Headless Payment entry loads and verifies recovered geographical selections');
 
@@ -258,8 +306,11 @@ async function run() {
   const currencyService = createCurrencyService();
   const quote = await currencyService.getRate('USD', 'USD');
   const checkedApp = {
-    ...store.getState(), status: 'ready',
-    products: [{ id: 'fixture-item', name: 'Fixture item', price: 100, sourceCurrency: 'USD', stock: 10 }],
+    ...store.getState(),
+    status: 'ready',
+    products: [{
+      id: 'fixture-item', name: 'Fixture item', price: 100, sourceCurrency: 'USD', stock: 10,
+    }],
     cart: [{ productId: 'fixture-item', quantity: 1 }],
     catalogueRefresh: { status: 'ready' },
     commercePersistence: { readStatus: 'empty', writeStatus: 'idle' },
@@ -276,7 +327,9 @@ async function run() {
     subscribe(callback) { callback(); return () => {}; },
   };
   const lifecycle = {
-    head: document.head, body: fixture, location: { href: new URL('/checkout', location.href).href },
+    head: document.head,
+    body: fixture,
+    location: { href: new URL('/checkout', window.location.href).href },
     querySelectorAll: document.querySelectorAll.bind(document),
     querySelector: document.querySelector.bind(document),
     addEventListener: document.addEventListener.bind(document),
@@ -290,11 +343,14 @@ async function run() {
     },
   };
   const context = createOrderContext({
-    state: checkoutState, currencyService, lifecycle,
+    state: checkoutState,
+    currencyService,
+    lifecycle,
     route: readCommerceRoute('/checkout', { count: 1, value: 'dummyjson' }),
     pricing: {
       getSnapshot: () => ({
-        status: 'ready', quote,
+        status: 'ready',
+        quote,
         amounts: { 'fixture-item': currencyService.convertAmount(100, quote) },
       }),
       subscribe() { return () => {}; },
@@ -311,8 +367,10 @@ async function run() {
     ...checkedApp.checkoutDetails,
     contact: { ...checkedApp.checkoutDetails.contact, lastName: '' },
   };
-  assert(!await context.proceedToPayment() && destinations.length === 1,
-    'Missing last name must block Checkout-to-Payment navigation.');
+  assert(
+    !await context.proceedToPayment() && destinations.length === 1,
+    'Missing last name must block Checkout-to-Payment navigation.',
+  );
   registrations.forEach((registration) => registration.dispose());
   offContext();
   shipping.remove();
@@ -331,11 +389,15 @@ async function run() {
     const dialBox = control(contact, 'dialCountry').getBoundingClientRect();
     const mobileBox = control(contact, 'mobile').getBoundingClientRect();
     assert(Math.abs(dialBox.top - mobileBox.top) < 1, 'Phone controls must stay together.');
-    assert([last, emailBox, dialBox, mobileBox].every((box) => Math.abs(box.height - first.height) < 1),
-      `Control heights must match at ${width}px.`);
+    assert(
+      [last, emailBox, dialBox, mobileBox].every((box) => Math.abs(box.height - first.height) < 1),
+      `Control heights must match at ${width}px.`,
+    );
     if (width >= 768) {
-      assert(Math.abs(first.top - last.top) < 1 && Math.abs(first.width - last.width) < 1,
-        `Names must share equal columns at ${width}px.`);
+      assert(
+        Math.abs(first.top - last.top) < 1 && Math.abs(first.width - last.width) < 1,
+        `Names must share equal columns at ${width}px.`,
+      );
       assert(Math.abs(emailBox.top - mobileBox.top) < 1, 'Email and phone must share a row.');
       assert(Math.abs(emailBox.width - (mobileBox.right - dialBox.left)) < 1, 'Email and phone group widths must match.');
     } else assert(last.top > first.top && emailBox.top > last.top, 'Small-screen fields must stack.');
@@ -343,21 +405,25 @@ async function run() {
     change(contact, 'dialCountry', '');
     assert(Math.abs(dialError.getBoundingClientRect().left - dialBox.left) < 1, 'Country error must align with selector.');
     assert(Math.abs(mobileError.getBoundingClientRect().left - mobileBox.left) < 1, 'Mobile error must align with input.');
-    assert(mobileError.getBoundingClientRect().top - control(contact, 'mobile').getBoundingClientRect().bottom <= 6,
-      'Phone errors must be close to their corresponding controls.');
+    assert(
+      mobileError.getBoundingClientRect().top - control(contact, 'mobile').getBoundingClientRect().bottom <= 6,
+      'Phone errors must be close to their corresponding controls.',
+    );
     change(contact, 'dialCountry', 'IN');
     change(contact, 'mobile', '9876543210');
     for (const block of [delivery, billing]) {
       const postal = control(block, 'postalCode');
-      const value = postal.value;
+      const { value } = postal;
       change(block, 'postalCode', 'invalid');
       validateDeliveryAddress(block);
       const error = block.querySelector('[data-field-id="postalCode"] .generic-form-error');
       const inputBox = postal.getBoundingClientRect();
       const errorBox = error.getBoundingClientRect();
-      assert(!error.hidden && Math.abs(errorBox.left - inputBox.left) < 1
+      assert(
+        !error.hidden && Math.abs(errorBox.left - inputBox.left) < 1
         && errorBox.top - inputBox.bottom >= 3.9 && errorBox.top - inputBox.bottom <= 6.1,
-      `Delivery and Billing errors must appear immediately below their corresponding control: ${errorBox.top - inputBox.bottom}px at ${width}px.`);
+        `Delivery and Billing errors must appear immediately below their corresponding control: ${errorBox.top - inputBox.bottom}px at ${width}px.`,
+      );
       change(block, 'postalCode', value);
       assert(error.hidden, 'Correcting a postal code must clear its error immediately.');
     }
@@ -365,7 +431,7 @@ async function run() {
   assert(!fixture.textContent.includes('Select a country first.')
     && !fixture.textContent.includes('Select a state first.'), 'Prerequisite instructional messages must not return.');
   passed('Desktop/tablet/mobile: equal rows, consistent heights, separate aligned phone errors, no overflow');
-  globalThis.fetch = nativeFetch;
+  window.fetch = nativeFetch;
   results.textContent += '\nFocused checks complete.';
 }
 

@@ -199,7 +199,8 @@ export default function decorate(block) {
     ));
     acknowledge.addEventListener('click', () => run(
       () => store.acknowledgeCartPriceChange(id, entry.current.currentPriceMinor, variantId),
-      null, input,
+      null,
+      input,
     ));
     function updateQuantity(value) {
       if (!connected || !block.isConnected) return;

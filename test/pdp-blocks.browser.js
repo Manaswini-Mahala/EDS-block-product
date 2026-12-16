@@ -448,11 +448,15 @@ async function run() {
           ? win.document.querySelector('.product-detail-heading-wrapper')?.contains(title)
           : fixture.information.contains(title)));
         const titleHost = win.document.querySelector('.product-detail-heading-wrapper');
-        assert(win.document.querySelectorAll('.product-information-name').length === 1,
-          'Responsive transitions retain exactly one title');
+        assert(
+          win.document.querySelectorAll('.product-information-name').length === 1,
+          'Responsive transitions retain exactly one title',
+        );
         if (width < 900) {
-          assert(titleHost?.contains(title) && titleHost.nextElementSibling.contains(fixture.gallery),
-            'Full-width gallery follows the title in DOM reading order');
+          assert(
+            titleHost?.contains(title) && titleHost.nextElementSibling.contains(fixture.gallery),
+            'Full-width gallery follows the title in DOM reading order',
+          );
         } else {
           assert(!titleHost && fixture.information.contains(title), 'Desktop restores title ownership');
         }
@@ -466,9 +470,11 @@ async function run() {
           assert(style(star).backgroundColor === 'rgb(133, 0, 223)');
           assert(style(node).fontWeight === '500' && style(node).gap === '4px');
           assert(star.getAttribute('aria-hidden') === 'true' && star.textContent === '');
-          assert(Math.abs(parseFloat(style(star).width) - 14) < 0.1
+          assert(
+            Math.abs(parseFloat(style(star).width) - 14) < 0.1
             && style(star).flexShrink === '0',
-          `${node.className}: star ${style(star).width}, shrink ${style(star).flexShrink}`);
+            `${node.className}: star ${style(star).width}, shrink ${style(star).flexShrink}`,
+          );
           assert(style(node).alignItems === 'center');
           ratio(node, 1.4);
         }
@@ -496,25 +502,33 @@ async function run() {
           const priceTops = cards.slice(0, 2).map(
             (card) => card.querySelector('.related-products-price').getBoundingClientRect().top,
           );
-          assert(Math.abs(ratingTops[0] - ratingTops[1]) < 1,
-            'Wrapped titles preserve rating alignment');
-          assert(Math.abs(priceTops[0] - priceTops[1]) < 1,
-            'Wrapped titles preserve price alignment');
+          assert(
+            Math.abs(ratingTops[0] - ratingTops[1]) < 1,
+            'Wrapped titles preserve rating alignment',
+          );
+          assert(
+            Math.abs(priceTops[0] - priceTops[1]) < 1,
+            'Wrapped titles preserve price alignment',
+          );
         }
         for (const [control, minimum] of [
           [controls.input, 44], [controls.add, 48], [controls.wishlist, 48],
         ]) {
-          assert(parseFloat(style(control).minHeight) >= minimum
+          assert(
+            parseFloat(style(control).minHeight) >= minimum
             && control.getBoundingClientRect().height + 0.1 >= minimum,
-          `${width}px ${control.className}: minimum ${style(control).minHeight}, height ${control.getBoundingClientRect().height}`);
+            `${width}px ${control.className}: minimum ${style(control).minHeight}, height ${control.getBoundingClientRect().height}`,
+          );
         }
         assert(win.document.documentElement.scrollWidth <= win.innerWidth, `${width}px overflow`);
       }
       const tabs = [...fixture.tabs.querySelectorAll('[role="tab"]')];
       tabs[0].dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-      assert(tabs[0].getAttribute('aria-selected') === 'true'
+      assert(
+        tabs[0].getAttribute('aria-selected') === 'true'
         && tabs[1].tabIndex === 0 && win.document.activeElement === tabs[1],
-      'Arrow keys move focus without changing the existing manual tab activation');
+        'Arrow keys move focus without changing the existing manual tab activation',
+      );
       tabs[1].click();
       assert(tabs[1].getAttribute('aria-selected') === 'true');
       fixture.information.querySelector('.product-information-write-review').click();
@@ -523,11 +537,15 @@ async function run() {
       assert(style(review).color === 'rgb(133, 0, 223)');
       ratio(review, 1.4);
       const fraction = review.querySelectorAll('.product-tabs-star-fill')[3];
-      assert(review.lastElementChild.textContent === '3.53'
+      assert(
+        review.lastElementChild.textContent === '3.53'
         && review.getAttribute('aria-label') === 'Product rating: 3.53 out of 5',
-      'Summary shows only the numeric value while retaining its complete accessible description');
-      assert(Math.abs(parseFloat(fraction.style.width) - 53) < 0.01,
-        'Fractional star fill preserved');
+        'Summary shows only the numeric value while retaining its complete accessible description',
+      );
+      assert(
+        Math.abs(parseFloat(fraction.style.width) - 53) < 0.01,
+        'Fractional star fill preserved',
+      );
       const radios = [...fixture.tabs.querySelectorAll('[name="rating"]')];
       assert(radios.every((radio) => radio.getBoundingClientRect().width + 0.1 >= 44
         && radio.getBoundingClientRect().height + 0.1 >= 44), 'Rating targets remain 44px');
@@ -535,11 +553,15 @@ async function run() {
         radios[value - 1].click();
         radios.forEach((radio, index) => {
           const option = radio.parentElement;
-          assert(style(option.querySelector('svg')).fill === (index < value ? 'rgb(133, 0, 223)' : 'none'),
-            `${value} stars uses only cumulative purple fills`);
-          assert(style(option).backgroundColor === 'rgba(0, 0, 0, 0)'
+          assert(
+            style(option.querySelector('svg')).fill === (index < value ? 'rgb(133, 0, 223)' : 'none'),
+            `${value} stars uses only cumulative purple fills`,
+          );
+          assert(
+            style(option).backgroundColor === 'rgba(0, 0, 0, 0)'
             && style(option).boxShadow === 'none' && style(option).borderBottomStyle === 'none',
-          'Rating options have no background, underline or inset decoration');
+            'Rating options have no background, underline or inset decoration',
+          );
         });
       }
       assert(radios[3].checked && style(radios[3].parentElement).color === 'rgb(133, 0, 223)');
@@ -550,11 +572,13 @@ async function run() {
       const summaryHeading = fixture.tabs.querySelector('.product-tabs-review-summary > :first-child');
       const formHeading = reviewForm.firstElementChild;
       const ratingField = reviewForm.querySelector('fieldset');
-      assert(formHeading.nextElementSibling === ratingField
+      assert(
+        formHeading.nextElementSibling === ratingField
         && ratingField.nextElementSibling === reviewer.parentElement
         && reviewer.parentElement.nextElementSibling === reviewText.parentElement
         && reviewText.parentElement.nextElementSibling === submitReview,
-      'DOM and keyboard order is heading, rating, name, review, submit');
+        'DOM and keyboard order is heading, rating, name, review, submit',
+      );
       assert(!reviewForm.classList.contains('ds-panel'));
       assert(reviewer.placeholder === 'Enter your name'
         && reviewText.placeholder === 'Share your experience with this product');
@@ -578,23 +602,31 @@ async function run() {
         assert(style(reviewForm).rowGap === '12px');
         assert(style(fixture.tabs.querySelector('.product-tabs-review-summary')).paddingBottom === '8px');
         const firstTarget = radios[0].parentElement.getBoundingClientRect();
-        assert(Math.abs(firstTarget.left - reviewForm.getBoundingClientRect().left) < 1,
-          'Rating control aligns with the form content edge');
+        assert(
+          Math.abs(firstTarget.left - reviewForm.getBoundingClientRect().left) < 1,
+          'Rating control aligns with the form content edge',
+        );
         radios.forEach((radio, index) => {
           const target = radio.parentElement.getBoundingClientRect();
           const icon = radio.parentElement.querySelector('svg').getBoundingClientRect();
-          assert(Math.abs(icon.left + icon.width / 2 - target.left - target.width / 2) < 0.1
+          assert(
+            Math.abs(icon.left + icon.width / 2 - target.left - target.width / 2) < 0.1
             && Math.abs(icon.top + icon.height / 2 - target.top - target.height / 2) < 0.1,
-          'Stars are centred within their targets');
-          assert(Math.abs(target.left - firstTarget.left - index * 44) < 1,
-            'Rating targets are evenly spaced without extra gaps');
+            'Stars are centred within their targets',
+          );
+          assert(
+            Math.abs(target.left - firstTarget.left - index * 44) < 1,
+            'Rating targets are evenly spaced without extra gaps',
+          );
         });
         for (const label of [...reviewForm.querySelectorAll('label.ds-label'), ratingField.querySelector('legend')]) {
           assert(label.classList.contains('ds-visually-hidden') && !label.hidden
             && style(label).display !== 'none' && style(label).visibility === 'visible');
           const bounds = label.getBoundingClientRect();
-          assert(bounds.width <= 1.1 && bounds.height <= 1.1,
-            'Labels remain accessible without visible form rows');
+          assert(
+            bounds.width <= 1.1 && bounds.height <= 1.1,
+            'Labels remain accessible without visible form rows',
+          );
         }
         for (const field of [reviewer, reviewText]) {
           assert(field.classList.contains('ds-control'));
@@ -637,8 +669,10 @@ async function run() {
       const submittedReview = 'A useful product for everyday work. '.repeat(30).trim();
       reviewText.value = submittedReview;
       reviewForm.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
-      assert(fixture.tabs.querySelector('[data-local-review]')?.textContent.includes(submittedReview),
-      'Review submission preserved in isolated storage');
+      assert(
+        fixture.tabs.querySelector('[data-local-review]')?.textContent.includes(submittedReview),
+        'Review submission preserved in isolated storage',
+      );
       reviewer.value = 'Another reviewer';
       reviewText.value = 'A second review.';
       radios[1].click();
@@ -651,36 +685,48 @@ async function run() {
         win.frameElement.style.width = `${width}px`;
         await waitFor(() => win.innerWidth === width);
         const author = longReview.querySelector('.product-tabs-review-author');
-        const description = longReview.querySelector('.product-tabs-review-description');
+        const reviewDescription = longReview.querySelector('.product-tabs-review-description');
         const submittedRating = longReview.querySelector('.product-tabs-rating');
         const stars = submittedRating.querySelector('.product-tabs-star');
         assert(style(author).fontSize === '14px' && style(author).fontWeight === '500'
           && style(author.querySelector('strong')).fontWeight === '500');
         assert(style(author).color === style(fixture.tabs.querySelector('.product-tabs-details')).color);
-        assert(style(description).fontSize === '14px' && style(description).fontWeight === '400'
-          && style(description).color === 'rgb(80, 80, 80)');
-        ratio(description, 1.5);
+        assert(style(reviewDescription).fontSize === '14px'
+          && style(reviewDescription).fontWeight === '400'
+          && style(reviewDescription).color === 'rgb(80, 80, 80)');
+        ratio(reviewDescription, 1.5);
         assert(style(submittedRating).color === 'rgb(133, 0, 223)');
-        assert(submittedRating.children.length === 1 && submittedRating.textContent === ''
+        assert(
+          submittedRating.children.length === 1 && submittedRating.textContent === ''
           && submittedRating.querySelectorAll('.product-tabs-star').length === 5,
-        'Individual reviews render only five stars without a numeric text node');
-        assert(submittedRating.getAttribute('role') === 'img'
+          'Individual reviews render only five stars without a numeric text node',
+        );
+        assert(
+          submittedRating.getAttribute('role') === 'img'
           && submittedRating.getAttribute('aria-label') === 'Rating: 4 out of 5'
           && submittedRating.firstElementChild.getAttribute('aria-hidden') === 'true',
-        'Individual rating value remains available once to assistive technology');
-        assert(Math.abs(parseFloat(style(stars).width) - 16) < 0.1
+          'Individual rating value remains available once to assistive technology',
+        );
+        assert(
+          Math.abs(parseFloat(style(stars).width) - 16) < 0.1
           && Math.abs(parseFloat(style(stars).height) - 16) < 0.1,
-        `Submitted stars: ${style(stars).width} by ${style(stars).height}`);
+          `Submitted stars: ${style(stars).width} by ${style(stars).height}`,
+        );
         assert(Math.abs(submittedRating.getBoundingClientRect().top
           - author.getBoundingClientRect().bottom - 4) < 1);
-        assert(Math.abs(description.getBoundingClientRect().top
+        assert(Math.abs(reviewDescription.getBoundingClientRect().top
           - submittedRating.getBoundingClientRect().bottom - 8) < 1);
-        assert(author.scrollWidth <= author.clientWidth && description.scrollWidth <= description.clientWidth,
-          'Long reviewer names and descriptions wrap');
+        assert(
+          author.scrollWidth <= author.clientWidth
+          && reviewDescription.scrollWidth <= reviewDescription.clientWidth,
+          'Long reviewer names and descriptions wrap',
+        );
         for (const separator of [reviewList, submitted[1]]) {
           const border = parseFloat(style(separator).borderTopWidth);
-          assert(border > 0 && border <= 1.1 && style(separator).borderTopStyle === 'solid',
-            `Subtle review divider: ${style(separator).borderTopWidth}`);
+          assert(
+            border > 0 && border <= 1.1 && style(separator).borderTopStyle === 'solid',
+            `Subtle review divider: ${style(separator).borderTopWidth}`,
+          );
           const channels = style(separator).borderTopColor.match(/[\d.]+/g).map(Number);
           assert(Math.abs(channels[0] - channels[1]) < 0.001
             && Math.abs(channels[1] - channels[2]) < 0.001, 'Review separators are neutral');
@@ -689,8 +735,10 @@ async function run() {
         const viewport = fixture.tabs.querySelector('.product-tabs-viewport');
         viewport.scrollTop = viewport.scrollHeight;
         const lastReview = reviewList.lastElementChild.getBoundingClientRect();
-        assert(lastReview.bottom <= viewport.getBoundingClientRect().bottom + 1,
-          'The last submitted review is reachable within the scrolling panel');
+        assert(
+          lastReview.bottom <= viewport.getBoundingClientRect().bottom + 1,
+          'The last submitted review is reachable within the scrolling panel',
+        );
       }
       const expand = fixture.gallery.querySelector('.product-image-gallery-expand');
       await waitFor(() => !expand.disabled);
@@ -705,8 +753,10 @@ async function run() {
       assert(!dialog.open && win.document.activeElement === expand);
       const variant = fixture.information.querySelectorAll('.product-information-variant-radio')[1];
       assert(!fixture.information.querySelector('.product-information-variant-price'));
-      assert(variant.parentElement.getBoundingClientRect().height + 0.1 >= 44,
-        'Native radio labels retain 44px interactive targets');
+      assert(
+        variant.parentElement.getBoundingClientRect().height + 0.1 >= 44,
+        'Native radio labels retain 44px interactive targets',
+      );
       variant.click();
       const productDescription = fixture.information.querySelector('.product-information-description');
       await waitFor(() => productDescription.textContent.startsWith('16 GB'));
@@ -724,8 +774,10 @@ async function run() {
         && labels.some((node) => node.textContent === 'SKU'));
       controls.content.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
       const [line] = fixture.store.getState().cart;
-      assert(line.variantId === 'stage3-16gb' && line.quantity === 1,
-        'Add to Cart preserves selected variant identity');
+      assert(
+        line.variantId === 'stage3-16gb' && line.quantity === 1,
+        'Add to Cart preserves selected variant identity',
+      );
       const strip = fixture.gallery.querySelector('.product-image-gallery-thumbnails');
       assert(!fixture.gallery.querySelector('.product-image-gallery-thumbnail-rail'));
       assert(style(strip).overflowY === 'auto' && strip.scrollHeight > strip.clientHeight);
@@ -767,8 +819,11 @@ async function run() {
       layout: true,
       blocks: ['product-image-gallery', 'product-information', 'product-actions'],
       products: [sample(source, {
-        name: 'Lemon', category: 'groceries', description: 'Fresh lemons for cooking.',
-        rating: 3.53, images: ['/icons/search.svg', '/icons/search.svg?second'],
+        name: 'Lemon',
+        category: 'groceries',
+        description: 'Fresh lemons for cooking.',
+        rating: 3.53,
+        images: ['/icons/search.svg', '/icons/search.svg?second'],
       })],
     }, async (fixture, win) => {
       await priced(fixture);
@@ -777,10 +832,14 @@ async function run() {
         win.frameElement.style.width = `${width}px`;
         await waitFor(() => win.innerWidth === width);
         const strip = fixture.gallery.querySelector('.product-image-gallery-thumbnails');
-        assert(!fixture.gallery.querySelector('.product-image-gallery-thumbnail-rail'),
-          'No redundant thumbnail navigation');
-        assert(strip.scrollHeight <= strip.clientHeight && strip.scrollWidth <= strip.clientWidth,
-          'Fitting thumbnails do not need a scrollbar');
+        assert(
+          !fixture.gallery.querySelector('.product-image-gallery-thumbnail-rail'),
+          'No redundant thumbnail navigation',
+        );
+        assert(
+          strip.scrollHeight <= strip.clientHeight && strip.scrollWidth <= strip.clientWidth,
+          'Fitting thumbnails do not need a scrollbar',
+        );
         const article = fixture.information.querySelector('article');
         assert(win.getComputedStyle(article).rowGap === '8px');
         const ratingRow = fixture.information.querySelector('.product-information-rating-row');

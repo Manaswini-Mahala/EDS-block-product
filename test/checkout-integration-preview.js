@@ -2,7 +2,6 @@ import decorateContact from '../blocks/contact-information/contact-information.j
 import decorateAddress from '../blocks/delivery-address/delivery-address.js';
 import decorateShipping from '../blocks/shipping-method/shipping-method.js';
 import decorateSummary from '../blocks/order-summary/order-summary.js';
-import getOrderContext from '../scripts/utils/order-context.js';
 import { getDiscoveryPricing } from '../scripts/utils/product-discovery-context.js';
 import * as store from '../scripts/state/app-state.js';
 
@@ -51,7 +50,6 @@ function mount() {
     decorateShipping(shipping); decorateSummary(summary);
   });
 }
-window.addEventListener('pagehide', (event) => { if (!event.persisted) offValidation?.(); });
 document.getElementById('add-product').addEventListener('click', () => {
   const product = store.getState().products.find((item) => item.availability !== false
     && (item.stock === undefined || item.stock > 0));

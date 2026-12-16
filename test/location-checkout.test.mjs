@@ -7,7 +7,7 @@ import { addressOptionProviders } from '../scripts/config/address-geography.js';
 import {
   prepareAddressSchema, validateAddressDetails, loadAddressLocations, resolveAddressRuntime,
 } from '../scripts/checkout/address.js';
-import { locationResponse } from './fixtures/location-options.mjs';
+import { locationResponse } from './fixtures/location-options.js';
 
 const fields = JSON.parse(await readFile(new URL('./fixtures/forms-da-address.json', import.meta.url)));
 const schema = prepareAddressSchema(normalizeConfigurationDocuments(fields, undefined, 1, addressOptionProviders));

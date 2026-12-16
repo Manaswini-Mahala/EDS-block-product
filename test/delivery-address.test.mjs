@@ -7,7 +7,7 @@ import { addressOptionProviders } from '../scripts/config/address-geography.js';
 import {
   prepareAddressSchema, resolveAddressRuntime, applyAddressPatch, validateAddressDetails,
 } from '../scripts/checkout/address.js';
-import { seedLocationOptions } from './fixtures/location-options.mjs';
+import { seedLocationOptions } from './fixtures/location-options.js';
 
 await seedLocationOptions();
 

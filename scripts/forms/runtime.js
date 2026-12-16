@@ -22,8 +22,10 @@ export default function normalizeFieldRuntime(schema, input = {}) {
         throw new TypeError('Runtime options require a choice field and an array.');
       }
       result.options = entry.options.length
-        ? normalizeOptionSets({ runtime: entry.options },
-          field.type === 'select' && ['state', 'city'].includes(field.id) ? locationOptionLimit : 200).runtime
+        ? normalizeOptionSets(
+          { runtime: entry.options },
+          field.type === 'select' && ['state', 'city'].includes(field.id) ? locationOptionLimit : 200,
+        ).runtime
         : Object.freeze([]);
     }
     return [id, Object.freeze(result)];

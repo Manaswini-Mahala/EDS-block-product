@@ -7,7 +7,7 @@ import { prepareAddressSchema } from '../scripts/checkout/address.js';
 import { normalizeConfigurationDocuments } from '../scripts/forms/loader.js';
 import { dialCountryOptions } from '../scripts/config/countries.js';
 import { addressOptionProviders } from '../scripts/config/address-geography.js';
-import { seedLocationOptions } from './fixtures/location-options.mjs';
+import { seedLocationOptions } from './fixtures/location-options.js';
 
 await seedLocationOptions();
 
