@@ -1,0 +1,92 @@
+.forms-preview {
+  margin: 0;
+  background: var(--ds-color-background);
+  color: var(--ds-color-text);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-product);
+  line-height: var(--ds-line-height-body);
+}
+
+.forms-preview .forms-preview-header {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  border-bottom: 1px solid var(--ds-color-divider);
+  padding: var(--ds-space-6) var(--ds-gutter-mobile);
+}
+
+.forms-preview h1 {
+  margin: 0;
+  font-size: var(--ds-font-size-pdp-title);
+  line-height: var(--ds-line-height-heading);
+}
+
+.forms-preview .forms-preview-badge {
+  margin-inline-start: auto;
+  color: var(--ds-color-muted);
+  font-size: var(--ds-font-size-caption);
+}
+
+.forms-preview .forms-preview-main {
+  display: grid;
+  gap: var(--ds-space-10);
+  box-sizing: border-box;
+  max-width: var(--ds-container-content);
+  margin: 0 auto;
+  padding: var(--ds-space-8) var(--ds-gutter-mobile);
+}
+
+.forms-preview h2 {
+  margin: 0 0 var(--ds-space-6);
+  font-family: var(--ds-font-family-heading);
+  font-size: var(--ds-font-size-heading-m);
+  line-height: var(--ds-line-height-heading);
+}
+
+.forms-preview .forms-preview-example {
+  min-width: 0;
+}
+
+.forms-preview .forms-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-3);
+  margin-top: var(--ds-space-8);
+}
+
+.forms-preview .forms-preview-status {
+  min-height: 2em;
+  margin-top: var(--ds-space-3);
+  color: var(--ds-color-muted);
+}
+
+.forms-preview [hidden] {
+  display: none;
+}
+
+.forms-preview .forms-preview-tests {
+  padding: var(--ds-space-6);
+  border-top: 1px solid var(--ds-color-divider);
+}
+
+@media (width >= 1000px) {
+  .forms-preview .forms-preview-main {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+
+  .forms-preview .forms-preview-example + .forms-preview-example {
+    border-inline-start: 1px solid var(--ds-color-divider);
+    padding-inline-start: var(--ds-space-8);
+  }
+}
+
+@media (width < 600px) {
+  .forms-preview .forms-preview-header {
+    flex-wrap: wrap;
+  }
+
+  .forms-preview .forms-preview-badge {
+    flex-basis: 100%;
+    margin: 0;
+  }
+}

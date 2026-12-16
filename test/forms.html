@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Generic Form Foundation Preview</title>
+    <link rel="icon" href="../icons/store.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="../styles/tokens.css">
+    <link rel="stylesheet" href="../styles/components.css">
+    <link rel="stylesheet" href="../styles/forms.css">
+    <link rel="stylesheet" href="./forms-preview.css">
+    <script type="module" src="./forms-preview.js"></script>
+    <script type="module" src="./forms.browser.js"></script>
+  </head>
+  <body class="forms-preview">
+    <header class="forms-preview-header">
+      <img src="../icons/store.svg" width="28" height="28" alt="">
+      <h1>Support Desk</h1><span class="forms-preview-badge">Local preview</span>
+    </header>
+    <main class="forms-preview-main">
+      <section class="forms-preview-example" aria-labelledby="contact-heading">
+        <h2 id="contact-heading">Contact support</h2>
+        <form id="contact-example" data-fields="./fixtures/forms-contact.json" novalidate>
+          <div class="forms-preview-fields"></div>
+          <div class="forms-preview-actions">
+            <button type="submit" class="ds-button ds-button-primary" disabled>Validate details</button>
+            <button type="reset" class="ds-button ds-button-outline" disabled>Reset</button>
+            <button type="button" class="ds-button ds-button-outline forms-preview-retry" hidden>Retry configuration</button>
+          </div>
+          <p class="forms-preview-status" role="status">Loading configuration...</p>
+        </form>
+      </section>
+      <section class="forms-preview-example" aria-labelledby="feedback-heading">
+        <h2 id="feedback-heading">Share feedback</h2>
+        <form id="feedback-example" data-fields="./fixtures/forms-feedback.json" data-options="./fixtures/forms-options.json" novalidate>
+          <div class="forms-preview-fields"></div>
+          <div class="forms-preview-actions">
+            <button type="submit" class="ds-button ds-button-primary" disabled>Validate feedback</button>
+            <button type="reset" class="ds-button ds-button-outline" disabled>Reset</button>
+            <button type="button" class="ds-button ds-button-outline forms-preview-retry" hidden>Retry configuration</button>
+          </div>
+          <p class="forms-preview-status" role="status">Loading configuration...</p>
+        </form>
+      </section>
+    </main>
+    <section id="forms-tests" class="forms-preview-tests" hidden>
+      <h2>Browser checks</h2><ol id="test-results"></ol><div id="test-fixture"></div>
+    </section>
+  </body>
+</html>

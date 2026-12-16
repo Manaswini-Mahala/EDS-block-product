@@ -4,5 +4,9 @@ karma.config.js
 LICENSE
 package.json
 package-lock.json
+scripts/models/*.d.ts
+tsconfig.json
+tsconfig.product-discovery.json
+tsconfig.forms.json
 test/*
 sync-block-collection.sh

@@ -1,0 +1,107 @@
+.hero-banner {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  min-height: 180px;
+  overflow: hidden;
+  border-radius: var(--ds-radius-card);
+  padding: var(--ds-space-6);
+  background:
+    linear-gradient(155deg, transparent 55%, #9c00db66 55% 72%, #c000ec66 72% 86%, transparent 86%),
+    linear-gradient(110deg, #43039b, #6400bc 60%, #9400df);
+  color: var(--ds-color-on-action);
+}
+
+.hero-banner [hidden] {
+  display: none !important;
+}
+
+.hero-banner .hero-banner-media {
+  display: none;
+  pointer-events: none;
+}
+
+.hero-banner .hero-banner-content {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  color: var(--ds-color-on-action);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-body-m);
+  line-height: var(--ds-line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.hero-banner .hero-banner-content :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+  color: inherit;
+  font-size: var(--ds-font-size-pdp-title);
+  line-height: var(--ds-line-height-heading);
+  letter-spacing: var(--ds-letter-spacing);
+}
+
+.hero-banner .hero-banner-content p {
+  max-width: 48ch;
+  margin: var(--ds-space-2) 0 0;
+}
+
+.hero-banner .hero-banner-content img {
+  max-width: 100%;
+  height: auto;
+}
+
+.hero-banner .hero-banner-content a:any-link {
+  color: var(--ds-color-on-action);
+  text-decoration: underline;
+}
+
+.hero-banner .hero-banner-content a:focus-visible {
+  outline: var(--ds-focus-width) solid var(--ds-color-on-action);
+  outline-offset: var(--ds-focus-offset);
+}
+
+@media (width >= 600px) {
+  .hero-banner {
+    min-height: 144px;
+    padding: var(--ds-space-6) var(--ds-space-8);
+  }
+
+  .hero-banner .hero-banner-content {
+    max-width: 65%;
+  }
+
+  .hero-banner .hero-banner-media {
+    position: absolute;
+    top: 50%;
+    right: var(--ds-space-5);
+    display: block;
+    width: 28%;
+    height: calc(100% - var(--ds-space-6));
+    max-height: 160px;
+    transform: translateY(-50%);
+  }
+
+  .hero-banner .hero-banner-media picture {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .hero-banner .hero-banner-media img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    object-position: right center;
+  }
+}
+
+@media (width >= 900px) {
+  .hero-banner {
+    padding-inline: var(--ds-space-10);
+  }
+
+  .hero-banner .hero-banner-media {
+    right: 28px;
+  }
+}

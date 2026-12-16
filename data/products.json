@@ -2,17 +2,209 @@
   {
     "id": "P001",
     "name": "Pro Laptop",
-    "brand": "TechPro",
+    "brand": "",
     "category": "Laptop",
     "price": 75000,
     "rating": 4.5,
     "availability": true,
-    "image": "/images/pro-laptop.webp",
-    "description": "High-performance laptop for developers.",
+    "image": "/icons/laptop.svg",
+    "description": "A laptop for development and everyday work.",
     "specifications": {
       "processor": "Intel i7",
       "ram": "16GB",
       "storage": "512GB SSD"
-    }
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p001-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p001-ram-8gb", "label": "8 GB", "sku": "P001-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 75000, "subtitle": "8 GB RAM", "description": "Pro Laptop with 8 GB RAM for everyday work.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p001-ram-16gb", "label": "16 GB", "sku": "P001-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 82500, "subtitle": "16 GB RAM", "description": "Pro Laptop with 16 GB RAM for multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
+  },
+  {
+    "id": "P002",
+    "name": "EliteBook 840",
+    "brand": "HCL",
+    "category": "Laptop",
+    "price": 65000,
+    "rating": 4.3,
+    "availability": true,
+    "image": "/icons/laptop.svg",
+    "description": "A business laptop for everyday productivity.",
+    "specifications": {
+      "processor": "Intel i5",
+      "ram": "16GB",
+      "storage": "512GB SSD"
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p002-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p002-ram-8gb", "label": "8 GB", "sku": "P002-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 65000, "subtitle": "8 GB RAM", "description": "EliteBook 840 with 8 GB RAM for everyday business tasks.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p002-ram-16gb", "label": "16 GB", "sku": "P002-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 71500, "subtitle": "16 GB RAM", "description": "EliteBook 840 with 16 GB RAM for multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
+  },
+  {
+    "id": "P003",
+    "name": "MacBook Air M3",
+    "brand": "Apple",
+    "category": "Laptop",
+    "price": 114900,
+    "rating": 4.8,
+    "availability": true,
+    "image": "/icons/laptop.svg",
+    "description": "A lightweight laptop for creative work.",
+    "specifications": {
+      "processor": "Apple M3",
+      "ram": "16GB",
+      "storage": "512GB SSD"
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p003-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p003-ram-8gb", "label": "8 GB", "sku": "P003-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 114900, "subtitle": "8 GB RAM", "description": "MacBook Air M3 with 8 GB RAM for work on the go.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p003-ram-16gb", "label": "16 GB", "sku": "P003-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 126390, "subtitle": "16 GB RAM", "description": "MacBook Air M3 with 16 GB RAM for creative multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
+  },
+  {
+    "id": "P004",
+    "name": "ThinkPad E14",
+    "brand": "Lenovo",
+    "category": "Laptop",
+    "price": 58990,
+    "rating": 4.4,
+    "availability": true,
+    "image": "/icons/laptop.svg",
+    "description": "A business laptop for work and study.",
+    "specifications": {
+      "processor": "Intel i5",
+      "ram": "8GB",
+      "storage": "512GB SSD"
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p004-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p004-ram-8gb", "label": "8 GB", "sku": "P004-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 58990, "subtitle": "8 GB RAM", "description": "ThinkPad E14 with 8 GB RAM for work and study.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p004-ram-16gb", "label": "16 GB", "sku": "P004-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 64889, "subtitle": "16 GB RAM", "description": "ThinkPad E14 with 16 GB RAM for business multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
+  },
+  {
+    "id": "P005",
+    "name": "Vivobook 15",
+    "brand": "ASUS",
+    "category": "Laptop",
+    "price": 42990,
+    "rating": 4.2,
+    "availability": true,
+    "image": "/icons/laptop.svg",
+    "description": "An everyday laptop for study, browsing and office work.",
+    "specifications": {
+      "processor": "AMD Ryzen 5",
+      "ram": "8GB",
+      "storage": "512GB SSD"
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p005-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p005-ram-8gb", "label": "8 GB", "sku": "P005-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 42990, "subtitle": "8 GB RAM", "description": "Vivobook 15 with 8 GB RAM for study and browsing.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p005-ram-16gb", "label": "16 GB", "sku": "P005-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 47289, "subtitle": "16 GB RAM", "description": "Vivobook 15 with 16 GB RAM for everyday multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
+  },
+  {
+    "id": "P006",
+    "name": "Pavilion Plus 14",
+    "brand": "HP",
+    "category": "Laptop",
+    "price": 79990,
+    "rating": 4.6,
+    "availability": true,
+    "image": "/icons/laptop.svg",
+    "description": "A laptop for productivity and multitasking.",
+    "specifications": {
+      "processor": "Intel i7",
+      "ram": "16GB",
+      "storage": "1TB SSD"
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p006-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p006-ram-8gb", "label": "8 GB", "sku": "P006-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 79990, "subtitle": "8 GB RAM", "description": "Pavilion Plus 14 with 8 GB RAM for everyday productivity.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p006-ram-16gb", "label": "16 GB", "sku": "P006-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 87989, "subtitle": "16 GB RAM", "description": "Pavilion Plus 14 with 16 GB RAM for multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
+  },
+  {
+    "id": "P007",
+    "name": "Inspiron 15",
+    "brand": "Dell",
+    "category": "Laptop",
+    "price": 54990,
+    "rating": 4.1,
+    "availability": false,
+    "image": "/icons/laptop.svg",
+    "description": "A laptop for everyday home computing.",
+    "specifications": {
+      "processor": "Intel i5",
+      "ram": "8GB",
+      "storage": "256GB SSD"
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p007-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p007-ram-8gb", "label": "8 GB", "sku": "P007-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 54990, "subtitle": "8 GB RAM", "description": "Inspiron 15 with 8 GB RAM for everyday home computing.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p007-ram-16gb", "label": "16 GB", "sku": "P007-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 60489, "subtitle": "16 GB RAM", "description": "Inspiron 15 with 16 GB RAM for multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
+  },
+  {
+    "id": "P008",
+    "name": "Legion Slim 5",
+    "brand": "Lenovo",
+    "category": "Laptop",
+    "price": 99990,
+    "rating": 4.7,
+    "availability": true,
+    "image": "/icons/laptop.svg",
+    "description": "A gaming laptop for play and content creation.",
+    "specifications": {
+      "processor": "AMD Ryzen 7",
+      "ram": "16GB",
+      "storage": "1TB SSD"
+    },
+    "variantGroups": [{
+      "id": "ram",
+      "label": "RAM",
+      "defaultVariantId": "p008-ram-8gb",
+      "provenance": "demonstration",
+      "options": [
+        { "id": "p008-ram-8gb", "label": "8 GB", "sku": "P008-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 99990, "subtitle": "8 GB RAM", "description": "Legion Slim 5 with 8 GB RAM for gaming and everyday work.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p008-ram-16gb", "label": "16 GB", "sku": "P008-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 109989, "subtitle": "16 GB RAM", "description": "Legion Slim 5 with 16 GB RAM for gaming and content creation.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
+      ]
+    }]
   }
 ]

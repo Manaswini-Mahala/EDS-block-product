@@ -1,0 +1,126 @@
+{
+  "local": {},
+  "dummyjson": {
+    "1": {
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "Storefront example configuration"
+      }
+    },
+    "78": {
+      "specifications": { "processor": "M1 Pro", "display": "Retina display" },
+      "specificationHighlightKeys": ["processor", "display"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "M1 Pro" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "Retina display" }
+      ],
+      "highlights": ["Powerful and sleek design", "Space Grey finish"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 78 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-78-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-78-ram-8gb", "label": "8 GB", "sku": "DEMO-078-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM", "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-78-ram-16gb", "label": "16 GB", "sku": "DEMO-078-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 2199.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM", "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
+    },
+    "79": {
+      "specifications": { "display": "Dual screens" },
+      "specificationHighlightKeys": ["display"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "1 TB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "Dual screens" }
+      ],
+      "highlights": ["Productivity for creative professionals", "Versatile creative workflows"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 79 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-79-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-79-ram-8gb", "label": "8 GB", "sku": "DEMO-079-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM", "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-79-ram-16gb", "label": "16 GB", "sku": "DEMO-079-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 1979.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM", "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
+    },
+    "80": {
+      "specifications": { "display": "High-resolution touchscreen" },
+      "specificationHighlightKeys": ["display"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "Touchscreen" }
+      ],
+      "highlights": ["Slim and stylish design", "For users on the go"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 80 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-80-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-80-ram-8gb", "label": "8 GB", "sku": "DEMO-080-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM", "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-80-ram-16gb", "label": "16 GB", "sku": "DEMO-080-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 1539.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM", "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
+    },
+    "81": {
+      "specifications": { "form factor": "2-in-1 convertible", "hinge": "Flexible hinge" },
+      "specificationHighlightKeys": ["form factor", "hinge"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "13.9-inch FHD" }
+      ],
+      "highlights": ["Laptop and tablet modes", "Versatile and portable design"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 81 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-81-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-81-ram-8gb", "label": "8 GB", "sku": "DEMO-081-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM", "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-81-ram-16gb", "label": "16 GB", "sku": "DEMO-081-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 1209.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM", "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
+    },
+    "82": {
+      "specifications": { "display": "InfinityEdge" },
+      "specificationHighlightKeys": ["display"],
+      "specificationHighlights": [
+        { "key": "processor", "icon": "cpu", "label": "Processor", "value": "Intel Core i7" },
+        { "key": "ram", "icon": "memory", "label": "RAM", "value": "8 GB" },
+        { "key": "storage", "icon": "hard-drive", "label": "Storage", "value": "512 GB SSD" },
+        { "key": "display", "icon": "monitor", "label": "Display", "value": "InfinityEdge" }
+      ],
+      "highlights": ["Compact design", "Performance for varied tasks"],
+      "pdpContentProvenance": {
+        "kind": "demonstration",
+        "source": "DummyJSON product 82 description and illustrative sample hardware/features, reviewed 2026-12-07"
+      },
+      "variantGroups": [{
+        "id": "ram", "label": "RAM", "defaultVariantId": "dummyjson-82-ram-8gb",
+        "provenance": "demonstration",
+        "options": [
+          { "id": "dummyjson-82-ram-8gb", "label": "8 GB", "sku": "DEMO-082-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "originalPrice": null, "discountPercentage": null, "subtitle": "8 GB RAM", "specifications": { "ram": "8 GB" } } },
+          { "id": "dummyjson-82-ram-16gb", "label": "16 GB", "sku": "DEMO-082-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 1649.99, "originalPrice": null, "discountPercentage": null, "subtitle": "16 GB RAM", "specifications": { "ram": "16 GB" } } }
+        ]
+      }]
+    }
+  }
+}

@@ -8,6 +8,10 @@ helix-importer-ui
 *.bak
 .idea
 
+# Local form verification captures; keep test source and JSON fixtures tracked.
+/test/forms-desktop.png
+/test/forms-mobile.png
+
 # Ensure these files are tracked
 !CLAUDE.md
 !AGENTS.md

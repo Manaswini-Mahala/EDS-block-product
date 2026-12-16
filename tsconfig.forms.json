@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"],
+    "types": []
+  },
+  "include": ["scripts/forms/*.js", "scripts/models/forms.d.ts", "scripts/checkout/*.js", "scripts/config/countries.js", "scripts/config/address-geography.js", "scripts/models/contact.d.ts"]
+}

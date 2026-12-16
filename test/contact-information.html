@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="custom-meta-key" content="product-source">
+    <meta name="custom-meta-value" content="dummyjson">
+    <title>Contact Information Preview</title>
+    <link rel="stylesheet" href="/styles/tokens.css">
+    <link rel="stylesheet" href="/styles/components.css">
+    <link rel="stylesheet" href="/blocks/contact-information/contact-information.css">
+    <style>
+      body { margin: 0; background: #f8f8f8; font: 14px roboto, sans-serif; color: #21093d; }
+      main { max-width: 1280px; margin: auto; padding: 24px 12px; }
+      .preview-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 24px; }
+      .preview-tools label { display: flex; gap: 8px; align-items: center; }
+      .preview-tools select, .preview-tools button { min-height: 44px; max-width: 100%; }
+      #contact-preview { width: 100%; max-width: 100%; }
+      #preview-result { line-height: 1.6; }
+    </style>
+    <script type="module" src="/test/contact-information-preview.js"></script>
+  </head>
+  <body>
+    <main>
+      <div class="preview-tools">
+        <label>Configuration <select id="configuration"><option value="current">Current Contact</option><option value="extended">Extended Contact</option></select></label>
+        <label>Container <select id="container-width"><option value="100%">Full width</option><option>400px</option><option>500px</option><option>600px</option><option>700px</option></select></label>
+        <button id="validate" type="button" class="ds-button ds-button-outline">Validate</button>
+        <button id="reset" type="button" class="ds-button ds-button-outline">Reset Contact</button>
+      </div>
+      <div id="contact-preview"></div>
+      <p id="preview-result" role="status"></p>
+    </main>
+  </body>
+</html>

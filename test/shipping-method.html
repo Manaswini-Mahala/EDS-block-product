@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="custom-meta-key" content="product-source">
+    <meta name="custom-meta-value" content="dummyjson">
+    <title>Shipping Method Preview</title>
+    <link rel="stylesheet" href="/styles/tokens.css">
+    <link rel="stylesheet" href="/styles/components.css">
+    <link rel="stylesheet" href="/blocks/shipping-method/shipping-method.css">
+    <link rel="stylesheet" href="/blocks/order-summary/order-summary.css">
+    <style>
+      body { margin: 0; background: #f8f8f8; color: #21093d; font: 14px roboto, sans-serif; }
+      main { max-width: 1280px; margin: auto; padding: 24px 12px; }
+      .preview-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 24px; }
+      .preview-tools label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+      .preview-tools select, .preview-tools button { min-height: 44px; max-width: 100%; }
+      #shipping-preview { width: 100%; max-width: 100%; }
+      #shipping-preview > * + * { margin-top: 24px; }
+      #order-preview { margin-top: 24px; max-width: 600px; }
+    </style>
+    <script type="module" src="/test/shipping-method-preview.js"></script>
+  </head>
+  <body>
+    <main>
+      <div class="preview-tools">
+        <label>Container <select id="container-width"><option value="100%">Full width</option><option>400px</option><option>500px</option><option>600px</option><option>700px</option></select></label>
+        <label>Homepage currency <select id="currency"><option>USD</option><option>INR</option><option>EUR</option><option>GBP</option></select></label>
+        <label><input id="unavailable-pricing" type="checkbox">Unavailable pricing</label>
+        <label>Restore <select id="restore-method"><option value="standard">Standard</option><option value="express">Express</option><option value="same-day">Same-Day</option></select></label>
+        <button id="reload-restored" type="button" class="ds-button ds-button-outline">Reload with saved selection</button>
+        <button id="add-instance" type="button" class="ds-button ds-button-outline">Add instance</button>
+        <label><input id="integration" type="checkbox">Cart integration</label>
+      </div>
+      <div id="shipping-preview"></div>
+      <div id="order-preview"></div>
+    </main>
+  </body>
+</html>

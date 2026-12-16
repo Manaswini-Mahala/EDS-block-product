@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "fields": [
+    { "id": "followUp", "label": "I would like a reply", "type": "checkbox", "required": false, "order": 30 },
+    { "id": "subject", "label": "Subject", "type": "text", "required": true, "order": 10, "span": 12, "defaultValue": "Website", "minLength": 3, "maxLength": 80, "help": "3 to 80 characters.", "invalidMessage": "Use 3 to 80 characters for the subject." },
+    { "id": "rating", "label": "How was your experience?", "type": "radio", "required": true, "order": 20, "optionsRef": "ratings", "requiredMessage": "Choose an experience rating." },
+    { "id": "replyEmail", "label": "Reply email", "type": "email", "required": true, "order": 40, "autocomplete": "email", "visibleWhen": { "field": "followUp", "equals": true } }
+  ]
+}
