@@ -104,13 +104,16 @@ export default async function runOrderJourney(browser, { origin = 'http://localh
       await page.waitForFunction(() => document.querySelector('.order-summary-coupon-input')?.getAttribute('aria-invalid') === 'true');
       assert(await page.locator('.order-summary-coupon-input').inputValue() === 'BAD', `${source}: invalid draft retained`);
       assert(await page.locator('.order-summary-remove-coupon').isHidden(), `${source}: invalid coupon has no Remove action`);
-      assert(await page.locator('.order-summary-applied-coupon').isHidden(), `${source}: invalid coupon has no success message`);
+      assert(await page.locator('.toast-notification[data-type="success"]').count() === 0,
+        `${source}: invalid coupon has no success notification`);
       assert(await page.locator('.order-summary-total').textContent() === '$236.00', `${source}: invalid attempt leaves totals unchanged`);
       assert(await page.evaluate((storageKey) => localStorage.getItem(storageKey), key) === null, `${source}: invalid code is not persisted`);
       await page.locator('.order-summary-coupon-input').fill('COUPON');
       await page.locator('.order-summary-apply').click();
       await page.waitForFunction(() => document.querySelector('.order-summary-total')?.textContent === '$212.40');
-      assert(await page.locator('.order-summary-applied-coupon').textContent() === 'COUPON applied.', `${source}: validated success message`);
+      await page.locator('.toast-notification:not([hidden])').waitFor();
+      assert(await page.locator('.toast-notification-message').textContent() === 'COUPON has been applied.',
+        `${source}: validated success notification`);
       await page.locator('.order-summary-coupon-input').fill('BAD');
       await page.locator('.order-summary-apply').click();
       await page.waitForFunction(() => document.querySelector('.order-summary-coupon-input')?.getAttribute('aria-invalid') === 'true');

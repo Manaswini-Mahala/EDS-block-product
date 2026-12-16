@@ -80,7 +80,7 @@
   gap: var(--ds-space-2);
 }
 
-.order-summary :is(.order-summary-coupon-status, .order-summary-applied-coupon, .order-summary-warning) {
+.order-summary :is(.order-summary-coupon-status, .order-summary-warning) {
   margin-block: var(--ds-space-3);
   overflow-wrap: anywhere;
 }
@@ -91,10 +91,6 @@
 
 .order-summary .order-summary-coupon-status[data-tone='error'] {
   color: var(--ds-color-error);
-}
-
-.order-summary .order-summary-applied-coupon {
-  color: var(--ds-color-success);
 }
 
 .order-summary .order-summary-warning {
@@ -109,8 +105,13 @@
   overflow-wrap: anywhere;
 }
 
-.order-summary .order-summary-proceed {
+.order-summary .order-summary-proceed,
+.order-summary .order-summary-remove-coupon {
   width: 100%;
+}
+
+.order-summary .order-summary-coupon-form .order-summary-remove-coupon {
+  margin-top: var(--ds-space-4);
 }
 
 .order-summary.compact {
