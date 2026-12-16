@@ -1,4 +1,4 @@
-import paymentConfig from '../config/payment.js';
+import { resolvePaymentConfig } from '../config/payment.js';
 import { cartIdentity } from '../selectors/cart-selectors.js';
 
 /* eslint-disable no-await-in-loop */
@@ -140,32 +140,37 @@ function validateInput(input, submissionId) {
   } else throw new PaymentServiceError('INVALID_DATA');
 }
 
-/** @param {{fetchImpl?: typeof fetch, configuration?: typeof paymentConfig,
+/** @param {{fetchImpl?: typeof fetch,
+ * configuration?: typeof import('../config/payment').default,
  * origin?: () => string}} [settings] */
 export default function createPaymentService({
-  fetchImpl = fetch, configuration = paymentConfig, origin = () => window.location.origin,
+  fetchImpl = fetch, configuration, origin = () => window.location.origin,
 } = {}) {
   const controllers = new Set();
   let disposed = false;
 
   function available() {
-    if (disposed || !configuration.allowedOrigins.includes(origin())) {
+    if (disposed) throw new PaymentServiceError('PAYMENT_DISABLED');
+    const currentOrigin = origin();
+    const selected = configuration ?? resolvePaymentConfig(currentOrigin);
+    if (!selected || !selected.allowedOrigins.includes(currentOrigin)) {
       throw new PaymentServiceError('PAYMENT_DISABLED');
     }
+    return selected;
   }
 
   /** @param {string} path @param {SendOptions} [options] */
   async function send(path, {
     method = 'GET', body, submissionId, signal,
   } = {}) {
-    available();
+    const selected = available();
     const controller = new AbortController();
     controllers.add(controller);
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(abort, configuration.timeoutMs);
+    const timer = setTimeout(abort, selected.timeoutMs);
     try {
-      const url = configuration.backendOrigin + path;
+      const url = selected.backendOrigin + path;
       const response = await fetchImpl(url, {
         method,
         headers: {
@@ -183,7 +188,7 @@ export default function createPaymentService({
       const contentType = response.headers.get('content-type')?.split(';')[0].trim();
       const contentLength = Number(response.headers.get('content-length') ?? 0);
       if (response.redirected || (response.url && response.url !== url)
-        || contentType !== 'application/json' || contentLength > configuration.maximumBytes) {
+        || contentType !== 'application/json' || contentLength > selected.maximumBytes) {
         throw new PaymentServiceError('INVALID_DATA', method === 'POST');
       }
       const reader = response.body?.getReader();
@@ -195,7 +200,7 @@ export default function createPaymentService({
         let chunk = await reader.read();
         while (!chunk.done) {
           bytes += chunk.value.byteLength;
-          if (bytes > configuration.maximumBytes) {
+          if (bytes > selected.maximumBytes) {
             throw new PaymentServiceError('INVALID_DATA', method === 'POST');
           }
           text += decoder.decode(chunk.value, { stream: true });

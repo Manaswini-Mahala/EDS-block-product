@@ -1,9 +1,9 @@
-/* eslint-env node */
+/* eslint-env node, es2021 */
 /* eslint-disable no-await-in-loop, no-restricted-syntax, no-confusing-arrow */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import createPaymentService, { PaymentServiceError } from '../scripts/services/payment-service.js';
-import config from '../scripts/config/payment.js';
+import config, { resolvePaymentConfig } from '../scripts/config/payment.js';
 
 const orderId = '11111111-1111-4111-8111-111111111111';
 const submissionId = '22222222-2222-4222-8222-222222222222';
@@ -182,4 +182,149 @@ test('QR response is validated through the unauthenticated local route', async (
   assert.equal(await serviceFixture.service.getUpiQr(), imageDataUrl);
   assert.equal(new URL(serviceFixture.calls[0].url).pathname, '/v1/upi/qr');
   assert.equal(serviceFixture.calls[0].headers.Authorization, undefined);
+});
+
+test('default profiles route every payment endpoint by exact origin and cannot be mutated', async () => {
+  const imageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAAA';
+  for (const origin of [
+    'http://localhost:3000',
+    'http://localhost:4191',
+    'https://main--eds-block-product--manaswini-mahala.aem.page',
+    'https://main--eds-block-product--manaswini-mahala.aem.live',
+  ]) {
+    const profile = resolvePaymentConfig(origin);
+    assert.ok(Object.isFrozen(profile));
+    assert.ok(Object.isFrozen(profile.allowedOrigins));
+    assert.throws(() => { profile.backendOrigin = 'https://unapproved.example.test'; }, TypeError);
+    assert.throws(() => { profile.allowedOrigins.push('https://unapproved.example.test'); }, TypeError);
+    const setup = fixture((url) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/v1/upi/qr') return response({ imageDataUrl });
+      if (pathname === `/v1/orders/${orderId}`) return response(order());
+      return response(result());
+    }, { configuration: undefined, origin: () => origin });
+    await setup.service.submitOrder(input(), submissionId);
+    await setup.service.getSubmission(submissionId);
+    await setup.service.getOrder(orderId);
+    await setup.service.getUpiQr();
+    const backend = origin.startsWith('http:')
+      ? 'http://localhost:3002'
+      : 'https://skillful-dedication-production-d1764fa4.up.railway.app';
+    assert.deepEqual(setup.calls.map((call) => call.url), [
+      `${backend}/v1/orders`, `${backend}/v1/submissions/${submissionId}`,
+      `${backend}/v1/orders/${orderId}`, `${backend}/v1/upi/qr`,
+    ]);
+    assert.deepEqual(setup.calls[0].headers, {
+      'X-EDS-Payment': '1', 'Content-Type': 'application/json', 'Idempotency-Key': submissionId,
+    });
+    for (const call of setup.calls) {
+      assert.equal(call.credentials, 'omit');
+      assert.equal(call.redirect, 'error');
+    }
+    for (const call of setup.calls.slice(1)) {
+      assert.deepEqual(call.headers, { 'X-EDS-Payment': '1' });
+    }
+  }
+});
+
+test('default routing rejects unapproved and lookalike origins without any backend request', async () => {
+  for (const origin of [
+    'https://published.example', 'http://localhost:3001', 'http://127.0.0.1:3000',
+    'https://main--eds-block-product--manaswini-mahala.aem.live/',
+    'https://main--eds-block-product--manaswini-mahala.aem.live.evil.test',
+    'https://feature--eds-block-product--manaswini-mahala.aem.page',
+  ]) {
+    const setup = fixture(undefined, { configuration: undefined, origin: () => origin });
+    await assert.rejects(setup.service.submitOrder(input(), submissionId), { code: 'PAYMENT_DISABLED' });
+    await assert.rejects(setup.service.getSubmission(submissionId), { code: 'PAYMENT_DISABLED' });
+    await assert.rejects(setup.service.getOrder(orderId), { code: 'PAYMENT_DISABLED' });
+    await assert.rejects(setup.service.getUpiQr(), { code: 'PAYMENT_DISABLED' });
+    assert.equal(setup.calls.length, 0);
+  }
+});
+
+test('an injected configuration takes precedence without bypassing its origin restriction', async () => {
+  const origin = 'https://main--eds-block-product--manaswini-mahala.aem.live';
+  const setup = fixture(undefined, {
+    origin: () => origin,
+    configuration: { ...config, backendOrigin: 'https://injected.example.test', allowedOrigins: [origin] },
+  });
+  await setup.service.submitOrder(input(), submissionId);
+  assert.equal(setup.calls[0].url, 'https://injected.example.test/v1/orders');
+  const blocked = fixture(undefined, { origin: () => origin });
+  await assert.rejects(blocked.service.submitOrder(input(), submissionId), { code: 'PAYMENT_DISABLED' });
+  assert.equal(blocked.calls.length, 0);
+});
+
+test('a disposed client rejects requests without resolving an origin or backend', async () => {
+  const setup = fixture(undefined, { origin: () => assert.fail('Disposed client must not resolve its origin.') });
+  setup.service.dispose();
+  await assert.rejects(setup.service.getSubmission(submissionId), { code: 'PAYMENT_DISABLED' });
+  assert.equal(setup.calls.length, 0);
+});
+
+test('hosted admission errors stay errors without retries or local-backend failover', async () => {
+  for (const [status, code, uncertain] of [
+    [429, 'RATE_LIMITED', false], [503, 'SERVICE_UNAVAILABLE', true],
+  ]) {
+    const setup = fixture(() => response({ code }, status), {
+      configuration: undefined,
+      origin: () => 'https://main--eds-block-product--manaswini-mahala.aem.live',
+    });
+    await assert.rejects(setup.service.submitOrder(input(), submissionId), {
+      code, uncertain, httpStatus: status,
+    });
+    assert.equal(setup.calls.length, 1);
+    assert.equal(new URL(setup.calls[0].url).protocol, 'https:');
+    assert.equal(setup.calls[0].headers['Idempotency-Key'], submissionId);
+  }
+});
+
+test('hosted recovery throttling preserves uncertain state, cart and the coalesced submission', async (context) => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      head: {
+        querySelectorAll: (selector) => [
+          { content: selector === 'meta[name="custom-meta-key"]' ? 'product-source' : 'local' },
+        ],
+      },
+    },
+  });
+  context.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else delete globalThis.document;
+  });
+  context.mock.method(globalThis, 'fetch', async () => response([
+    {
+      id: 'P001', name: 'Fictional product', price: 2, stock: 5,
+    },
+  ]));
+  const store = await import('../scripts/state/app-state.js');
+  await store.initialize();
+  store.addToCart('P001', 2);
+  const { cart } = store.getState();
+  let status = 503;
+  const setup = fixture(() => response({
+    code: status === 429 ? 'RATE_LIMITED' : 'SERVICE_UNAVAILABLE',
+  }, status), {
+    configuration: undefined,
+    origin: () => 'https://main--eds-block-product--manaswini-mahala.aem.live',
+  });
+  const first = store.submitPayment(input(), submissionId, { service: setup.service });
+  assert.equal(store.submitPayment(input(), submissionId, { service: setup.service }), first);
+  await assert.rejects(first, { httpStatus: 503, uncertain: true });
+  for (status of [429, 503]) {
+    const recovery = store.checkPaymentSubmission(submissionId);
+    assert.equal(store.checkPaymentSubmission(submissionId), recovery);
+    await assert.rejects(recovery, { httpStatus: status });
+    assert.equal(store.getState().payment.status, 'unknown');
+    assert.equal(store.getState().payment.submissionId, submissionId);
+    assert.equal(store.getState().payment.order, null);
+    assert.equal(store.getState().cart, cart);
+  }
+  assert.deepEqual(setup.calls.map((call) => call.method), ['POST', 'GET', 'GET']);
+  assert.equal(setup.calls[0].headers['Idempotency-Key'], submissionId);
+  assert.ok(setup.calls.slice(1).every((call) => new URL(call.url).pathname === `/v1/submissions/${submissionId}`));
 });
