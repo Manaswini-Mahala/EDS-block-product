@@ -1,5 +1,64 @@
 # Checkout And Payment (Blocks 13.1-13.4)
 
+## Contact Names And Form Layout (Stage 3)
+
+The Contact profile now requires `firstName` and `lastName` text fields with
+`given-name` / `family-name` autocomplete. Both reuse the former Unicode name rules
+(200 characters each; spaces, apostrophes, hyphens and periods permitted).
+The schema profile adapts the existing sole `fullName` sheet row into two fields;
+the block creates no input elements. Explicit modern sheets are also supported;
+mixed old/new name definitions reject. No DA update is needed for current authoring.
+The exact optional modern sheet is documented in the Contact block README.
+
+Core spans are 6/6/6/2/4: equal First/Last and Email/Phone rows when space permits,
+with country code and mobile kept together when fields stack. Phone errors remain
+inside their original field wrappers. Shared form subgrid rows align labels/controls,
+use a four-pixel error gap, and avoid reserved empty helper/error rows.
+Disabled controls do not display errors or `aria-invalid=true`; validators still
+report missing/unverified mandatory geography and block checkout. State/City no longer
+show prerequisite instructions; API-loading/error/retry feedback is retained.
+
+Draft v3 additionally allows firstName/text and lastName/text without changing keys
+or expiry. An original fullName is preserved verbatim in the draft and shown as
+reference until both new fields are completed; it is never split or used to satisfy
+the new mandatory fields. Confirmation derives fullName from completed trimmed names,
+falling back to retained legacy data for existing orders. Payment eligibility validates
+the new fields via the same schema and positive draft allowlist; no payment payload changes.
+
+## Location Service (Stage 2)
+
+Contact, Delivery and Billing use the shared `scripts/services/location-service.js`
+with CountriesNow GET codes, flag images, states `/q` and state/cities `/q` endpoints.
+`supportedCountryCodes` in `scripts/config/countries.js` initially contains IN/US;
+extend national-phone and postal rules before enabling another country.
+Responses require valid envelopes and metadata, HTTPS flags and matching country/state
+parents. Exact duplicates are removed and options sorted. Successful lookups are cached,
+in-flight requests shared, and failed requests remain retryable. Requests time out after
+10 seconds; responses are bounded to 2 MiB and 5,000 entries. No customer data is sent.
+
+Existing sheets and schema references are unchanged. Legacy providers remain only for
+schema compatibility and saved-ID lookup, not availability validation. Active state/city
+runtime lists support 5,000 options; other runtime/authored option sets retain 200.
+New state/city values are provider names. Existing IDs resolve through their original
+parent/name mapping, including IN-KA-MYS to the provider's Mysore name.
+Parent changes clear children immediately. Per-instance generations reject stale UI
+updates, and controls enable as their corresponding options become ready.
+
+Draft restoration keeps typed geographical selections while options load; failures
+preserve entered fields. Required selections cannot pass validation until verified
+against the same API-backed options displayed by the form. Payment's headless entry
+loads delivery geography before becoming ready. Confirmation supports both legacy IDs
+and new name values. No draft format, payment payload, backend or DA authoring changes.
+
+Checkout forms opt out of the generic visible error summary (`errorSummary: false`).
+Field errors stay below controls, untouched fields remain clear, blur reviews fields,
+corrections update immediately, and explicit validation reveals/focuses invalid fields.
+Loading/retry errors and checkout-level blocking messages remain.
+
+Direct browser GET checks from localhost:3000 passed for all four routes for IN/US.
+Provider geography is not authoritative: India includes obsolete subdivisions and
+city data mixes municipalities, counties and alternative spellings.
+
 ## Block 13.4 Address And Draft Extension
 
 `checkoutDetails` adds independent `billingAddress` and `billingSameAsDelivery: true`.

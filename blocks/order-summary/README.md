@@ -127,6 +127,10 @@ All canonical amounts are safe-integer USD cents. Arithmetic uses BigInt and
 explicit half-up rounding. Coupon rules have one authority: `data/coupons.json`.
 TECH10 discounts merchandise by 10%, capped at USD200. COUPON discounts merchandise
 by 10% without a cap. No coupon rules are duplicated in checkout JS or UI blocks.
+FLAT10 subtracts USD10, capped at the merchandise subtotal. SAVE15 gives 15% on
+merchandise subtotals of at least USD100, capped at USD50, until
+2027-12-31T23:59:59Z. EXPIRED10 ended at 2026-01-01T00:00:00Z. Minimums exclude
+shipping and tax; all rule amounts remain canonical USD cents.
 Mock tax is 18% of discounted merchandise, excluding shipping. All three mock
 methods are available without geography, postal-code, cutoff or other invented
 restrictions: Standard free / 3-5 business days; Express USD9.99 / 1-2 business
@@ -150,7 +154,7 @@ used. Pending/expired pricing or coupon validation never produces partial totals
 ## State, Validation And Recovery
 
 `initializeCheckoutPreferences`, `applyCoupon`, `removeCoupon` and
-`retryCheckoutPersistence` are App State commands. `checkout.coupon` holds only the
+`retryCheckoutPersistence` and `revalidateCoupon` are App State commands. `checkout.coupon` holds only the
 attempt (`code`, status, fingerprint, message); `checkout.appliedCoupon` is the one
 successfully validated definition/fingerprint or null. There is no second store.
 An invalid attempt retains its input/error, has no success/Remove state of its own,
@@ -165,10 +169,17 @@ saved code as an unverified attempt; no discount/Remove action appears until it
 validates again. Errors are retryable by applying again. Pending replacement keeps
 the previous complete, validated totals; first application/revalidation waits.
 Input drafts and focus are preserved during unrelated updates.
+Expiry is checked with an injectable clock, including after async validation. The
+shared Order Context owns one cancellable deadline timer, pauses it while hidden,
+revalidates on visible return and clears it on disconnect. Final Cart, Checkout and
+Payment checks revalidate coupons; changed totals require review. Invalidated
+applications lose their discount and show an explanation on all three summaries.
+Minimum thresholds use the current shared pricing quote and configured display currency.
+Backend eligibility independently receives the trusted canonical subtotal and clock.
 
 ### Coupon Configuration
 
-The exact versioned schema supports capped/uncapped percentage definitions:
+The version-1 schema supports percentage and fixed definitions, retaining existing rules:
 
 ```json
 {
@@ -181,13 +192,17 @@ The exact versioned schema supports capped/uncapped percentage definitions:
 ```
 
 1000 basis points means 10%; caps use canonical USD cents, and null means uncapped.
-Definitions require exactly these fields, uppercase unique codes, a percentage type,
-integer basis points from 1 through 10000, a boolean active flag and a null or
-nonnegative safe-integer cap. Invalid definitions/duplicates reject the entire
+Definitions require uppercase unique codes (1-64 characters), a boolean active flag
+and either `type: percentage` with integer `basisPoints` from 1 through 10000, or
+`type: fixed` with positive safe-integer `amountMinor`. `maximumDiscountMinor` and
+`minimumSubtotalMinor` are optional nullable nonnegative safe-integer USD cents.
+`expiresAt` is an optional nullable real UTC ISO timestamp; missing/null means no
+expiry, and reaching the timestamp makes the coupon ineligible. Unknown fields and
+invalid definitions/duplicates reject the entire
 configuration. Inactive definitions validate structurally but cannot be applied.
 
 `scripts/config/coupons.js` exposes `validateCouponConfiguration(value)`,
-`isCouponDefinition(value)`, `createCouponConfigurationLoader({fetchImpl})` and one
+`isCouponDefinition(value)`, `isCouponCode(value)`, `createCouponConfigurationLoader({fetchImpl})` and one
 default loader. Imports/construction never fetch. The loader resolves the JSON
 relative to its module, coalesces concurrent calls, caches successful frozen data,
 and uses a ten-second abort timeout through body reading. Failed requests/parsing/
@@ -195,13 +210,16 @@ validation clear the pending cache for explicit retry, without fallback rules.
 Success is cached for the document lifecycle; reload to load changed definitions.
 Both catalogue sources use this same configuration, independently of product data.
 
-The existing mock Coupon Service accepts an injectable `loadConfiguration` and
+The existing mock Coupon Service accepts injectable `loadConfiguration` and `now` and
 returns the validated definition only on success. State owns its application;
 `calculateOrderTotals(snapshot, definition = null, shippingMethodId = 'standard')`
 remains synchronous and receives that definition rather than looking up a code or
 loading configuration. Currency rounding, merchandise/tax order and shipping are
 unchanged. Missing/unavailable/malformed configuration produces a retryable inline
 error and cannot grant a new or restored discount.
+Discounts are limited by both the configured cap and merchandise subtotal before tax.
+Negative displayed totals still fail closed, and the backend still rejects zero-payable
+orders. Frontend and backend use the same 64-character coupon-code validation.
 
 Only these source-scoped keys are added:
 

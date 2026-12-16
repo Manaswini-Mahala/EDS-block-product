@@ -43,11 +43,9 @@
 }
 
 .order-confirmation .order-confirmation-check {
-  width: 32px;
-  height: 18px;
-  border-right: 5px solid white;
-  border-bottom: 5px solid white;
-  transform: rotate(45deg) translate(-2px, -4px);
+  display: block;
+  width: 66.6667%;
+  height: 66.6667%;
 }
 
 .order-confirmation .order-confirmation-confetti {

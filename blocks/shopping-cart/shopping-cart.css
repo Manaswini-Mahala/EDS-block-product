@@ -127,11 +127,11 @@
   padding-inline: 0;
 }
 
-.shopping-cart :is(.shopping-cart-issues, .shopping-cart-quantity-error) {
+.shopping-cart :is(.shopping-cart-issues, .shopping-cart-quantity-error, .shopping-cart-action-error) {
   color: var(--ds-color-error);
 }
 
-.shopping-cart :is(.shopping-cart-status, .shopping-cart-warning, .shopping-cart-feedback, .shopping-cart-empty) {
+.shopping-cart :is(.shopping-cart-status, .shopping-cart-warning, .shopping-cart-action-error, .shopping-cart-empty) {
   margin-top: var(--ds-space-4);
 }
 

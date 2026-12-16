@@ -7,7 +7,7 @@ import * as appState from '../scripts/state/app-state.js';
 import createProductPricingService from '../scripts/services/product-pricing-service.js';
 import createCurrencyService from '../scripts/services/currency-service.js';
 import { buildProductUrl } from '../scripts/utils/product-navigation.js';
-import { watchProductDetail } from '../scripts/utils/product-detail-block.js';
+import { productSpecificationLabel, watchProductDetail } from '../scripts/utils/product-detail-block.js';
 
 const product = Object.freeze({
   id: '001', name: 'First', sourceCurrency: 'USD', price: 10,
@@ -16,10 +16,16 @@ const products = Object.freeze([product]);
 
 test('block disconnect hook runs once per connection and preserves legacy callers', (context) => {
   let observer;
+  const media = {
+    matches: true,
+    addEventListener: context.mock.fn(),
+    removeEventListener: context.mock.fn(),
+  };
   const doc = {
     location: { href: 'https://example.com/product' },
     documentElement: {},
     defaultView: {
+      matchMedia: () => media,
       MutationObserver: class {
         constructor(callback) {
           observer = this;
@@ -66,6 +72,15 @@ test('block disconnect hook runs once per connection and preserves legacy caller
   legacy.disconnect();
   assert.equal(unsubscribe.mock.callCount(), 3);
   assert.equal(cleanup.mock.callCount(), 2);
+  assert.equal(media.addEventListener.mock.callCount(), 3);
+  assert.equal(media.removeEventListener.mock.callCount(), 3);
+});
+
+test('specification labels preserve acronyms without changing source keys', () => {
+  assert.equal(productSpecificationLabel('ram'), 'RAM');
+  assert.equal(productSpecificationLabel('sku'), 'SKU');
+  assert.equal(productSpecificationLabel('processor_speed'), 'Processor Speed');
+  assert.equal(productSpecificationLabel('USB-C ports'), 'USB-C Ports');
 });
 
 function setup(context, url = '/product?productId=001&source=local', status = 'ready') {

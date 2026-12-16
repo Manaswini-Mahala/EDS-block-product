@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import { normalizeLocalCatalogue, normalizeDummyJSONCatalogue } from '../scripts/services/product-normalizer.js';
-import { selectProducts } from '../scripts/selectors/product-selectors.js';
+import { selectAvailability, selectProducts } from '../scripts/selectors/product-selectors.js';
 import { selectAddCapacity } from '../scripts/selectors/cart-selectors.js';
 import { buildCartUrl, buildProductUrl } from '../scripts/utils/product-navigation.js';
 import { discoveryDesktopMedia } from '../scripts/config/product-discovery.js';
@@ -35,6 +35,7 @@ async function fixture({
     name: `Product ${index}`,
     title: `Product ${index}`,
     price: index + 1,
+    rating: 4.25,
     stock: 10,
     availability: true,
     category: index % 2 ? 'Laptop' : 'Monitor',
@@ -53,6 +54,7 @@ async function fixture({
     searchQuery: '',
     selectedCategories: [],
     selectedBrands: [],
+    selectedAvailability: [],
     minPrice: null,
     maxPrice: null,
     comparisonIds: [],
@@ -191,7 +193,8 @@ async function fixture({
     },
     applyFilters: publish,
     clearFilters: () => publish({
-      searchQuery: '', selectedCategories: [], selectedBrands: [], minPrice: null, maxPrice: null,
+      searchQuery: '', selectedCategories: [], selectedBrands: [], selectedAvailability: [],
+      minPrice: null, maxPrice: null,
     }),
   };
   let priceSnapshot = { status: 'ready' };
@@ -232,7 +235,7 @@ async function fixture({
   const dependencies = {
     '../../scripts/state/app-state.js': state,
     '../../scripts/selectors/cart-selectors.js': { selectAddCapacity },
-    '../../scripts/selectors/product-selectors.js': { selectProducts },
+    '../../scripts/selectors/product-selectors.js': { selectAvailability, selectProducts },
     '../../scripts/utils/product-discovery-context.js': discovery,
     '../../scripts/utils/product-navigation.js': { buildCartUrl, buildProductUrl },
     '../../scripts/config/product-discovery.js': { discoveryDesktopMedia },
@@ -676,6 +679,22 @@ test('multiple comparison instances use one mobile host and release ownership on
   });
 });
 
+test('compact ratings expose one complete accessible name beside a decorative star', async () => {
+  for (const source of ['local', 'dummyjson']) {
+    const setup = await fixture({ source, size: 1 });
+    const rating = setup.block.querySelector('.product-listing-rating');
+    assert.equal(rating.textContent, '4.25');
+    assert.equal(rating.getAttribute('role'), 'img');
+    assert.equal(rating.getAttribute('aria-label'), 'Rating: 4.25 out of 5');
+    assert.equal(rating.classList.contains('ds-rating'), true);
+    assert.equal(rating.children.length, 1);
+    assert.equal(rating.firstElementChild.getAttribute('aria-hidden'), 'true');
+    assert.equal(rating.firstElementChild.textContent, '');
+    assert.equal(rating.firstElementChild.classList.contains('ds-rating-star'), true);
+    setup.dispose();
+  }
+});
+
 test('short and empty catalogues need no observer and preserve empty-result status', async () => {
   for (const size of [0, 4, 8]) {
     const setup = await fixture({ size });
@@ -716,6 +735,43 @@ test('search, categories, brands, price and sort reset to the correct first batc
   assert.match(block.querySelector('.product-listing-status').textContent, /No products match/);
   assert.equal(block.querySelector('.product-listing-progress').hidden, true);
   setup.dispose();
+});
+
+test('availability resets desktop pages and mobile batches for both sources', async () => {
+  for (const source of ['local', 'dummyjson']) {
+    const setup = await fixture({ source, size: 64 });
+    const products = setup.snapshot().products.map((product, index) => ({
+      ...product, stock: index % 2 ? 0 : 10, availability: index % 2 === 0,
+    }));
+    setup.publish({ products, comparisonIds: [products[1].id] });
+    for (const selectedAvailability of [
+      ['in-stock'], ['out-of-stock'], ['in-stock', 'out-of-stock'],
+    ]) {
+      const previous = activeObserver(setup);
+      previous.intersect();
+      assert.equal(cards(setup.block).length, 16);
+      setup.publish({ selectedAvailability });
+      assert.deepEqual(ids(setup.block), selectProducts(setup.snapshot()).slice(0, 8)
+        .map((product) => product.id));
+      assert.equal(previous.disconnected, true);
+      assert.deepEqual(setup.snapshot().comparisonIds, [products[1].id]);
+    }
+    activeObserver(setup).intersect();
+    setup.publish({ selectedAvailability: [] });
+    assert.equal(cards(setup.block).length, 16, 'Both and neither have the same effective filter');
+    setup.dispose();
+
+    const desktop = await fixture({ source, mobile: false, size: 24 });
+    desktop.publish({ products: products.slice(0, 24), comparisonIds: [products[1].id] });
+    desktop.block.querySelector('[data-action="next"]').click();
+    assert.equal(desktop.block.querySelector('[aria-current="page"]').dataset.page, '2');
+    desktop.publish({ selectedAvailability: ['in-stock'] });
+    assert.equal(desktop.block.querySelector('[aria-current="page"]').dataset.page, '1');
+    assert.deepEqual(ids(desktop.block), products.filter((product) => product.availability)
+      .slice(0, 6).map((product) => product.id));
+    assert.deepEqual(desktop.snapshot().comparisonIds, [products[1].id]);
+    desktop.dispose();
+  }
 });
 
 test('comparison, cart, wishlist and currency updates preserve visible count and card identity', async () => {

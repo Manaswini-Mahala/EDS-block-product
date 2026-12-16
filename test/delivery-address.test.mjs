@@ -7,6 +7,9 @@ import { addressOptionProviders } from '../scripts/config/address-geography.js';
 import {
   prepareAddressSchema, resolveAddressRuntime, applyAddressPatch, validateAddressDetails,
 } from '../scripts/checkout/address.js';
+import { seedLocationOptions } from './fixtures/location-options.mjs';
+
+await seedLocationOptions();
 
 const fields = [
   ['addressLine1', 'text', true, 12], ['addressLine2', 'text', false, 12],
@@ -38,6 +41,8 @@ test('Address mandatory profile, optional additions and immutable runtime guidan
   assert.equal(values.country, '');
   const runtime = resolveAddressRuntime(prepared, values);
   assert.equal(runtime.state.disabled, true);
+  assert.equal(runtime.state.help, '');
+  assert.equal(runtime.city.help, '');
   assert.deepEqual(runtime.state.options, []);
   assert.equal(validateAddressDetails(values, prepared).valid, false);
   assert.equal(validateAddressDetails({ ...valid, landmark: '' }, prepared).valid, true);
@@ -62,6 +67,19 @@ test('Address mandatory profile, optional additions and immutable runtime guidan
         ...prepared,
         fields: prepared.fields.map((field) => (field.id === id ? { ...field, ...patch } : field)),
       }));
+    });
+
+    test('disabled dependent fields remain mandatory for checkout eligibility without instructional help', () => {
+      const prepared = schema();
+      const countryOnly = { ...valid, state: '', city: '' };
+      const runtime = resolveAddressRuntime(prepared, countryOnly);
+      assert.equal(runtime.state.disabled, false);
+      assert.equal(runtime.city.disabled, true);
+      assert.equal(runtime.city.help, '');
+      const result = validateAddressDetails(countryOnly, prepared);
+      assert.equal(result.valid, false);
+      assert(result.errors.state);
+      assert(result.errors.city);
     });
   });
   assert.throws(() => schema([{

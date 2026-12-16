@@ -135,6 +135,61 @@ function productIds(products) {
   return products.map((product) => product.id);
 }
 
+['local', 'dummyjson'].forEach((source) => {
+  test(`availability combinations and combined filters for ${source}`, async (context) => {
+    const ids = Array.from({ length: 5 }, (unused, index) => (
+      source === 'local' ? `availability-${index}` : String(index + 1)
+    ));
+    const unavailable = source === 'local' ? { availability: false } : { stock: 0 };
+    const products = ids.map((id, index) => ({
+      id: source === 'local' ? id : Number(id),
+      [source === 'local' ? 'name' : 'title']: index === 0 || index === 2
+        ? 'Portable Laptop' : 'Other Device',
+      category: index === 1 ? 'Tablet' : 'Laptop',
+      brand: index === 4 ? 'Other' : 'Acme',
+      price: (index + 1) * 100,
+      ...(index === 1 ? { stock: 5 } : {}),
+      ...(index === 2 ? { stock: 0, availability: true } : {}),
+      ...(index === 3 ? unavailable : {}),
+      ...(index === 4 ? { availability: true } : {}),
+    }));
+    const { store, selectProducts, fetchMock } = await createSelectors(context, products, source);
+    await store.initialize();
+    const catalogueSnapshot = store.getState().products;
+    store.setComparisonSelected(ids[3], true);
+    [
+      [[], ids],
+      [['in-stock'], [ids[0], ids[1], ids[4]]],
+      [['out-of-stock'], [ids[2], ids[3]]],
+      [['out-of-stock', 'in-stock'], ids],
+    ].forEach(([selection, expected]) => {
+      store.applyFilters({ selectedAvailability: selection });
+      assert.deepEqual(productIds(selectProducts()), expected);
+      assert.equal(store.getState().products, catalogueSnapshot);
+      assert.deepEqual([...store.getState().comparisonIds], [ids[3]]);
+    });
+    assert.equal(catalogueSnapshot[0].stock, undefined);
+    assert.equal(catalogueSnapshot[0].availability, undefined);
+    assert.equal(catalogueSnapshot[4].stock, undefined);
+    store.applyFilters({
+      searchQuery: ' PORTABLE laptop ', selectedCategories: [' laptop '],
+      selectedBrands: ['acme'], minPrice: 100, maxPrice: 300,
+      selectedAvailability: ['in-stock'],
+    });
+    store.setSort('price-desc');
+    assert.deepEqual(productIds(selectProducts()), [ids[0]]);
+    store.applyFilters({ selectedAvailability: ['out-of-stock'] });
+    assert.deepEqual(productIds(selectProducts()), [ids[2]]);
+    store.applyFilters({ selectedAvailability: ['in-stock', 'out-of-stock'] });
+    assert.deepEqual(productIds(selectProducts()), [ids[2], ids[0]]);
+    store.clearFilters();
+    assert.deepEqual(productIds(selectProducts()), [...ids].reverse());
+    assert.deepEqual([...store.getState().selectedAvailability], []);
+    assert.deepEqual([...store.getState().comparisonIds], [ids[3]]);
+    assert.equal(fetchMock.mock.callCount(), 1);
+  });
+});
+
 test('reads the idle store without fetching and returns fresh empty arrays', async (context) => {
   const { selectProducts, store, fetchMock } = await createSelectors(context);
   const initial = store.getState();

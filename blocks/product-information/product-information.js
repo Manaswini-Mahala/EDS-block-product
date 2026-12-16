@@ -1,9 +1,11 @@
 import {
   getDiscoveryPricing, getProductDetailContext,
 } from '../../scripts/utils/product-discovery-context.js';
-import { productDetailMessage, watchProductDetail } from '../../scripts/utils/product-detail-block.js';
+import {
+  hasProductDemonstration, productDemonstrationDisclosure, productDetailMessage,
+  productSpecificationLabel, watchProductDetail,
+} from '../../scripts/utils/product-detail-block.js';
 import { openProductReview } from '../../scripts/utils/product-review-navigation.js';
-import { resolveProductVariant } from '../../scripts/selectors/product-variant-selectors.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -75,7 +77,7 @@ function specificationPresentation(key) {
   };
   const normalized = key.trim().toLowerCase();
   return [Object.prototype.hasOwnProperty.call(presentations, normalized)
-    ? presentations[normalized] : 'information', key];
+    ? presentations[normalized] : 'information', productSpecificationLabel(key)];
 }
 
 export default function decorate(block) {
@@ -106,13 +108,17 @@ export default function decorate(block) {
   const demonstration = element(
     'p',
     'product-information-demonstration',
-    'Demonstration configuration and feature content; not verified product claims or manufacturer specifications.',
+    productDemonstrationDisclosure,
   );
   demonstration.id = `product-information-demo-${sequence}`;
   const title = element(headingTag, 'product-information-name');
   const ratingRow = element('div', 'product-information-rating-row');
-  const rating = element('p', 'product-information-rating');
+  const rating = element('p', 'product-information-rating ds-rating');
   rating.setAttribute('role', 'img');
+  const ratingStar = element('span', 'ds-rating-star');
+  ratingStar.setAttribute('aria-hidden', 'true');
+  const ratingValue = doc.createTextNode('');
+  rating.append(ratingStar, ratingValue);
   const ratingSeparator = element('span', 'product-information-rating-separator');
   ratingSeparator.setAttribute('aria-hidden', 'true');
   const reviewCount = element('p', 'product-information-review-count');
@@ -143,11 +149,6 @@ export default function decorate(block) {
   comparison.append(original, savings);
   const variantSelector = element('fieldset', 'product-information-variants');
   const variantCards = element('div', 'product-information-variant-cards');
-  const variantDisclosure = element(
-    'p',
-    'product-information-variant-disclosure',
-    'Locally authored demonstration configurations; RAM information is not provider-supplied.',
-  );
   const description = element('p', 'product-information-description');
   const summaries = element('dl', 'product-information-summaries');
   summaries.setAttribute('aria-label', 'Product specification highlights');
@@ -157,7 +158,6 @@ export default function decorate(block) {
     badge,
     title,
     subtitle,
-    demonstration,
     ratingRow,
     priceRow,
     comparison,
@@ -167,13 +167,14 @@ export default function decorate(block) {
     features,
     metadata,
     description,
+    demonstration,
   );
   block.replaceChildren(authored, status, retry, content);
   let currentProduct;
   let currentSource;
   let currentVariantGroup;
   let variantInputs = new Map();
-  let variantPrices = new Map();
+  let selectedVariantLabel;
 
   function renderVariantOptions(product, snapshot) {
     const group = product.variantGroups?.[0] ?? null;
@@ -181,17 +182,14 @@ export default function decorate(block) {
     if (!group) {
       currentVariantGroup = null;
       variantInputs = new Map();
-      variantPrices = new Map();
       return;
     }
-    const baseProduct = snapshot.appState.products.find(
-      (item) => item.id === product.id,
-    ) ?? product;
     if (group !== currentVariantGroup) {
       currentVariantGroup = group;
       variantInputs = new Map();
-      variantPrices = new Map();
-      const legend = element('legend', 'product-information-variant-label', group.label);
+      const legend = element('legend', 'product-information-variant-label');
+      selectedVariantLabel = element('span', 'product-information-variant-selected');
+      legend.append(doc.createTextNode(`${group.label}: `), selectedVariantLabel);
       variantCards.replaceChildren(...group.options.map((option) => {
         const card = element('label', 'product-information-variant-card');
         const radio = element('input', 'product-information-variant-radio');
@@ -202,27 +200,16 @@ export default function decorate(block) {
           if (radio.checked) detailContext.selectVariant(group.id, option.id);
         });
         const label = element('span', 'product-information-variant-option', option.label);
-        const optionPrice = element('strong', 'product-information-variant-price');
-        const contents = element('span', 'product-information-variant-copy');
-        contents.append(label, optionPrice);
-        card.append(radio, contents);
+        card.append(radio, label);
         variantInputs.set(option.id, radio);
-        variantPrices.set(option.id, optionPrice);
         return card;
       }));
-      variantSelector.replaceChildren(legend, variantCards, variantDisclosure);
+      variantSelector.replaceChildren(legend, variantCards);
       variantSelector.setAttribute('aria-describedby', demonstration.id);
     }
     const selected = snapshot.variantSelections[group.id] ?? group.defaultVariantId;
     variantInputs.forEach((radio, id) => { radio.checked = id === selected; });
-    group.options.forEach((option) => {
-      const optionProduct = resolveProductVariant(
-        baseProduct,
-        { [group.id]: option.id },
-      ).product;
-      const formatted = pricing.formatAmount(optionProduct.price, locale);
-      variantPrices.get(option.id).textContent = formatted ?? 'Price unavailable';
-    });
+    selectedVariantLabel.textContent = group.options.find((option) => option.id === selected)?.label || '';
   }
 
   function render(snapshot) {
@@ -238,13 +225,13 @@ export default function decorate(block) {
     renderVariantOptions(product, snapshot);
     if (product !== currentProduct) {
       currentProduct = product;
-      const isDemonstration = product.pdpContentProvenance?.kind === 'demonstration';
+      const isDemonstration = hasProductDemonstration(product);
       badge.textContent = product.badge || '';
       badge.hidden = !product.badge?.trim();
       subtitle.textContent = product.subtitle || '';
       subtitle.hidden = !product.subtitle?.trim();
       title.textContent = product.name;
-      rating.textContent = product.rating !== undefined
+      ratingValue.textContent = product.rating !== undefined
         ? new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(product.rating)
         : '';
       rating.hidden = product.rating === undefined;
@@ -252,7 +239,7 @@ export default function decorate(block) {
       if (rating.hidden) rating.removeAttribute('aria-label');
       else rating.setAttribute('aria-label', `Rating ${rating.textContent} out of 5`);
       reviewCount.textContent = product.reviewCount !== undefined
-        ? `${isDemonstration ? 'Demonstration review count: ' : 'Review count: '}${product.reviewCount}`
+        ? `Review count: ${product.reviewCount}`
         : '';
       reviewCount.hidden = product.reviewCount === undefined;
       summaries.replaceChildren();
@@ -274,7 +261,7 @@ export default function decorate(block) {
             highlightIcon(doc, entry.icon, 'product-information-summary-icon'),
             element('span', '', entry.value),
           );
-          pair.append(element('dt', '', entry.label), value);
+          pair.append(element('dt', '', productSpecificationLabel(entry.label)), value);
           summaries.append(pair);
         });
       summaries.hidden = !summaries.children.length;
@@ -288,9 +275,9 @@ export default function decorate(block) {
           return item;
         }));
       features.hidden = !features.children.length;
-      demonstration.hidden = !isDemonstration || (badge.hidden && subtitle.hidden
-        && summaries.hidden && features.hidden && reviewCount.hidden
-        && product.originalPrice === undefined);
+      demonstration.hidden = !isDemonstration;
+      if (isDemonstration) demonstration.dataset.productDisclosure = 'demonstration';
+      else delete demonstration.dataset.productDisclosure;
       [badge, subtitle, summaries, features, reviewCount].forEach((node) => {
         if (isDemonstration) node.setAttribute('aria-describedby', demonstration.id);
         else node.removeAttribute('aria-describedby');
@@ -339,7 +326,7 @@ export default function decorate(block) {
   const lifecycle = watchProductDetail(block, render, () => {
     events?.abort();
     events = null;
-  });
+  }, { title, disclosure: demonstration });
   function bindEvents() {
     if (events || !block.isConnected) return;
     events = new AbortController();

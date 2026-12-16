@@ -36,8 +36,8 @@ export default function decorate(block) {
   const toolbar = element('div', 'related-products-toolbar');
   const controls = element('div', 'related-products-controls');
   controls.hidden = true;
-  const previous = element('button', 'related-products-previous', '\u2190');
-  const next = element('button', 'related-products-next', '\u2192');
+  const previous = element('button', 'related-products-previous ds-button-icon');
+  const next = element('button', 'related-products-next ds-button-icon');
   [previous, next].forEach((button, index) => {
     button.type = 'button';
     button.title = index ? 'Next products' : 'Previous products';
@@ -61,7 +61,7 @@ export default function decorate(block) {
   const list = element('ul', 'related-products-list');
   list.id = `related-products-list-${sequence}`;
   list.setAttribute('role', 'list');
-  const range = element('p', 'related-products-range');
+  const range = element('p', 'related-products-range ds-visually-hidden');
   range.setAttribute('role', 'status');
   range.setAttribute('aria-atomic', 'true');
   const empty = element('p', 'related-products-empty', 'No related products found.');
@@ -171,10 +171,10 @@ export default function decorate(block) {
     title.append(link);
     body.append(title);
     if (Number.isFinite(product.rating)) {
-      const rating = element('p', 'related-products-rating');
+      const rating = element('p', 'related-products-rating ds-rating');
       rating.setAttribute('role', 'img');
       rating.setAttribute('aria-label', `Rating: ${product.rating} out of 5`);
-      const star = element('span', 'related-products-star', '\u2605');
+      const star = element('span', 'related-products-star ds-rating-star');
       star.setAttribute('aria-hidden', 'true');
       rating.append(star, doc.createTextNode(String(product.rating)));
       body.append(rating);

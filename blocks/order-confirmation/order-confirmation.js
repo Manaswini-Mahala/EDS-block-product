@@ -91,8 +91,10 @@ export default function decorate(block) {
 
   function humanLocation(deliveryDetails) {
     const country = countries.find((entry) => entry.id === deliveryDetails?.country)?.name;
-    const state = states.find((entry) => entry.id === deliveryDetails?.state)?.name;
-    const city = cities.find((entry) => entry.id === deliveryDetails?.city)?.name;
+    const state = states.find((entry) => entry.id === deliveryDetails?.state)?.name
+      ?? (typeof deliveryDetails?.state === 'string' ? deliveryDetails.state : undefined);
+    const city = cities.find((entry) => entry.id === deliveryDetails?.city)?.name
+      ?? (typeof deliveryDetails?.city === 'string' ? deliveryDetails.city : undefined);
     return { country: country ?? deliveryDetails?.country ?? '', state: state ?? deliveryDetails?.state ?? '', city: city ?? deliveryDetails?.city ?? '' };
   }
 
@@ -124,7 +126,9 @@ export default function decorate(block) {
     const success = add('div', 'order-confirmation-success');
     const successMark = add('div', 'order-confirmation-success-mark');
     successMark.setAttribute('aria-hidden', 'true');
-    successMark.append(add('span', 'order-confirmation-check'));
+    const check = icon('check');
+    check.classList.add('order-confirmation-check');
+    successMark.append(check);
     ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'].forEach((name) => {
       successMark.append(add('span', `order-confirmation-confetti order-confirmation-confetti-${name}`));
     });

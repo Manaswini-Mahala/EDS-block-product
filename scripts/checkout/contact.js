@@ -2,6 +2,7 @@ import { normalizeConfiguration } from '../forms/schema.js';
 import { validateValues } from '../forms/validation.js';
 import { countries, dialCountryOptions } from '../config/countries.js';
 import assertFieldPurposes from './field-policy.js';
+import locationService from '../services/location-service.js';
 
 export { formSchemaKey as contactSchemaKey } from '../forms/schema.js';
 
@@ -9,16 +10,32 @@ export { formSchemaKey as contactSchemaKey } from '../forms/schema.js';
 /** @typedef {import('../models/forms').FormValues} FormValues */
 
 const mandatory = Object.freeze({
-  fullName: { type: 'text', autocomplete: 'name' },
+  firstName: { type: 'text', autocomplete: 'given-name' },
+  lastName: { type: 'text', autocomplete: 'family-name' },
   email: { type: 'email', autocomplete: 'email' },
   dialCountry: { type: 'select', autocomplete: 'country' },
   mobile: { type: 'tel', autocomplete: 'tel-national' },
 });
 const contactAutocomplete = { email: 'email', tel: 'tel-national' };
+const spans = { firstName: 6, lastName: 6, email: 6, dialCountry: 2, mobile: 4 };
 
 /** @param {FormSchema} source @returns {FormSchema} */
 export function prepareContactSchema(source) {
-  const schema = normalizeConfiguration(source);
+  let schema = normalizeConfiguration(source);
+  const legacy = schema.fields.find((field) => field.id === 'fullName');
+  if (legacy) {
+    if (legacy.type !== 'text' || !legacy.required || legacy.visibleWhen
+      || (legacy.defaultValue !== undefined && legacy.defaultValue !== '')
+      || schema.fields.some((field) => ['firstName', 'lastName'].includes(field.id))) {
+      throw new TypeError('Legacy Contact name configuration is incompatible.');
+    }
+    const fields = schema.fields.flatMap((field) => (field.id === 'fullName'
+      ? [
+        { ...field, id: 'firstName', label: 'First Name', placeholder: 'Enter first name', autocomplete: 'given-name' },
+        { ...field, id: 'lastName', label: 'Last Name', placeholder: 'Enter last name', autocomplete: 'family-name' },
+      ] : [field])).map((field, index) => ({ ...field, order: (index + 1) * 10 }));
+    schema = normalizeConfiguration({ ...schema, fields });
+  }
   Object.entries(mandatory).forEach(([id, contract]) => {
     const field = schema.fields.find((item) => item.id === id);
     if (!field || field.type !== contract.type || !field.required || field.visibleWhen
@@ -39,24 +56,48 @@ export function prepareContactSchema(source) {
         ? mandatory[/** @type {keyof typeof mandatory} */ (field.id)] : undefined;
       const autocomplete = contract?.autocomplete
         ?? contactAutocomplete[/** @type {keyof typeof contactAutocomplete} */ (field.type)];
-      return autocomplete && !field.autocomplete ? { ...field, autocomplete } : field;
+      return {
+        ...field,
+        ...(Object.hasOwn(spans, field.id)
+          ? { span: spans[/** @type {keyof typeof spans} */ (field.id)] } : {}),
+        ...(autocomplete && !field.autocomplete ? { autocomplete } : {}),
+      };
     }),
   });
+}
+
+/** @param {FormValues} values */
+export function contactFullName(values) {
+  const names = [values.firstName, values.lastName];
+  if (names.every((value) => typeof value === 'string' && value.trim())) {
+    return names.map((value) => String(value).trim()).join(' ');
+  }
+  return typeof values.fullName === 'string' ? values.fullName : '';
 }
 
 /** @param {FormValues} values @param {FormSchema} schema
  * @returns {import('../models/forms').ValidationResult} */
 export function validateContactDetails(values, schema) {
-  const generic = validateValues(schema, values);
+  const available = locationService.peekCountries();
+  const generic = validateValues(schema, values, {
+    dialCountry: { options: available?.map((item) => ({
+      value: item.iso2, label: `${item.name} (${item.dialCode})`,
+    })) ?? [] },
+  });
   const errors = { ...generic.errors };
-  const name = values.fullName;
-  if (typeof name === 'string' && name.trim()
-    && (name.length > 200 || !/\p{L}/u.test(name)
-      || !/^[\p{L}\p{M}\p{Zs}'\u2019.-]+$/u.test(name))) {
-    errors.fullName = 'Enter a name using letters, spaces, apostrophes or hyphens.';
-  }
+  ['firstName', 'lastName'].forEach((id) => {
+    const name = values[id];
+    if (typeof name === 'string' && name.trim()
+      && (name.length > 200 || !/\p{L}/u.test(name)
+        || !/^[\p{L}\p{M}\p{Zs}'\u2019.-]+$/u.test(name))) {
+      errors[id] = 'Use letters, spaces, apostrophes or hyphens.';
+    }
+  });
+  if (errors.dialCountry) errors.dialCountry = 'Choose a code.';
   const country = countries.find((item) => item.id === values.dialCountry);
-  if (values.dialCountry && !country) errors.dialCountry = 'Choose a supported country.';
+  if (values.dialCountry && (!country || !available?.some((item) => item.iso2 === values.dialCountry))) {
+    errors.dialCountry = 'Choose a valid code.';
+  }
   const { mobile } = values;
   if (typeof mobile === 'string' && mobile.trim() && country) {
     const pattern = country.id === 'IN' ? /^[6-9][0-9]{9}$/ : /^[2-9][0-9]{2}[2-9][0-9]{6}$/;

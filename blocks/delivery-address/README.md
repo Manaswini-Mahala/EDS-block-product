@@ -94,24 +94,28 @@ It owns frozen `states: {id,countryId,name}[]` and `cities: {id,stateId,name}[]`
 | US / US-CA California | US-CA-LAX Los Angeles; US-CA-SFO San Francisco |
 | US / US-NY New York | US-NY-NYC New York City; US-NY-BUF Buffalo |
 
-City IDs are stable application identifiers, not an asserted external standard.
-All providers are derived from these records. Adding states/cities requires only
-geography data edits, no block/State/renderer change. Adding countries additionally
-requires an applicable postal rule. This is a bounded demonstration subset, neither
-comprehensive geography nor confirmed delivery coverage. No API is called.
+These records are retained only for schema compatibility and explicit saved-ID lookup,
+not active dropdown options or verification. IN-KA-MYS maps to the provider's Mysore.
+New state/city values use API names. The shared Location Service obtains countries,
+states and cities using CountriesNow GET endpoints, caches successful/in-flight lookups,
+and permits retry after failures. Supported IN/US codes are configurable; additional
+countries need applicable postal and national-phone rules.
 
-The immutable static schema contains complete demonstration options. Runtime maps
-derive only currently applicable state/city options, native disabling and associated
-guidance. Country/state/city start blank. State stays disabled until valid country;
-City until a valid state in that country. Empty available lists also disable safely.
-No country is inferred from Contact, currency, locale or location.
+The immutable schema retains existing sheet references. Runtime maps use only verified
+API options for the current parents, except disabled saved-choice placeholders while
+loading. Country/state/city start blank unless restored. State/City enable only after
+their corresponding lookup succeeds. Loading/error messages and Retry remain separate
+from field validation. Responses are bounded to 2 MiB and 5,000 entries, without silent
+truncation. No country is inferred from Contact, currency, locale or location.
 
 Changing country clears state/city; changing state clears city. Changed parents take
 precedence over descendants supplied in the same patch. IDs/types are checked first;
 effective unsupported nonempty geographic selections reject atomically. No-op parents
 retain valid descendants. Postal/address lines and extra fields survive parent changes.
-Static schema is never reloaded on selection changes, and runtime maps never enter
-configuration-loader caching. No expression language or dependency framework exists.
+Schema is never reloaded on selection changes. Per-instance generations prevent stale
+responses from updating another selection. Draft geography is retained while loading
+or after failures, but mandatory values cannot validate before matching API options.
+No customer contact information or street address is sent to the provider.
 
 ## State and Ownership
 
@@ -153,11 +157,17 @@ under wrapped labels. Additional fields participate normally, including conditio
 fields. No fixed child-count selectors, CSS reordering or JavaScript resize listener.
 
 Native labels, required/disabled semantics, 44px controls, visible focus, associated
-help/errors, error summary and keyboard order are retained. Native closed selects may
+help/errors and keyboard order are retained; the redundant visible error summary is
+omitted consistently with Contact. Native closed selects may
 truncate a long selected label to fit; full option names remain in the native menu.
 Initial required errors are not displayed. Blur reviews one field; explicit validation
 reviews all and focuses the first enabled invalid control. Country changes revalidate
 reviewed postal codes without changing their input. Unrelated focus/caret stays intact.
+
+Stage 3 shares the aligned field subgrid and four-pixel helper/error spacing with
+Contact. Disabled State/City controls show neither required errors nor red borders,
+and no prerequisite instructional text. Mandatory validation still blocks checkout
+until those selections are enabled and verified. API-loading/error/retry messages remain.
 If an external parent change disables the focused child, only that instance focuses
 its nearest enabled parent. Other instances/unrelated controls do not lose focus.
 

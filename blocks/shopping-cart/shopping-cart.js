@@ -6,6 +6,8 @@ import createCurrencyService from '../../scripts/services/currency-service.js';
 import readProductSource from '../../scripts/config/product-source.js';
 import { buildProductUrl, cartSourceForPath } from '../../scripts/utils/product-navigation.js';
 import { getDiscoveryPricing, registerCommerceLifecycle } from '../../scripts/utils/product-discovery-context.js';
+import createToastNotification from '../../scripts/utils/toast-notification.js';
+import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -60,9 +62,9 @@ export default function decorate(block) {
   status.setAttribute('aria-atomic', 'true');
   const warning = element('p', 'warning');
   const retrySave = button('Retry saving', 'retry-save');
-  const feedback = element('p', 'feedback');
-  feedback.setAttribute('role', 'status');
-  feedback.setAttribute('aria-atomic', 'true');
+  const actionError = element('p', 'action-error');
+  actionError.setAttribute('role', 'alert');
+  actionError.hidden = true;
   const list = element('ul', 'items');
   list.setAttribute('aria-label', 'Cart products');
   const empty = element('p', 'empty', 'Your cart is empty.');
@@ -75,7 +77,7 @@ export default function decorate(block) {
   const savedList = element('ul', 'saved-items');
   savedList.setAttribute('aria-label', 'Saved products');
   savedSection.append(savedHeading, savedList);
-  content.append(toolbar, status, warning, retrySave, feedback, list, empty);
+  content.append(toolbar, status, warning, retrySave, actionError, list, empty);
   if (continueLink) content.append(continueLink);
   content.append(savedSection);
   block.replaceChildren(authored, content);
@@ -88,24 +90,28 @@ export default function decorate(block) {
   let observer;
   let pricing;
   let configurationError = '';
+  let toast;
+  const desktop = win.matchMedia(discoveryDesktopMedia);
 
   function money(amount) {
     return amount ? currency.formatMoney(amount, locale) : 'Price unavailable';
   }
 
-  function run(action, message, focusTarget) {
+  function run(action, notification, focusTarget) {
     if (!connected || !block.isConnected) return;
     const active = doc.activeElement;
+    actionError.hidden = true;
+    actionError.textContent = '';
     try {
-      const result = action();
-      feedback.textContent = result.commercePersistence.writeStatus === 'success' ? message
-        : `${message} Changes are available in this session only.`;
+      action();
+      if (notification) toast.show({ ...notification, returnFocus: () => focusTarget });
       if (active && (!active.isConnected || active.disabled || active.closest('[hidden]'))) {
         const destination = focusTarget?.closest('[hidden]') ? heading : focusTarget;
         destination?.focus();
       }
     } catch (error) {
-      feedback.textContent = error.message;
+      actionError.textContent = error.message;
+      actionError.hidden = false;
     }
   }
 
@@ -171,24 +177,49 @@ export default function decorate(block) {
       current: null,
       imageUrl: null,
     };
+    function productName() {
+      return entry.current.product?.name ?? entry.link.textContent;
+    }
+    const removeDestination = saved ? 'your saved items' : 'your cart';
+    const moveOutcome = saved ? 'moved back to your cart' : 'saved for later';
     remove.addEventListener('click', () => run(() => (saved ? store.removeSavedItem(id, variantId)
-      : store.removeFromCart(id, variantId)), 'Item removed.', saved ? savedHeading : heading));
+      : store.removeFromCart(id, variantId)), {
+      type: 'neutral',
+      title: 'Item removed',
+      message: `${productName()} has been removed from ${removeDestination}.`,
+    }, saved ? savedHeading : heading));
     move.addEventListener('click', () => run(
       () => (saved ? store.restoreSavedItem(id, variantId)
         : store.moveCartItemToSaved(id, variantId)),
-      saved ? 'Moved to cart with quantity 1.' : 'Saved for later.',
+      {
+        title: saved ? 'Moved to cart' : 'Saved for later',
+        message: `${productName()} has been ${moveOutcome}.`,
+      },
       saved ? heading : savedHeading,
     ));
-    acknowledge.addEventListener('click', () => run(() => store.acknowledgeCartPriceChange(id, entry.current.currentPriceMinor, variantId), 'Price change acknowledged.', input));
+    acknowledge.addEventListener('click', () => run(
+      () => store.acknowledgeCartPriceChange(id, entry.current.currentPriceMinor, variantId),
+      null, input,
+    ));
     function updateQuantity(value) {
       if (!connected || !block.isConnected) return;
       error.textContent = '';
+      actionError.hidden = true;
+      actionError.textContent = '';
       try {
         store.setCartQuantity(id, value, variantId);
         input.setAttribute('aria-invalid', 'false');
         const result = store.getState();
-        feedback.textContent = result.commercePersistence.writeStatus === 'success'
-          ? 'Quantity updated.' : 'Quantity updated. Changes are available in this session only.';
+        const committed = result.cart.find((line) => (
+          cartIdentity(line.productId, line.variantId) === cartIdentity(id, variantId)
+        ));
+        if (!committed) throw new Error('The updated cart item could not be found.');
+        toast.show({
+          key: `quantity:${cartIdentity(id, variantId)}`,
+          title: 'Quantity updated',
+          message: `${productName()} quantity updated to ${committed.quantity}.`,
+          returnFocus: () => input,
+        });
         if (doc.activeElement?.disabled) input.focus();
       } catch (failure) {
         input.setAttribute('aria-invalid', 'true');
@@ -291,6 +322,7 @@ export default function decorate(block) {
     if (!ready) message = 'Loading your cart...';
     if (snapshot.status === 'error') message = 'Products could not be loaded. Please retry.';
     status.textContent = configurationError || message;
+    status.hidden = !status.textContent;
     const persistence = snapshot.commercePersistence;
     const unreadable = ['invalid-data', 'storage-error', 'storage-unavailable'].includes(persistence.readStatus)
       && persistence.writeStatus !== 'success';
@@ -336,7 +368,7 @@ export default function decorate(block) {
   refresh.addEventListener('click', refreshCatalogue);
   retrySave.addEventListener('click', () => run(() => store.retryCommercePersistence(
     retrySave.dataset.replace === 'true',
-  ), 'Cart changes saved.', heading));
+  ), null, heading));
 
   function disconnect() {
     connected = false;
@@ -344,10 +376,18 @@ export default function decorate(block) {
     unsubscribePrices?.();
     disposeLifecycle?.();
     observer?.disconnect();
+    toast?.dispose();
   }
   function connect() {
     if (connected) return;
     connected = true;
+    toast = createToastNotification(doc, {
+      getPosition: () => ({
+        placement: desktop.matches ? 'top' : 'bottom',
+        offset: desktop.matches
+          ? Math.max(0, doc.querySelector('header')?.getBoundingClientRect().bottom ?? 0) : 0,
+      }),
+    });
     try {
       const metadata = readProductSource(doc);
       const expected = cartSourceForPath(doc.location.pathname);

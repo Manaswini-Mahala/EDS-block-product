@@ -93,6 +93,7 @@ test('default variants are canonical Listing, filter, sort and comparison produc
     searchQuery: '',
     selectedCategories: [],
     selectedBrands: [],
+    selectedAvailability: [],
     minPrice: null,
     maxPrice: null,
   };
@@ -108,6 +109,32 @@ test('default variants are canonical Listing, filter, sort and comparison produc
   const nonVariant = dummyProducts.find((product) => product.id === '1');
   assert.equal(nonVariant.variantGroups, undefined);
   assert.equal(nonVariant.price, 99);
+});
+
+test('authored laptop copy stays concise and API descriptions survive RAM selection', () => {
+  localProducts.forEach((product) => {
+    assert.equal(product.description.length < 100, true);
+    product.variantGroups[0].options.forEach((option) => {
+      assert.equal(/demonstration|locally authored|default configuration/i.test(
+        [option.overrides.subtitle, option.overrides.description, ...option.overrides.highlights]
+          .join(' '),
+      ), false);
+    });
+  });
+  const [laptop] = normalizeDummyJSONCatalogue({
+    products: [{
+      ...dummyRecords.find((product) => product.id === 78),
+      description: 'Provider catalogue description.',
+    }],
+    total: 1,
+    skip: 0,
+    limit: 1,
+  }, 'https://dummyjson.com/products?limit=0&skip=0', enrichment.dummyjson);
+  assert.equal(laptop.description, 'Provider catalogue description.');
+  const alternate = resolveProductVariant(laptop, { ram: 'dummyjson-78-ram-16gb' }).product;
+  assert.equal(alternate.description, laptop.description);
+  assert.equal(alternate.price, 2199.99);
+  assert.equal(alternate.specifications.ram, '16 GB');
 });
 
 test('variant definitions reject missing defaults, duplicate IDs and invalid sale relationships', () => {

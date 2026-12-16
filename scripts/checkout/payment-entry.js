@@ -8,7 +8,7 @@ import { addressOptionProviders } from '../config/address-geography.js';
 import loadShippingPresentation from '../config/shipping-presentation.js';
 import { draftFieldTypes } from '../config/checkout.js';
 import { validateContactDetails } from './contact.js';
-import { validateAddressDetails } from './address.js';
+import { validateAddressDetails, loadAddressLocations } from './address.js';
 
 /** @param {Document} document @param {string | URL} url
  * @param {import('../models/product-discovery').ProductSource} source */
@@ -117,6 +117,8 @@ export default function createPaymentEntry({
       state.initializeCheckoutDraft();
       state.initializeContactDetails(contact, owner);
       state.initializeDeliveryAddressDetails(address, owner);
+      await loadAddressLocations(state.getState().checkoutDetails.deliveryAddress);
+      if (current !== generation || requestController.signal.aborted) throw new Error('Entry superseded.');
       status = 'ready';
     } finally { clearTimeout(timer); }
   }

@@ -170,7 +170,12 @@ Hero, a separate Progress section, then Shopping Cart and Order Summary in the
 same section. No DA.live document was changed or published.
 
 TECH10 and uncapped COUPON use validated rules from `data/coupons.json`, not product
-records or duplicated JS rules. Invalid attempts never replace an existing applied
+records or duplicated JS rules. FLAT10 demonstrates a fixed USD10 discount; SAVE15
+demonstrates 15%, a USD100 merchandise minimum, USD50 cap and UTC expiry. EXPIRED10
+demonstrates an expired coupon. The shared service checks eligibility against canonical
+pre-discount merchandise; frontend and backend reuse the same calculator. One
+lifecycle-managed expiry timer per Order Context removes expired applications without
+cart edits. Invalid attempts never replace an existing valid applied
 coupon or its saved preference. Desktop Progress uses inline circles/labels with
 centered connectors between groups. Mock shipping/tax, preferences and Money use
 shared App State and the existing document quote. The approved display policy
@@ -249,7 +254,8 @@ in standalone fixtures. There is no CSS `@import`, compilation or loader change.
 
 - `tokens.css` owns reusable values and all existing site/`--product-*` aliases.
 - `styles.css` owns global EDS typography, authored `.button` variants, section
-	containers and the existing PDP section layout. Their appearance is unchanged.
+	containers and the existing PDP section layout. Stage 1 standardises typography;
+	section composition, containers and layout breakpoints are unchanged.
 - `components.css` provides opt-in `.ds-*` classes. Existing blocks are not migrated.
 - `fonts.css` retains the existing font-loading path; `lazy-styles.css` remains for
 	genuinely nonessential additions, not tokens or essential controls.
@@ -266,7 +272,7 @@ inventory; prepend the category shown in the first column.
 | `--ds-color-` | `border`, `divider`, `surface-soft`, `selected`, `error`, `success`, `warning`, `focus`, `disabled-background`, `disabled-text`, `disabled-border` |
 | `--ds-font-family-` | `body`, `heading` |
 | `--ds-font-size-` | `body-m`, `body-s`, `body-xs`, `heading-xxl`, `heading-xl`, `heading-l`, `heading-m`, `heading-s`, `heading-xs` |
-| `--ds-font-size-` | `product`, `product-title`, `product-description`, `pdp-title`, `price-card`, `price-detail`, `supporting`, `caption` |
+| `--ds-font-size-` | `product`, `product-title`, `product-title-compact`, `product-description`, `pdp-title`, `price-card`, `price-detail`, `supporting`, `caption` |
 | `--ds-font-weight-` | `normal`, `medium`, `semibold`, `bold` |
 | `--ds-line-height-` | `body`, `heading`, `control`, `detail`, `title`, `price` |
 | `--ds-space-` | `0`, `1`, `2`, `3`, `4`, `5`, `6`, `8`, `10` (0/4/8/12/16/20/24/32/40px) |
@@ -279,14 +285,32 @@ inventory; prepend the category shown in the first column.
 | Other | `--ds-letter-spacing`, `--ds-control-height`, `--ds-command-height`, `--ds-checkbox-size`, `--ds-icon-size`, `--ds-nav-height`, `--ds-authored-button-padding` |
 
 Site links stay blue; commerce primary actions stay purple; secondary shared
-actions use the existing neutral site colours. Success reuses the existing
-availability accent, and warning reuses muted commerce ink: always provide text,
+actions use the existing neutral site colours. Success is green `#15803d`,
+error is `#93362c`, and warning is amber `#92400e`: always provide text,
 not colour alone. Site/commerce text and surfaces remain separate semantic roles.
 Authored buttons retain their 2.4em pill radius; shared controls use 6px/44px, while
 48px command height remains available. PDP title/price typography is intentionally
 different from card typography. Both existing 2px and 3px focus offsets are retained.
 
-Site typography still changes at 900px. Responsive conventions remain literal
+Application text and headings use supplied Roboto weights 400, 500 and 700.
+The legacy `semibold` token aliases 700; shared buttons and labels use 500.
+Roboto Condensed remains available only for intentionally authored editorial use.
+General body is 16px, commerce/controls 14px, supporting text 13px and captions 12px.
+Page/PDP titles use `pdp-title` (28px, then 32px at 900px); section headings use
+`heading-s` (20px, then 24px). The legacy product-title role remains 20px;
+Listing scopes its Grid titles to 18px. Compact titles are 16px, card prices 22px
+and detail prices 30px. Legacy heading-size tokens remain available:
+`heading-xxl`/`heading-l` map to page titles, `heading-xl`/`heading-m` to section
+headings and `heading-xs` to compact titles. Global h1/h2 use page/section roles;
+h3 through h6 use 20px/16px/14px/13px without changing semantic heading levels.
+Blocks with literal font sizes or weights require a later scoped migration.
+
+Line heights are unitless: `heading` 1.25, product `title` 1.3, `body` 1.5,
+`control` 1.4 and `price` 1.2. The retained `detail` token aliases `body`.
+Supporting text, captions and ratings reuse `control`; no duplicate role tokens
+are needed. Icon/navigation geometry may intentionally keep a line height of 1.
+
+Responsive conventions remain literal
 480px (compact details), 600px (intermediate layouts), 900px (desktop interactions)
 and 1100px (wide recommendation layout). Do not use `var()` in media thresholds;
 keep matching CSS/JavaScript queries consistent within each component. Product
@@ -307,7 +331,7 @@ Use `.ds-button` with one colour variant: `.ds-button-primary`,
 `.ds-button-icon` for a stable square icon control and supply an accessible name.
 `.ds-button-command` supplies a 48px minimum height with 8px/16px padding. Standard
 buttons use 44px minimum height, 8px/12px padding, a 1px border, 6px radius,
-14px/600 typography and an 8px icon gap. Scoped compatibility selectors apply this
+14px/500 typography and an 8px icon gap. Scoped compatibility selectors apply this
 same base to existing Product Discovery controls without changing handlers or
 turning ordinary content links into buttons. Primary, outline, quiet, selected
 and chip variants remain distinct; segmented corners, 44px steppers/navigation
@@ -319,13 +343,24 @@ classes with legacy `.button` styling. Hover, active, pressed/current, focus,
 disabled and busy presentation are provided without adding behaviour.
 
 Use `.ds-control` on inputs, selects and textareas, `.ds-checkbox` on native
-checkboxes and `.ds-label` on associated labels. Apply `aria-invalid="true"` with
+checkboxes or radios and `.ds-label` on associated labels. Native choice controls
+retain their browser semantics and use a 20px indicator; the generic form choice
+row supplies the 44px minimum target. Selects share a chevron with room for its
+text, and restore the native arrow in forced colours. Apply `aria-invalid="true"` with
 an associated error message. Prefer native `disabled`; `aria-disabled` and
 `aria-busy` only style/announce state and do not prevent activation. Consumers must
 guard their handlers and provide loading/status feedback without removing labels.
 `.ds-focus` adds the shared focus ring; `.ds-visually-hidden` keeps noninteractive
 supporting text accessible. Do not use it to conceal focusable controls. Shared
 controls respect reduced motion and provide forced-colour focus indicators.
+
+`.ds-panel` provides an opt-in flat panel: surface background, divider border,
+8px radius and 16px padding (24px from 900px). It adds no grid, margin or shadow;
+existing blocks are not opted in during Stage 1. Reuse `.generic-form-help`,
+`.generic-form-error` and the existing error-summary markup inside `.generic-form`
+for supporting and validation text; CSS never changes when validation is revealed.
+Existing spacing, shape, focus and elevation tokens are retained. Overlay-shadow
+consolidation is deferred until the owning overlay styles are migrated.
 
 Keep media dimensions, grids, dropdown/dialog placement, tables, selected-group
 visibility, section composition and block lifecycle rules in the owning block.
@@ -339,6 +374,137 @@ block merely because a token now exists. Local `--ds-button-*` properties are
 component implementation details, not additional global design tokens.
 
 ## Product Discovery foundation (Phase 1)
+
+### Stage 2 visual consistency
+
+Header and Footer align to the shared 1200px content container and 24px/32px
+responsive gutters. Hero preserves its gradient and responsive media, using the
+page-title, body, radius and spacing tokens. Listing, Filter and Comparison use
+Roboto 400/500/700, shared section-heading roles and existing control geometry.
+Listing sorting and Filter text/select/checkbox controls reuse `.ds-control`,
+`.ds-label` and `.ds-checkbox` rather than duplicate their base presentation.
+
+Listing ratings display only the original numeric value beside an `aria-hidden`
+purple star. The containing `role="img"` has one complete `aria-label`, for example
+`Rating: 3.53 out of 5`. Reuse `.ds-rating` with `.ds-rating-star` for compact
+ratings: inline-flex centring, a 4px gap, medium-weight 13px purple text and a
+nonshrinking 14px purple star in both Grid and List.
+The decorative star reuses the existing Information/Related star polygon,
+without importing another block or adding a JavaScript utility. Grid cards use
+row subgrids to align titles, prices, Compare and Add controls across each row,
+including wrapping names and optional metadata. List remains a compact layout;
+the existing 450px, 900px and 1065px presentation/loading boundaries are unchanged.
+Grid product names use 18px and prices 22px; compact List uses 16px. Success feedback
+uses the semantic green token; button timing, labels and toast behaviour are unchanged.
+
+The shared toast uses top-aligned grid items, a 24px status/title line and a
+top-aligned 24px close glyph inside a minimum 44px target. Its 16px padding, 8px
+column gap, 4px title/message gap and control line height keep long messages
+within the flexible copy column without stretching the close control. Dismissal,
+auto-dismiss, hover/focus handling and action links retain their existing behaviour.
+
+Filter anchored popups, prefix search, alphabetical columns and full-screen mobile
+dialog retain their existing mechanisms. Comparison keeps text-only ratings, table
+semantics, local scrolling, sticky bar and bottom sheet. Component-specific image
+ratios, popup dimensions, navigation glyph geometry and breakpoint values stay local.
+No PDP, purchasing flow, data/service/state or authoring migration is included.
+
+### Stage 3 PDP visual consistency
+
+The five PDP blocks now consume the same Roboto weights, unitless line heights,
+spacing, colours and control geometry as Listing. Information uses the responsive
+28px/32px PDP title and 30px price roles; Information and Related reuse `.ds-rating`
+and `.ds-rating-star`, preserving accessible names and meaningful review counts.
+Tabs keeps five-star fractional ratings and native star radios, now primary purple,
+and adopts `.ds-label`, `.ds-control` and the shared primary review-submit button.
+Actions reuses the shared quantity field, label and existing primary/outline
+commands; no Buy Now control is currently implemented or introduced.
+
+Gallery and Related navigation use `.ds-button-icon`; Related reuses the existing
+arrow SVG. Related cards retain their horizontal carousel and compact 16px titles
+and prices, with natural-height title rows above aligned rating/price rows.
+Gallery proportions, 72px thumbnails and focus gutters, viewer geometry, local tab
+scrolling and the 480px/600px/900px/1100px responsive boundaries remain intentional.
+The existing page containers/gutters, selection/pricing pipeline and commerce
+actions are unchanged. Stage 4 below refines title placement and variant presentation.
+
+Focused browser checks: `/test/pdp-blocks.html?only=stage4` (`stage3` remains an alias)
+run isolated Local and
+DummyJSON fixtures sequentially, including long content, typography, breakpoint
+boundaries, compact/fractional ratings, review controls, gallery navigation/viewer,
+related-card alignment and variant-driven content/price updates. Commerce checks use
+isolated fixture storage, not the live cart.
+
+### Stage 4 presentation and responsive PDP
+
+Listing overrides the existing product-title role locally to 18px, leaving legacy
+20px consumers in Header and purchasing blocks untouched. Card descriptions use
+the 14px commerce role at a 1.5 line height. Grid subgrid gaps are 8px; prices,
+Compare and Add remain aligned without fixed title heights or truncation.
+
+Local laptop descriptions come from `data/products.json`, including default and
+alternate variant overrides. Those authored strings are now concise, with simple
+RAM subtitles/highlights. DummyJSON descriptions come from the provider: description
+overrides were removed from the five laptop entries in `data/product-enrichment.json`
+so neither default normalization nor later RAM resolution replaces provider copy.
+Placeholder/sample merchandising wording was removed; provenance, prices, IDs,
+SKUs, stock and specification values are retained. The API-first normalizer and
+variant resolver are unchanged.
+
+`watchProductDetail` in the existing shared lifecycle utility coordinates the
+presentation only. Below 900px (the actual full-width-gallery boundary), a unique
+same-section Information/Gallery pair moves its single title node into a wrapper
+immediately before Gallery. A comment anchor restores it on desktop, loading,
+unpairing or disconnect. One document media listener shares the existing observer;
+no CSS-only reading-order change, duplicate heading, block import or authoring edit
+is involved. Standalone blocks and ambiguous pairs are not rearranged.
+
+The same registry selects one demonstration disclosure per section, preferring
+Information and retaining Tabs/Actions fallbacks when used independently.
+Demonstration provenance remains in the data. Missing-data examples in Q&A/Support
+remain explicitly labelled. Specification labels are formatted for display only,
+including RAM/SKU; original keys and values are unchanged.
+
+Information uses an 8px stack, 16px commerce/content group spacing and a 24px
+description separation. Optional hidden elements contribute no gap. Generic variant
+groups render native 44px text swatches with a selected-value legend; no option
+prices are rendered, and the main price still uses the existing pricing pipeline.
+Reviews use shared form controls/buttons without an outer panel. The summary and
+form headings use compact 16px/500 typography beneath Product Details, with a subtle
+neutral divider. The form's DOM/tab order is rating stars, name, review text and
+Submit. Field labels and the rating legend use `ds-visually-hidden`; placeholders
+do not replace accessible names. Inputs/placeholders use 14px/400 text and neutral
+borders; field groups use 12px gaps and major groups/button spacing use 16px.
+The resizable textarea starts at 96px. Purple 20px stars are centred in native 44px
+radio targets; selected/hovered values use cumulative fills without backgrounds
+or underlines, and keyboard focus retains its ring. While Reviews is active, the
+existing scrolling viewport uses a rounded 4px neutral scrollbar in Chromium and
+a native thin scrollbar in Firefox, without changing panel height or scroll input
+handling. Validation, submission and rating calculations are unchanged.
+Submitted reviews use 14px/500 author names, 14px/400 neutral secondary body text,
+and five compact purple 16px rating stars, with the numeric value available only
+in the accessible rating description. The overall product summary retains its
+visible numeric value without `out of 5`; its accessible description remains complete.
+Name/rating and rating/body gaps
+are 4px and 8px; neutral separators divide reviews and separate a populated list
+from the form. Related cards retain 16px content padding, titles and bold prices,
+with 14px purple ratings and 8px grid gaps that preserve wrapped-title alignment.
+
+The thumbnail strip retains 72px images, mobile horizontal swiping and desktop
+vertical scrolling. Additional thumbnail arrow controls and their overflow state
+were removed. Scrollbars are hidden with the standard `scrollbar-width` property
+and a WebKit fallback; native overflow scrolling remains enabled. No custom wheel,
+trackpad or touch handling is added.
+Arrow/Home/End selection and native focus reveal the selected thumbnail using local
+scrolling, without jumping the page; resize observers/listeners clean up on
+disconnect. The existing 84px desktop column, main-image proportions, main-image
+arrows, dots and enlarged-image behaviour are unchanged.
+
+Focused Listing checks:
+`/test/product-listing.html?only=stage4&source=local` and
+`/test/product-listing.html?only=stage4&source=dummyjson`. These check 18/14/22px
+Grid typography, natural wrapping, aligned prices/Compare/Add controls and compact
+List typography without running the remaining Listing suite.
 
 Phase 1 established configuration and contracts without activating the API migration.
 Phase 3 Gate 2 now connects normalized services to App State as described below;
@@ -1588,11 +1754,20 @@ Persistence warnings remain in the toast when changes are session-only.
 
 The reusable `scripts/utils/toast-notification.js` utility lazily loads
 `styles/toast-notification.css` through the existing EDS CSS loader. It supports
-success/error titles and messages, an optional safe action link, manual/automatic
+success/error titles and messages, neutral removal feedback, an optional safe
+action link, manual/automatic
 dismissal, replacement, polite/assertive announcements, hover/focus pause, and
 per-caller cleanup. It contains no commerce logic. Success expires after five
 seconds; Listing errors retain existing validation text for eight seconds and can
 be dismissed manually. Replacement clears old timers instead of stacking notices.
+An optional caller-scoped key updates the current toast in place. Cart uses a
+variant-specific quantity key, committed quantities and current product names.
+Each update cancels the old timeout and resets the shared duration; one timeout
+also handles the dismissal transition, with stale-callback guards. Synchronous
+keyed updates coalesce polite atomic announcements through `aria-busy` and the
+existing stylesheet-ready microtask, without a queue or additional timers.
+Cart warnings and validation remain inline, but transient success feedback no
+longer reserves layout space. Cart cleanup disposes its toast.
 Listing supplies positioning below the desktop Header or above the mobile/tablet
 Sort/Filter and comparison bars at the shared 1065px breakpoint. The fixed toast
 does not occupy grid space; transitions respect reduced-motion preferences.
@@ -1677,7 +1852,10 @@ optional two-cell rows:
 Keys and the visibility/layout values are case-insensitive. The last recognized
 configuration row wins. Unknown visibility tokens are ignored; unknown rows or
 rows without exactly two cells remain authored content. Empty label/placeholder
-values use their defaults. Search always remains available.
+values use their defaults. Search and Availability always remain available.
+Availability follows Price on desktop and in mobile filter navigation, without
+requiring an authoring update. `Visible filters` still controls only Category,
+Brand and Price.
 
 For example, the EDS-rendered filter can be:
 
@@ -1729,6 +1907,25 @@ zero; invalid bounds show an inline error and leave the last valid state intact.
 Each active criterion is individually removable. Clear All resets search and
 filters but preserves sorting and comparison selections. The listing retains
 ownership of sorting, result rendering, no-match messages, and catalogue retry.
+
+Availability has two native checkboxes, **In stock** and **Out of stock**, with
+complete-catalogue counts (including zero) and no View all action. Shared state
+stores immutable `selectedAvailability` values of `in-stock` and `out-of-stock`.
+One selection restricts results; neither or both shows all availability statuses.
+The centralized selector reuses the existing add-capacity stock rule with an
+empty cart: explicit unavailability or zero stock is unavailable, while unknown
+stock remains available unless explicitly unavailable. Cart quantities do not
+change this catalogue classification. Local JSON and DummyJSON use their existing
+normalization contracts; no additional catalogue requests are made.
+
+Availability combines with search, Category, Brand, Price and sorting, participates
+in active chips and Clear All, and shares the same controls/state across desktop
+and mobile. Effective availability changes reset desktop pagination and mobile
+progressive loading; switching between both and neither does not reset them.
+Comparison selections, display mode, currency and commerce state are preserved.
+Focused UI scenarios are available at
+`/test/advanced-search-filter.html?only=availability&source=local` and with
+`source=dummyjson`.
 
 Only the listing authors `Currency`, as the Gate 6 group default. Price filtering
 always uses canonical USD, regardless of display currency. Inputs, legends, and

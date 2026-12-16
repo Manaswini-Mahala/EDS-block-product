@@ -55,6 +55,8 @@ export function createOrderContext({
   let paymentController;
   let paymentEntryLoader;
   let entryRequest;
+  let couponTimer = null;
+  let couponDeadline = null;
   const registrations = new Map();
   const checkoutRoute = route.status === 'selected' && route.step === 'checkout';
   const paymentRoute = route.status === 'selected' && route.implemented && route.step === 'payment';
@@ -161,12 +163,30 @@ export function createOrderContext({
       } : {}),
     });
   }
+  function syncCouponExpiry(app) {
+    const expiry = app.checkout?.appliedCoupon?.definition.expiresAt;
+    const deadline = active && lifecycle?.documentElement && lifecycle.visibilityState !== 'hidden'
+      && state.revalidateCoupon && expiry ? Date.parse(expiry) : null;
+    if (deadline === couponDeadline) return;
+    if (couponTimer !== null) clearTimeout(couponTimer);
+    couponTimer = null;
+    couponDeadline = deadline;
+    if (deadline === null) return;
+    couponTimer = setTimeout(() => {
+      couponTimer = null;
+      couponDeadline = null;
+      if (!active) return;
+      if (Date.now() >= deadline) state.revalidateCoupon();
+      else syncCouponExpiry(state.getState());
+    }, Math.min(Math.max(0, deadline - Date.now()), 2147483647));
+  }
   function update() {
     if (!active) return;
     let app = state.getState();
     if (!confirmationRoute && app.status === 'ready') {
       state.initializeCheckoutPreferences(); app = state.getState();
     }
+    syncCouponExpiry(app);
     const price = confirmationRoute ? null : pricing.getSnapshot();
     const sections = checkoutRoute || paymentRoute ? authoredSections() : {};
     const inputs = [app, price, attempted, validatedInputs, checking, navigationMessage,
@@ -202,6 +222,7 @@ export function createOrderContext({
     return entryRequest;
   }
   function resume(event) {
+    syncCouponExpiry(state.getState());
     const returning = event.type === 'pageshow' ? event.persisted : lifecycle.visibilityState === 'visible';
     if (!returning) return;
     if (state.getState().status === 'ready') state.initializeCheckoutPreferences(true);
@@ -211,6 +232,7 @@ export function createOrderContext({
       state.refreshProducts().catch(() => {});
     }
     if (paymentRoute) preparePaymentEntry().catch(() => {});
+    state.revalidateCoupon?.();
   }
   function subscribe(listener) {
     if (!calculationAvailable) {
@@ -227,9 +249,9 @@ export function createOrderContext({
       offState = state.subscribe(update);
       if (calculationAvailable && !confirmationRoute) {
         if (lifecycle) {
+          lifecycle.addEventListener('visibilitychange', resume);
           if (!checkoutRoute && !paymentRoute) offLifecycle = registerCommerceLifecycle(lifecycle);
           else {
-            lifecycle.addEventListener('visibilitychange', resume);
             if (checkoutRoute || paymentRoute) {
               observer = new lifecycle.defaultView.MutationObserver((records) => {
                 const nodes = records.flatMap(({ addedNodes, removedNodes }) => [
@@ -259,6 +281,9 @@ export function createOrderContext({
       listeners.delete(notify);
       if (listeners.size) return;
       active = false;
+      if (couponTimer !== null) clearTimeout(couponTimer);
+      couponTimer = null;
+      couponDeadline = null;
       paymentController?.abort();
       paymentEntryLoader?.dispose();
       paymentEntryLoader = null;
@@ -365,10 +390,7 @@ export function createOrderContext({
     try {
       await state.refreshProducts();
       pricing.refresh?.();
-      const { coupon } = state.getState().checkout;
-      if (coupon.code && ['idle', 'pending'].includes(coupon.status)) {
-        await state.applyCoupon(coupon.code);
-      }
+      await state.revalidateCoupon?.();
       await settledChecks();
       const after = getSnapshot();
       if (lifecycle?.documentElement) {
@@ -406,8 +428,7 @@ export function createOrderContext({
       state.initializeCheckoutDraft();
       await state.refreshProducts();
       pricing.refresh?.();
-      const { coupon } = state.getState().checkout;
-      if (coupon.code && ['idle', 'pending'].includes(coupon.status)) await state.applyCoupon(coupon.code);
+      await state.revalidateCoupon?.();
       await settledChecks();
       const current = resolveCommerceRoute(lifecycle);
       if (!active || current.status !== 'selected' || current.source !== route.source
@@ -457,14 +478,14 @@ export function createOrderContext({
     requirePayment();
     const before = reviewedOrder(getSnapshot());
     await preparePaymentEntry();
+    await state.revalidateCoupon?.();
     if (!getSnapshot().paymentEntry.ready) {
       validatePaymentBilling();
       throw new PaymentServiceError('CHECKOUT_INVALID');
     }
     await state.refreshProducts();
     pricing.refresh?.({ refreshRates: true });
-    const { coupon } = state.getState().checkout;
-    if (coupon.code && ['idle', 'pending'].includes(coupon.status)) await state.applyCoupon(coupon.code);
+    await state.revalidateCoupon?.();
     await settledChecks();
     requirePayment();
     if (pricing.getSnapshot().status !== 'ready') {

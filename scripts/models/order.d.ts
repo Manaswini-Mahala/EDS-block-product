@@ -43,6 +43,8 @@ export interface CheckoutState {
     readonly status: CouponStatus;
     readonly fingerprint: string | null;
     readonly message: string;
+    readonly reason?: CouponRejection['reason'];
+    readonly minimumSubtotalMinor?: number;
   };
   readonly persistence: {
     readonly readStatus: 'idle' | 'empty' | 'success' | 'invalid-data' | 'storage-unavailable' | 'storage-error';
@@ -71,19 +73,34 @@ export interface CouponValidationContext {
   readonly source: ProductSource;
   readonly fingerprint: string;
   readonly hasItems: boolean;
+  readonly subtotalMinor?: number;
 }
 
-export interface CouponDefinition {
+interface CouponBase {
   readonly code: string;
-  readonly type: 'percentage';
-  readonly basisPoints: number;
   readonly active: boolean;
-  readonly maximumDiscountMinor: number | null;
+  readonly maximumDiscountMinor?: number | null;
+  readonly minimumSubtotalMinor?: number | null;
+  readonly expiresAt?: string | null;
 }
+
+export type CouponDefinition = CouponBase & (
+  | { readonly type: 'percentage'; readonly basisPoints: number }
+  | { readonly type: 'fixed'; readonly amountMinor: number }
+);
+
+export interface CouponRejection {
+  readonly status: 'invalid';
+  readonly reason: 'invalid' | 'inactive' | 'expired' | 'minimum' | 'empty' | 'unavailable';
+  readonly message: string;
+  readonly minimumSubtotalMinor?: number;
+}
+
+export type CouponEligibilityResult = { readonly status: 'valid' } | CouponRejection;
 
 export type CouponValidationResult =
   | { readonly status: 'valid'; readonly message: string; readonly definition: CouponDefinition }
-  | { readonly status: 'invalid'; readonly message: string };
+  | CouponRejection;
 
 export interface OrderReadiness {
   readonly merchandiseEligible: boolean;

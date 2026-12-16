@@ -165,9 +165,13 @@ Use `blocks/order-summary/README.md` for exact current authoring and rounding ru
 - Central checkout config owns Standard free (default), Express USD9.99, Same-Day
   USD14.99, estimates, and mock 18% tax on discounted merchandise only.
   `data/coupons.json` is the only coupon-rule authority: version 1 and exact
-  `coupons` definitions (`code`, `type: percentage`, integer `basisPoints` 1-10000,
-  boolean `active`, safe nonnegative `maximumDiscountMinor` or null for uncapped).
-  TECH10 is 10% capped USD200; COUPON is 10% uncapped. Reject invalid definitions
+  `coupons` definitions (`code`, boolean `active`, discriminated `type: percentage`
+  with integer `basisPoints` 1-10000 or `type: fixed` with positive USD `amountMinor`).
+  Optional nullable `maximumDiscountMinor` and `minimumSubtotalMinor` are safe
+  nonnegative USD cents; optional nullable `expiresAt` is a real UTC ISO timestamp.
+  TECH10 is 10% capped USD200; COUPON is 10% uncapped; FLAT10 is USD10; SAVE15 is
+  15% with a USD100 merchandise minimum, USD50 cap and future expiry; EXPIRED10
+  demonstrates rejection. Reject invalid definitions
   and duplicate codes as a whole; never add fallback/JS/product-record rules.
   All three mock shipping methods are available without geographical or
   cutoff restrictions. Block 11 has no shipping selection UI or actual checkout.
@@ -184,10 +188,14 @@ Use `blocks/order-summary/README.md` for exact current authoring and rounding ru
   schema/keys or migration. Reads never write; protect unreadable preferences until
   explicit replacement and retain unsaved session selections on failure/resume.
 - Coupon validation is async, coalesces pending duplicates, rejects stale results,
-  and revalidates relevant Cart/catalogue changes and restored codes. State's
+  and revalidates relevant Cart/catalogue changes and restored codes. Eligibility
+  uses canonical pre-discount merchandise, excluding shipping/tax, and an injected
+  clock. One Order Context expiry timer pauses while hidden and clears on disconnect;
+  visible returns and final progression/payment checks revalidate. State's
   `checkout.coupon` is attempt-only (code/status/fingerprint/message);
   `checkout.appliedCoupon` holds the single validated definition/fingerprint or null.
-  Failed replacements preserve that application, discount and saved code. Only
+  Failed replacements preserve a still-valid application, discount and saved code.
+  Expired/ineligible applications lose their discount and show a review explanation. Only
   successful applications persist their code; Remove derives from applied state,
   clears it and persists null. Restoration is unverified until validation succeeds.
   Never persist entitlement, definitions, totals, catalogue, quotes or customer data.
@@ -199,6 +207,8 @@ Use `blocks/order-summary/README.md` for exact current authoring and rounding ru
   accepts `loadConfiguration`; successful validation returns its definition. Pure
   `calculateOrderTotals(snapshot, definition = null, shippingMethodId = 'standard')`
   consumes the applied definition synchronously, never fetches or duplicates rules.
+  Cap discounts at merchandise subtotal; preserve tax, Money and zero-payable guards.
+  Frontend and backend use shared `isCouponCode` validation (1-64 characters).
 - Author one unchanged generic Hero, section break, Checkout Progress, section
   break, Shopping Cart and Order Summary in the same section. Use DA's Section
   control, not unsupported Section Metadata. Generated wrappers form a 2:1 grid

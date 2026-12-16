@@ -4,6 +4,7 @@ import {
 import { registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 import createDiscoveryDialog from '../../scripts/utils/product-discovery-dialog.js';
+import { selectAvailability } from '../../scripts/selectors/product-selectors.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -12,6 +13,12 @@ const configKeys = [
   'search placeholder', 'category label', 'brand label', 'price label',
   'visible filters', 'discovery group', 'layout',
 ];
+const choiceGroups = {
+  category: { field: 'selectedCategories', label: 'Categories', chip: 'Category' },
+  brand: { field: 'selectedBrands', label: 'Brands', chip: 'Brand' },
+  availability: { field: 'selectedAvailability', label: 'Availability', chip: 'Availability' },
+};
+const availabilityLabels = { 'in-stock': 'In stock', 'out-of-stock': 'Out of stock' };
 
 function node(tag, className, text) {
   const result = document.createElement(tag);
@@ -44,10 +51,11 @@ export default function decorate(block) {
   const config = readConfig(block);
   const visible = new Set((config['visible filters'] ?? 'category,brand,price')
     .toLowerCase().split(',').map((value) => value.trim()));
+  visible.add('availability');
   const authored = node('div', 'advanced-search-filter-authored');
   authored.append(...block.childNodes);
-  const searchLabel = node('label', 'advanced-search-filter-search', 'Search products');
-  const search = node('input');
+  const searchLabel = node('label', 'advanced-search-filter-search ds-label', 'Search products');
+  const search = node('input', 'ds-control');
   search.type = 'search';
   search.placeholder = config['search placeholder'] || 'Search products';
   searchLabel.append(search);
@@ -67,20 +75,22 @@ export default function decorate(block) {
   const controls = node('fieldset', 'advanced-search-filter-controls');
   controls.append(node('legend', 'advanced-search-filter-sr-only', 'Product filters'));
   const groups = {};
-  ['category', 'brand'].forEach((key) => {
+  Object.entries(choiceGroups).forEach(([key, group]) => {
     const fieldset = node('fieldset', 'advanced-search-filter-group');
     fieldset.hidden = !visible.has(key);
     fieldset.disabled = !visible.has(key);
-    fieldset.append(node('legend', '', config[`${key} label`]
-      || (key === 'category' ? 'Categories' : 'Brands')));
+    fieldset.append(node('legend', '', config[`${key} label`] || group.label));
     const options = node('div', 'advanced-search-filter-options');
     options.id = `advanced-search-filter-options-${sequence + 1}-${key}`;
-    const expand = node('button', 'advanced-search-filter-expand');
-    expand.type = 'button';
-    expand.hidden = true;
-    expand.setAttribute('aria-controls', options.id);
-    fieldset.append(options, expand);
-    controls.append(fieldset);
+    const expand = key === 'availability' ? null : node('button', 'advanced-search-filter-expand');
+    fieldset.append(options);
+    if (expand) {
+      expand.type = 'button';
+      expand.hidden = true;
+      expand.setAttribute('aria-controls', options.id);
+      fieldset.append(expand);
+    }
+    if (key !== 'availability') controls.append(fieldset);
     groups[key] = {
       fieldset, options, expand, inputs: [],
     };
@@ -93,8 +103,8 @@ export default function decorate(block) {
   sequence += 1;
   const errorId = `advanced-search-filter-price-error-${sequence}`;
   ['minPrice', 'maxPrice'].forEach((key) => {
-    const label = node('label', '', key === 'minPrice' ? 'Minimum price (USD)' : 'Maximum price (USD)');
-    const input = node('input');
+    const label = node('label', 'ds-label', key === 'minPrice' ? 'Minimum price (USD)' : 'Maximum price (USD)');
+    const input = node('input', 'ds-control');
     input.type = 'number';
     input.min = '0';
     input.step = 'any';
@@ -109,7 +119,7 @@ export default function decorate(block) {
   priceError.setAttribute('role', 'status');
   price.prepend(priceLegend);
   price.append(priceError);
-  controls.append(price);
+  controls.append(price, groups.availability.fieldset);
   panel.append(controls);
   const doc = block.ownerDocument;
   const dialog = node('dialog', 'advanced-search-filter-dialog');
@@ -139,7 +149,12 @@ export default function decorate(block) {
   opener.type = 'button';
   opener.setAttribute('aria-controls', dialog.id);
   opener.setAttribute('aria-haspopup', 'dialog');
-  const mobileGroups = { ...groups, price: { fieldset: price } };
+  const mobileGroups = {
+    category: groups.category,
+    brand: groups.brand,
+    price: { fieldset: price },
+    availability: groups.availability,
+  };
   const navigationButtons = [];
   let selectedGroup = [...visible].find((key) => mobileGroups[key]) || 'category';
   function selectGroup(key) {
@@ -194,7 +209,7 @@ export default function decorate(block) {
   optionsClose.setAttribute('aria-label', 'Close filter options');
   optionsClose.title = 'Close filter options';
   optionsHeading.className = 'advanced-search-filter-sr-only';
-  const optionsSearch = node('input', 'advanced-search-filter-option-search');
+  const optionsSearch = node('input', 'advanced-search-filter-option-search ds-control');
   optionsSearch.type = 'search';
   const alphabet = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
   const optionsHeader = node('div', 'advanced-search-filter-options-header');
@@ -207,8 +222,8 @@ export default function decorate(block) {
   allOptions.append(optionColumns, emptyOptions);
   optionsDialog.append(optionsHeader, allOptions);
   Object.values(groups).forEach((group) => {
-    group.expand.setAttribute('aria-controls', optionsDialog.id);
-    group.expand.setAttribute('aria-haspopup', 'dialog');
+    group.expand?.setAttribute('aria-controls', optionsDialog.id);
+    group.expand?.setAttribute('aria-haspopup', 'dialog');
   });
   block.replaceChildren(...[
     authored, searchLabel, applied, opener, panel, status,
@@ -233,10 +248,10 @@ export default function decorate(block) {
   let optionsEvents;
   let optionSections = [];
 
-  function createOption(key, value) {
+  function createOption(key, value, count) {
     const label = node('label');
-    const input = node('input');
-    const field = key === 'category' ? 'selectedCategories' : 'selectedBrands';
+    const input = node('input', 'ds-checkbox');
+    const { field } = choiceGroups[key];
     input.type = 'checkbox';
     input.value = value;
     input.checked = getState()[field].some((item) => item.toLowerCase() === value.toLowerCase());
@@ -246,7 +261,13 @@ export default function decorate(block) {
       );
       applyFilters({ [field]: input.checked ? [...selected, value] : selected });
     });
-    label.append(input, node('span', '', value));
+    const text = key === 'availability' ? availabilityLabels[value] : value;
+    label.append(input, node('span', '', text));
+    if (Number.isSafeInteger(count) && count >= 0) {
+      const badge = node('span', 'advanced-search-filter-option-count', `(${count})`);
+      badge.title = `${count} products in the complete catalogue`;
+      label.append(badge);
+    }
     return input;
   }
 
@@ -326,13 +347,9 @@ export default function decorate(block) {
   function buildDialogOptions(key) {
     const buckets = new Map(alphabet.map((letter) => [letter, []]));
     dialogInputs = groups[key].inputs.map((original) => {
-      const input = createOption(key, original.value);
-      const count = groups[key].counts.get(original.value.toLowerCase());
-      if (Number.isSafeInteger(count) && count > 0) {
-        const badge = node('span', 'advanced-search-filter-option-count', `(${count})`);
-        badge.title = `${count} products in the complete catalogue`;
-        input.parentElement.append(badge);
-      }
+      const input = createOption(
+        key, original.value, groups[key].counts.get(original.value.toLowerCase()),
+      );
       buckets.get(optionInitial(input.value)).push(input);
       return input;
     });
@@ -366,7 +383,7 @@ export default function decorate(block) {
 
   function openOptions(key) {
     const group = groups[key];
-    if (!desktop.matches || controls.disabled || group.fieldset.disabled
+    if (!group.expand || !desktop.matches || controls.disabled || group.fieldset.disabled
       || group.fieldset.hidden || group.inputs.length <= 3 || !block.isConnected
       || doc.querySelector('dialog:modal')) return;
     if (optionsGroup === group) {
@@ -453,10 +470,12 @@ export default function decorate(block) {
 
   function presentOptions() {
     Object.values(groups).forEach((group) => {
-      const expandable = desktop.matches && group.inputs.length > 3;
-      group.expand.hidden = !expandable;
-      group.expand.textContent = 'View all';
-      group.expand.setAttribute('aria-expanded', String(optionsGroup === group));
+      const expandable = Boolean(group.expand) && desktop.matches && group.inputs.length > 3;
+      if (group.expand) {
+        group.expand.hidden = !expandable;
+        group.expand.textContent = 'View all';
+        group.expand.setAttribute('aria-expanded', String(optionsGroup === group));
+      }
       group.inputs.forEach((input, index) => {
         input.parentElement.hidden = expandable && index >= 3;
       });
@@ -464,7 +483,7 @@ export default function decorate(block) {
   }
 
   Object.entries(groups).forEach(([key, group]) => {
-    group.expand.addEventListener('click', () => openOptions(key));
+    group.expand?.addEventListener('click', () => openOptions(key));
   });
 
   function responsivePanel() {
@@ -514,6 +533,16 @@ export default function decorate(block) {
       groups[key].options.replaceChildren(...labels);
       if (!values.size) groups[key].options.append(node('p', '', 'No options available.'));
     });
+    const counts = new Map(Object.keys(availabilityLabels).map((value) => [value, 0]));
+    catalogue.forEach((product) => {
+      const value = selectAvailability(product);
+      counts.set(value, counts.get(value) + 1);
+    });
+    groups.availability.inputs = Object.keys(availabilityLabels)
+      .map((value) => createOption('availability', value, counts.get(value)));
+    groups.availability.options.replaceChildren(
+      ...groups.availability.inputs.map((input) => input.parentElement),
+    );
     presentOptions();
   }
 
@@ -528,11 +557,12 @@ export default function decorate(block) {
     if (snapshot.searchQuery) {
       items.push(['search', `Search: ${snapshot.searchQuery}`, () => removeFilter({ searchQuery: '' })]);
     }
-    ['category', 'brand'].forEach((key) => {
-      const field = key === 'category' ? 'selectedCategories' : 'selectedBrands';
+    Object.entries(choiceGroups).forEach(([key, group]) => {
+      const { field } = group;
       if (!visible.has(key)) return;
       snapshot[field].forEach((value) => {
-        items.push([`${key}:${value}`, `${key === 'category' ? 'Category' : 'Brand'}: ${value}`,
+        const text = key === 'availability' ? availabilityLabels[value] : value;
+        items.push([`${key}:${value}`, `${group.chip}: ${text}`,
           () => removeFilter({ [field]: getState()[field].filter((item) => item !== value) })]);
       });
     });
@@ -611,8 +641,8 @@ export default function decorate(block) {
     if (!writingSearch && searchTimer === null) search.value = snapshot.searchQuery;
     updateOptions(snapshot);
     renderActive(snapshot);
-    ['category', 'brand'].forEach((key) => {
-      const field = key === 'category' ? 'selectedCategories' : 'selectedBrands';
+    Object.entries(choiceGroups).forEach(([key, group]) => {
+      const { field } = group;
       const inputs = [...groups[key].inputs, ...(optionsGroup === groups[key] ? dialogInputs : [])];
       inputs.forEach((input) => {
         input.checked = snapshot[field].some(
@@ -628,7 +658,7 @@ export default function decorate(block) {
       const key = button.dataset.group;
       const count = key === 'price' ? Number(snapshot.minPrice !== null)
         + Number(snapshot.maxPrice !== null)
-        : snapshot[key === 'category' ? 'selectedCategories' : 'selectedBrands'].length;
+        : snapshot[choiceGroups[key].field].length;
       button.lastElementChild.textContent = count ? String(count) : '';
     });
     if (warning) status.textContent = warning;

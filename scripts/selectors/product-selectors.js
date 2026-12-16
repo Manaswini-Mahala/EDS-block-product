@@ -1,4 +1,5 @@
 import { getState } from '../state/app-state.js';
+import { selectAddCapacity } from './cart-selectors.js';
 
 const nameCollator = new Intl.Collator('en', { sensitivity: 'base' });
 
@@ -21,6 +22,12 @@ const sortComparators = Object.freeze({
   'rating-desc': (first, second) => compareNumbers(first.rating, second.rating, -1),
 });
 
+/** @param {import('../models/product').Product} product
+ * @returns {import('../models/product-discovery').AvailabilityFilter} */
+export function selectAvailability(product) {
+  return selectAddCapacity({ cart: [] }, product) > 0 ? 'in-stock' : 'out-of-stock';
+}
+
 export function selectProducts(snapshot = getState()) {
   if (!Object.prototype.hasOwnProperty.call(sortComparators, snapshot.sort)) {
     throw new RangeError('Unsupported sorting preference.');
@@ -35,6 +42,8 @@ export function selectProducts(snapshot = getState()) {
     return searchTerms.every((term) => title.includes(term))
       && (categories.size === 0 || categories.has(normalizeText(product.category)))
       && (brands.size === 0 || brands.has(normalizeText(product.brand)))
+      && (snapshot.selectedAvailability.length !== 1
+        || selectAvailability(product) === snapshot.selectedAvailability[0])
       && (!hasPriceBounds || (Number.isFinite(product.price)
         && (snapshot.minPrice === null || product.price >= snapshot.minPrice)
         && (snapshot.maxPrice === null || product.price <= snapshot.maxPrice)));

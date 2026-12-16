@@ -8,7 +8,7 @@
     "rating": 4.5,
     "availability": true,
     "image": "/icons/laptop.svg",
-    "description": "High-performance laptop for developers and professionals.",
+    "description": "A laptop for development and everyday work.",
     "specifications": {
       "processor": "Intel i7",
       "ram": "16GB",
@@ -20,8 +20,8 @@
       "defaultVariantId": "p001-ram-8gb",
       "provenance": "demonstration",
       "options": [
-        { "id": "p001-ram-8gb", "label": "8 GB", "sku": "P001-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 75000, "subtitle": "8 GB RAM configuration", "description": "Pro Laptop configured with 8 GB RAM for everyday developer and professional workflows.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
-        { "id": "p001-ram-16gb", "label": "16 GB", "sku": "P001-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 82500, "subtitle": "16 GB RAM configuration", "description": "Pro Laptop configured with 16 GB RAM for heavier multitasking and demanding professional workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+        { "id": "p001-ram-8gb", "label": "8 GB", "sku": "P001-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 75000, "subtitle": "8 GB RAM", "description": "Pro Laptop with 8 GB RAM for everyday work.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p001-ram-16gb", "label": "16 GB", "sku": "P001-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 82500, "subtitle": "16 GB RAM", "description": "Pro Laptop with 16 GB RAM for multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
       ]
     }]
   },
@@ -34,7 +34,7 @@
     "rating": 4.3,
     "availability": true,
     "image": "/icons/laptop.svg",
-    "description": "Reliable business laptop designed for productivity and everyday professional use.",
+    "description": "A business laptop for everyday productivity.",
     "specifications": {
       "processor": "Intel i5",
       "ram": "16GB",
@@ -46,8 +46,8 @@
       "defaultVariantId": "p002-ram-8gb",
       "provenance": "demonstration",
       "options": [
-        { "id": "p002-ram-8gb", "label": "8 GB", "sku": "P002-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 65000, "subtitle": "8 GB RAM configuration", "description": "EliteBook 840 configured with 8 GB RAM for everyday business and productivity tasks.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
-        { "id": "p002-ram-16gb", "label": "16 GB", "sku": "P002-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 71500, "subtitle": "16 GB RAM configuration", "description": "EliteBook 840 configured with 16 GB RAM for heavier multitasking and demanding professional workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+        { "id": "p002-ram-8gb", "label": "8 GB", "sku": "P002-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 65000, "subtitle": "8 GB RAM", "description": "EliteBook 840 with 8 GB RAM for everyday business tasks.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p002-ram-16gb", "label": "16 GB", "sku": "P002-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 71500, "subtitle": "16 GB RAM", "description": "EliteBook 840 with 16 GB RAM for multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
       ]
     }]
   },
@@ -60,7 +60,7 @@
     "rating": 4.8,
     "availability": true,
     "image": "/icons/laptop.svg",
-    "description": "Lightweight laptop with exceptional battery life and powerful performance for creative professionals.",
+    "description": "A lightweight laptop for creative work.",
     "specifications": {
       "processor": "Apple M3",
       "ram": "16GB",
@@ -72,8 +72,8 @@
       "defaultVariantId": "p003-ram-8gb",
       "provenance": "demonstration",
       "options": [
-        { "id": "p003-ram-8gb", "label": "8 GB", "sku": "P003-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 114900, "subtitle": "8 GB RAM configuration", "description": "MacBook Air M3 configured with 8 GB RAM for everyday mobile creative and productivity workflows.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
-        { "id": "p003-ram-16gb", "label": "16 GB", "sku": "P003-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 126390, "subtitle": "16 GB RAM configuration", "description": "MacBook Air M3 configured with 16 GB RAM for heavier multitasking and demanding creative workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+        { "id": "p003-ram-8gb", "label": "8 GB", "sku": "P003-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 114900, "subtitle": "8 GB RAM", "description": "MacBook Air M3 with 8 GB RAM for work on the go.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p003-ram-16gb", "label": "16 GB", "sku": "P003-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 126390, "subtitle": "16 GB RAM", "description": "MacBook Air M3 with 16 GB RAM for creative multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
       ]
     }]
   },
@@ -86,7 +86,7 @@
     "rating": 4.4,
     "availability": true,
     "image": "/icons/laptop.svg",
-    "description": "Durable business laptop with a comfortable keyboard and dependable performance.",
+    "description": "A business laptop for work and study.",
     "specifications": {
       "processor": "Intel i5",
       "ram": "8GB",
@@ -98,8 +98,8 @@
       "defaultVariantId": "p004-ram-8gb",
       "provenance": "demonstration",
       "options": [
-        { "id": "p004-ram-8gb", "label": "8 GB", "sku": "P004-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 58990, "subtitle": "8 GB RAM configuration", "description": "ThinkPad E14 configured with 8 GB RAM for everyday business, study, and productivity tasks.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
-        { "id": "p004-ram-16gb", "label": "16 GB", "sku": "P004-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 64889, "subtitle": "16 GB RAM configuration", "description": "ThinkPad E14 configured with 16 GB RAM for heavier multitasking and demanding business workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+        { "id": "p004-ram-8gb", "label": "8 GB", "sku": "P004-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 58990, "subtitle": "8 GB RAM", "description": "ThinkPad E14 with 8 GB RAM for work and study.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p004-ram-16gb", "label": "16 GB", "sku": "P004-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 64889, "subtitle": "16 GB RAM", "description": "ThinkPad E14 with 16 GB RAM for business multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
       ]
     }]
   },
@@ -112,7 +112,7 @@
     "rating": 4.2,
     "availability": true,
     "image": "/icons/laptop.svg",
-    "description": "Affordable everyday laptop ideal for students, browsing, office work, and entertainment.",
+    "description": "An everyday laptop for study, browsing and office work.",
     "specifications": {
       "processor": "AMD Ryzen 5",
       "ram": "8GB",
@@ -124,8 +124,8 @@
       "defaultVariantId": "p005-ram-8gb",
       "provenance": "demonstration",
       "options": [
-        { "id": "p005-ram-8gb", "label": "8 GB", "sku": "P005-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 42990, "subtitle": "8 GB RAM configuration", "description": "Vivobook 15 configured with 8 GB RAM for everyday study, browsing, and entertainment.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
-        { "id": "p005-ram-16gb", "label": "16 GB", "sku": "P005-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 47289, "subtitle": "16 GB RAM configuration", "description": "Vivobook 15 configured with 16 GB RAM for heavier multitasking and multiple active applications.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+        { "id": "p005-ram-8gb", "label": "8 GB", "sku": "P005-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 42990, "subtitle": "8 GB RAM", "description": "Vivobook 15 with 8 GB RAM for study and browsing.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p005-ram-16gb", "label": "16 GB", "sku": "P005-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 47289, "subtitle": "16 GB RAM", "description": "Vivobook 15 with 16 GB RAM for everyday multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
       ]
     }]
   },
@@ -138,7 +138,7 @@
     "rating": 4.6,
     "availability": true,
     "image": "/icons/laptop.svg",
-    "description": "Premium laptop with a vibrant display and powerful performance for multitasking.",
+    "description": "A laptop for productivity and multitasking.",
     "specifications": {
       "processor": "Intel i7",
       "ram": "16GB",
@@ -150,8 +150,8 @@
       "defaultVariantId": "p006-ram-8gb",
       "provenance": "demonstration",
       "options": [
-        { "id": "p006-ram-8gb", "label": "8 GB", "sku": "P006-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 79990, "subtitle": "8 GB RAM configuration", "description": "Pavilion Plus 14 configured with 8 GB RAM for everyday productivity and general multitasking.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
-        { "id": "p006-ram-16gb", "label": "16 GB", "sku": "P006-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 87989, "subtitle": "16 GB RAM configuration", "description": "Pavilion Plus 14 configured with 16 GB RAM for heavier multitasking and demanding workloads.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+        { "id": "p006-ram-8gb", "label": "8 GB", "sku": "P006-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 79990, "subtitle": "8 GB RAM", "description": "Pavilion Plus 14 with 8 GB RAM for everyday productivity.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p006-ram-16gb", "label": "16 GB", "sku": "P006-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 87989, "subtitle": "16 GB RAM", "description": "Pavilion Plus 14 with 16 GB RAM for multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
       ]
     }]
   },
@@ -164,7 +164,7 @@
     "rating": 4.1,
     "availability": false,
     "image": "/icons/laptop.svg",
-    "description": "Versatile laptop for everyday computing, productivity, and home use.",
+    "description": "A laptop for everyday home computing.",
     "specifications": {
       "processor": "Intel i5",
       "ram": "8GB",
@@ -176,8 +176,8 @@
       "defaultVariantId": "p007-ram-8gb",
       "provenance": "demonstration",
       "options": [
-        { "id": "p007-ram-8gb", "label": "8 GB", "sku": "P007-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 54990, "subtitle": "8 GB RAM configuration", "description": "Inspiron 15 configured with 8 GB RAM for everyday home computing and productivity.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
-        { "id": "p007-ram-16gb", "label": "16 GB", "sku": "P007-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 60489, "subtitle": "16 GB RAM configuration", "description": "Inspiron 15 configured with 16 GB RAM for heavier multitasking and multiple active applications.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+        { "id": "p007-ram-8gb", "label": "8 GB", "sku": "P007-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 54990, "subtitle": "8 GB RAM", "description": "Inspiron 15 with 8 GB RAM for everyday home computing.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p007-ram-16gb", "label": "16 GB", "sku": "P007-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 60489, "subtitle": "16 GB RAM", "description": "Inspiron 15 with 16 GB RAM for multitasking.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
       ]
     }]
   },
@@ -190,7 +190,7 @@
     "rating": 4.7,
     "availability": true,
     "image": "/icons/laptop.svg",
-    "description": "High-performance gaming laptop built for demanding workloads, gaming, and content creation.",
+    "description": "A gaming laptop for play and content creation.",
     "specifications": {
       "processor": "AMD Ryzen 7",
       "ram": "16GB",
@@ -202,8 +202,8 @@
       "defaultVariantId": "p008-ram-8gb",
       "provenance": "demonstration",
       "options": [
-        { "id": "p008-ram-8gb", "label": "8 GB", "sku": "P008-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 99990, "subtitle": "8 GB RAM configuration", "description": "Legion Slim 5 configured with 8 GB RAM for everyday productivity and general multitasking.", "highlights": ["8 GB RAM demonstration configuration", "Default configuration for this listing"], "specifications": { "ram": "8GB" } } },
-        { "id": "p008-ram-16gb", "label": "16 GB", "sku": "P008-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 109989, "subtitle": "16 GB RAM configuration", "description": "Legion Slim 5 configured with 16 GB RAM for heavier multitasking and demanding gaming or creation workflows.", "highlights": ["16 GB RAM demonstration configuration", "More memory for concurrent applications"], "specifications": { "ram": "16GB" } } }
+        { "id": "p008-ram-8gb", "label": "8 GB", "sku": "P008-RAM8", "attributes": { "ram": "8 GB" }, "overrides": { "price": 99990, "subtitle": "8 GB RAM", "description": "Legion Slim 5 with 8 GB RAM for gaming and everyday work.", "highlights": ["8 GB RAM"], "specifications": { "ram": "8GB" } } },
+        { "id": "p008-ram-16gb", "label": "16 GB", "sku": "P008-RAM16", "attributes": { "ram": "16 GB" }, "overrides": { "price": 109989, "subtitle": "16 GB RAM", "description": "Legion Slim 5 with 16 GB RAM for gaming and content creation.", "highlights": ["16 GB RAM"], "specifications": { "ram": "16GB" } } }
       ]
     }]
   }

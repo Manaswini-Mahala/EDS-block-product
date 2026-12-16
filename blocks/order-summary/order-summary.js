@@ -165,7 +165,7 @@ export default function decorate(block) {
   const clearDetails = button('clear-details', 'Clear checkout details');
   if (checkout) {
     const couponInformation = element('div', 'coupon-information');
-    couponInformation.append(appliedStatus, remove);
+    couponInformation.append(appliedStatus, couponStatus, remove);
     proceed.setAttribute('aria-describedby', issues.id);
     content.append(heading, products, breakdown, total, couponInformation);
     const cartLink = element('a', 'cart-link', 'Return to Cart');
@@ -173,7 +173,7 @@ export default function decorate(block) {
     content.append(warning, retry, draftWarning, retryDraft, clearDetails, issues);
     content.append(actionStatus, proceed, cartLink);
   } else if (payment) {
-    content.append(heading, products, breakdown, total, appliedStatus, issues);
+    content.append(heading, products, breakdown, total, appliedStatus, couponStatus, issues);
     const cartLink = element('a', 'cart-link', 'Return to Cart');
     cartLink.href = buildCartUrl(route.source);
     content.append(cartLink);
@@ -312,7 +312,18 @@ export default function decorate(block) {
     remove.disabled = !ready;
     remove.setAttribute('aria-label', `Remove coupon ${appliedCode ?? ''}`.trim());
     if (doc.activeElement !== input) input.value = preferences.coupon.code ?? appliedCode ?? '';
-    couponStatus.textContent = preferences.coupon.status === 'valid' ? '' : preferences.coupon.message;
+    let couponMessage = preferences.coupon.status === 'valid' ? '' : preferences.coupon.message;
+    const minimum = preferences.coupon.minimumSubtotalMinor;
+    if (minimum !== undefined && snapshot.pricing?.status === 'ready') {
+      const threshold = currency.convertMoney({
+        currency: 'USD', fractionDigits: 2, minorUnits: minimum,
+      }, snapshot.pricing.quote);
+      couponMessage += ` Minimum merchandise subtotal: ${currency.formatMoney(threshold, locale)}.`;
+    }
+    couponStatus.textContent = couponMessage;
+    couponStatus.hidden = !couponMessage;
+    couponStatus.dataset.tone = ['invalid', 'error'].includes(preferences.coupon.status)
+      ? 'error' : 'info';
     appliedStatus.hidden = !appliedCode;
     appliedStatus.textContent = appliedCode ? `${appliedCode} applied.` : '';
     input.setAttribute('aria-invalid', String(['invalid', 'error'].includes(preferences.coupon.status)));

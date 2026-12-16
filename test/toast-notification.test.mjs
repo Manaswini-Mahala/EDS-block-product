@@ -25,6 +25,21 @@ async function fixture() {
   };
   const resizeListeners = new Set();
   const observers = [];
+  const timers = new Set();
+  const callbacks = [];
+  function schedule(callback, delay) {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      callback();
+    }, delay);
+    timers.add(timer);
+    callbacks.push(callback);
+    return timer;
+  }
+  function cancel(timer) {
+    clearTimeout(timer);
+    timers.delete(timer);
+  }
   function MutationObserver(callback) {
     const observer = {
       callback,
@@ -43,7 +58,7 @@ async function fixture() {
     },
   });
   const context = createContext({
-    URL, Date, setTimeout, clearTimeout, console,
+    URL, Date, setTimeout: schedule, clearTimeout: cancel, console,
   });
   const module = new SourceTextModule(source, {
     context,
@@ -62,6 +77,8 @@ async function fixture() {
     resize: () => [...resizeListeners].forEach((listener) => listener()),
     listenerCount: () => resizeListeners.size,
     observerCount: () => observers.filter((observer) => !observer.disconnected).length,
+    timerCount: () => timers.size,
+    callbacks,
   };
 }
 
@@ -173,5 +190,88 @@ test('generic position callbacks update the toast without catalogue or cart know
   setup.resize();
   assert.equal(setup.node().dataset.placement, 'bottom');
   assert.equal(setup.node().style.getPropertyValue('--toast-offset'), '120px');
+  toast.dispose();
+});
+
+test('keyed bursts preserve one node, one timer and the latest message', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const setup = await fixture();
+  const toast = setup.create();
+  toast.show({ key: 'quantity:product', title: 'Quantity updated', message: 'Quantity 1.' });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  const original = setup.node();
+  const stale = setup.callbacks[0];
+  context.mock.timers.tick(4000);
+  Array.from({ length: 30 }, (unused, index) => index + 2).forEach((quantity) => {
+    toast.show({
+      key: 'quantity:product', title: 'Quantity updated', message: `Quantity ${quantity}.`,
+    });
+    assert.equal(setup.node(), original);
+    assert.equal(setup.document.querySelectorAll('.toast-notification').length, 1);
+    assert.equal(setup.timerCount(), 0);
+  });
+  assert.equal(original.querySelector('p').textContent, 'Quantity 31.');
+  assert.equal(original.querySelector('[role="status"]').getAttribute('aria-busy'), 'true');
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.equal(setup.timerCount(), 1);
+  assert.equal(original.querySelector('[role="status"]').getAttribute('aria-busy'), null);
+  stale();
+  assert.equal(original.dataset.leaving, undefined);
+  context.mock.timers.tick(4999);
+  assert.equal(original.dataset.leaving, undefined);
+  context.mock.timers.tick(1);
+  assert.equal(original.dataset.leaving, 'true');
+  assert.equal(setup.timerCount(), 1);
+  context.mock.timers.tick(180);
+  assert.equal(setup.node(), null);
+  assert.equal(setup.timerCount(), 0);
+  context.mock.timers.tick(20000);
+  assert.equal(setup.node(), null);
+});
+
+test('keyed updates reset duration while preserving pause', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const setup = await fixture();
+  const toast = setup.create();
+  toast.show({ key: 'quantity', title: 'Quantity updated', message: 'Quantity 1.' });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  const node = setup.node();
+  context.mock.timers.tick(4000);
+  node.dispatchEvent(new setup.Event('pointerenter'));
+  toast.show({ key: 'quantity', title: 'Quantity updated', message: 'Quantity 2.' });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.equal(setup.timerCount(), 0);
+  context.mock.timers.tick(10000);
+  assert.equal(node.dataset.leaving, undefined);
+  node.querySelector('button').focus();
+  node.dispatchEvent(new setup.Event('focusin'));
+  node.dispatchEvent(new setup.Event('pointerleave'));
+  assert.equal(setup.timerCount(), 0);
+  node.querySelector('button').click();
+  const staleRemoval = setup.callbacks.at(-1);
+  assert.equal(setup.timerCount(), 1);
+  toast.show({ key: 'quantity', title: 'Quantity updated', message: 'Quantity 3.' });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  staleRemoval();
+  assert.equal(setup.node().querySelector('p').textContent, 'Quantity 3.');
+  assert.equal(setup.timerCount(), 1);
+  toast.dispose();
+  assert.equal(setup.timerCount(), 0);
+  assert.equal(setup.listenerCount(), 0);
+  assert.equal(setup.observerCount(), 0);
+});
+
+test('neutral removal is polite with a separate dismiss control', async () => {
+  const setup = await fixture();
+  const toast = setup.create();
+  toast.show({ type: 'neutral', title: 'Item removed', message: 'Product removed.', duration: 0 });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  const node = setup.node();
+  assert.equal(node.dataset.type, 'neutral');
+  assert.equal(node.querySelector('[role="alert"]'), null);
+  assert.equal(node.querySelector('[role="status"]').getAttribute('aria-live'), 'polite');
+  assert.equal(node.querySelectorAll('svg').length, 1);
+  assert.equal(node.querySelector('svg button'), null);
+  assert.equal(node.querySelector('button').getAttribute('aria-label'), 'Dismiss notification');
   toast.dispose();
 });

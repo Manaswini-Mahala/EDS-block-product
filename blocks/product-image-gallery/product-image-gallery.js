@@ -36,7 +36,7 @@ export default function decorate(block) {
   const heading = element('h2', 'ds-visually-hidden');
   heading.id = `${dialog.id}-title`;
   dialog.setAttribute('aria-labelledby', heading.id);
-  const close = element('button', 'product-image-gallery-close');
+  const close = element('button', 'product-image-gallery-close ds-button-icon');
   close.type = 'button';
   close.title = 'Close enlarged image';
   close.setAttribute('aria-label', close.title);
@@ -59,6 +59,34 @@ export default function decorate(block) {
   let scrollLock;
   let viewerActive = false;
   let returnFocus;
+  let thumbnailStrip;
+  let thumbnailResizeObserver;
+
+  function revealThumbnail(button) {
+    if (!thumbnailStrip?.isConnected || !button) return;
+    const vertical = doc.defaultView.matchMedia('(min-width: 900px)').matches;
+    const viewport = thumbnailStrip.getBoundingClientRect();
+    const target = button.getBoundingClientRect();
+    const padding = parseFloat(doc.defaultView.getComputedStyle(thumbnailStrip).paddingTop);
+    const horizontal = target.left < viewport.left + padding
+      ? target.left - viewport.left - padding
+      : Math.max(0, target.right - viewport.right + padding);
+    const top = target.top < viewport.top + padding
+      ? target.top - viewport.top - padding
+      : Math.max(0, target.bottom - viewport.bottom + padding);
+    thumbnailStrip.scrollBy({
+      left: vertical ? 0 : horizontal,
+      top: vertical ? top : 0,
+      behavior: 'instant',
+    });
+  }
+
+  function observeThumbnails() {
+    thumbnailResizeObserver?.disconnect();
+    if (thumbnailStrip && !thumbnailStrip.hidden) {
+      thumbnailResizeObserver?.observe(thumbnailStrip);
+    }
+  }
 
   function closeViewer() {
     if (!viewerActive) return;
@@ -146,7 +174,8 @@ export default function decorate(block) {
       thumbnail.setAttribute('aria-pressed', String(position === selected));
     });
     dots.forEach((dot, position) => dot.setAttribute('aria-pressed', String(position === selected)));
-    if (focus) thumbnails[selected].focus();
+    if (focus) thumbnails[selected].focus({ preventScroll: true });
+    revealThumbnail(thumbnails[selected]);
   }
 
   function navigate(event, index, button) {
@@ -157,6 +186,8 @@ export default function decorate(block) {
 
   function renderProduct(product) {
     closeViewer();
+    thumbnailResizeObserver?.disconnect();
+    thumbnailStrip = null;
     currentProduct = product;
     images = [...new Set([product.image, ...(product.images || [])].filter((url) => url?.trim()))];
     selected = 0;
@@ -177,7 +208,7 @@ export default function decorate(block) {
     mainImage = element('img');
     fallback = element('p', 'product-image-gallery-placeholder');
     fallback.setAttribute('role', 'status');
-    expand = element('button', 'product-image-gallery-expand');
+    expand = element('button', 'product-image-gallery-expand ds-button-icon');
     expand.type = 'button';
     expand.title = 'Expand image';
     expand.setAttribute('aria-label', expand.title);
@@ -185,8 +216,8 @@ export default function decorate(block) {
     expand.setAttribute('aria-controls', dialog.id);
     figure.append(mainImage, fallback);
     const navigation = element('div', 'product-image-gallery-navigation');
-    previous = element('button', 'product-image-gallery-previous');
-    next = element('button', 'product-image-gallery-next');
+    previous = element('button', 'product-image-gallery-previous ds-button-icon');
+    next = element('button', 'product-image-gallery-next ds-button-icon');
     [previous, next].forEach((button, index) => {
       const label = index === 0 ? 'Previous image' : 'Next image';
       button.type = 'button';
@@ -202,6 +233,7 @@ export default function decorate(block) {
     indicators.setAttribute('aria-label', 'Choose image position');
     indicators.hidden = images.length < 2;
     const strip = element('div', 'product-image-gallery-thumbnails');
+    thumbnailStrip = strip;
     strip.setAttribute('role', 'group');
     strip.setAttribute('aria-label', 'Choose product image');
     strip.hidden = images.length < 2;
@@ -234,6 +266,7 @@ export default function decorate(block) {
     layout.append(figure, strip);
     content.append(layout, indicators, counter);
     select(0);
+    observeThumbnails();
   }
 
   function render(snapshot) {
@@ -248,6 +281,8 @@ export default function decorate(block) {
       mainImage = null;
       expand = null;
       thumbnails = [];
+      thumbnailResizeObserver?.disconnect();
+      thumbnailStrip = null;
       content.replaceChildren();
       return;
     }
@@ -256,6 +291,7 @@ export default function decorate(block) {
 
   const lifecycle = watchProductDetail(block, render, () => {
     closeViewer();
+    thumbnailResizeObserver?.disconnect();
     events?.abort();
   });
 
@@ -263,6 +299,19 @@ export default function decorate(block) {
     if (events && !events.signal.aborted) return;
     events = new doc.defaultView.AbortController();
     const { signal } = events;
+    if (doc.defaultView.ResizeObserver) {
+      thumbnailResizeObserver = new doc.defaultView.ResizeObserver(() => {
+        revealThumbnail(thumbnails[selected]);
+      });
+    } else {
+      doc.defaultView.addEventListener('resize', () => {
+        revealThumbnail(thumbnails[selected]);
+      }, { signal });
+    }
+    content.addEventListener('focusin', (event) => {
+      const button = event.target.closest('.product-image-gallery-thumbnail');
+      if (button) revealThumbnail(button);
+    }, { signal });
     retry.addEventListener('click', () => lifecycle.retry(), { signal });
     close.addEventListener('click', closeViewer, { signal });
     dialog.addEventListener('cancel', (event) => {
@@ -310,6 +359,7 @@ export default function decorate(block) {
       const image = button.querySelector('img');
       if (image?.complete && !image.naturalWidth) thumbnailFallback(image);
     });
+    observeThumbnails();
   }
 
   instances.set(block, {

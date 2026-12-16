@@ -128,7 +128,8 @@ const state: ProductDiscoveryState = {
   payment: paymentState,
   checkoutDraft: { readStatus: 'idle', writeStatus: 'idle', expiresAt: null },
   products: [normalizedProduct], status: 'ready', error: null, searchQuery: '',
-  selectedCategories: [], selectedBrands: [], minPrice: null, maxPrice: null,
+  selectedCategories: [], selectedBrands: [], selectedAvailability: ['in-stock'],
+  minPrice: null, maxPrice: null,
   sort: 'price-asc', comparisonIds: [], comparisonLimit: 3, selectedCurrency: 'USD',
   currencySource: 'visitor',
   checkoutDetails: {
@@ -146,6 +147,10 @@ const state: ProductDiscoveryState = {
   },
 };
 const appCommerce: CommerceState = state;
+// @ts-expect-error Availability selections are immutable.
+state.selectedAvailability.push('out-of-stock');
+// @ts-expect-error Availability selections use the normalized filter values.
+const invalidAvailability: ProductDiscoveryState['selectedAvailability'] = ['unknown'];
 const contactValues: FormValues = state.checkoutDetails.contact;
 const addressValues: FormValues = state.checkoutDetails.deliveryAddress;
 // @ts-expect-error Address snapshots are immutable.

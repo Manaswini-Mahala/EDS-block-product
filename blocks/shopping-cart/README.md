@@ -84,6 +84,32 @@ insufficient-stock or overflow lines block future checkout eligibility. Price-ch
 notifications alone do not block eligibility.
 An empty or unverified cart also blocks it. No actual checkout is implemented.
 
+## Action Notifications
+
+Successful quantity edits, Remove, Save for Later and Move to Cart reuse the
+Product Listing toast utility and stylesheet. Quantity messages use the committed
+variant-specific cart quantity and current product name; commerce updates are
+synchronous and are not debounced. Removal uses a neutral grey circled cross;
+other successful actions retain the green checkmark. Actual failures remain
+accessible inline, alongside stock errors, price-change notices and persistence
+warnings. Empty status/error elements reserve no space above cart products.
+
+Only one shared toast is visible. Repeated quantity edits to the same cart
+identity update its existing node without replaying the entry animation. Each
+update clears the old timeout and restarts the shared five-second duration;
+hover/focus pause, manual dismissal and disconnect cleanup remain supported.
+Polite atomic announcements use `aria-busy` while synchronous updates settle,
+coalescing a burst through the existing stylesheet-ready microtask without an
+announcement timer, queue or delayed commerce updates.
+
+Desktop notifications sit below the Header; mobile/tablet notifications retain
+the shared bottom placement and safe-area spacing. No Cart-specific toast UI or
+authoring configuration is introduced.
+
+Focused browser checks use
+`/test/product-listing.html?only=cart-toast&source=local` and `source=dummyjson`.
+Native replacement/pause/cleanup tests are in `test/toast-notification.test.mjs`.
+
 ## Storage And Recovery
 
 The exact v3 payload is:

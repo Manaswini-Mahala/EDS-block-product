@@ -21,7 +21,8 @@ const addressFieldTypes = Object.freeze({
 
 export const draftFieldTypes = Object.freeze({
   contact: Object.freeze({
-    fullName: 'text', email: 'email', dialCountry: 'select', mobile: 'tel',
+    firstName: 'text', lastName: 'text', fullName: 'text',
+    email: 'email', dialCountry: 'select', mobile: 'tel',
   }),
   deliveryAddress: addressFieldTypes,
   billingAddress: addressFieldTypes,

@@ -1,3 +1,5 @@
+export const supportedCountryCodes = Object.freeze(['IN', 'US']);
+
 export const countries = Object.freeze([
   Object.freeze({ id: 'IN', name: 'India', dialCode: '+91' }),
   Object.freeze({ id: 'US', name: 'United States', dialCode: '+1' }),

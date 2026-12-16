@@ -16,6 +16,8 @@ export type SortOrder = 'price-asc' | 'price-desc' | 'name-asc' | 'name-desc' | 
 
 export type ProductSource = 'local' | 'dummyjson';
 
+export type AvailabilityFilter = 'in-stock' | 'out-of-stock';
+
 export interface ProductSourceSelection {
   readonly source: ProductSource;
   readonly explicit: boolean;
@@ -25,6 +27,7 @@ export interface ProductFilters {
   readonly searchQuery: string;
   readonly selectedCategories: readonly string[];
   readonly selectedBrands: readonly string[];
+  readonly selectedAvailability: readonly AvailabilityFilter[];
   readonly minPrice: number | null;
   readonly maxPrice: number | null;
 }

@@ -19,27 +19,28 @@
   --ds-color-surface-soft: #ecd3ff;
   --ds-color-selected: #dfd0ff;
   --ds-color-error: #93362c;
-  --ds-color-success: var(--ds-color-action-primary);
-  --ds-color-warning: var(--ds-color-commerce-muted);
+  --ds-color-success: #15803d;
+  --ds-color-warning: #92400e;
   --ds-color-focus: var(--ds-color-action-primary);
   --ds-color-disabled-background: var(--ds-color-surface-soft);
   --ds-color-disabled-text: var(--ds-color-commerce-muted);
   --ds-color-disabled-border: var(--ds-color-divider);
 
-  /* Typography: preserve the existing site, product and PDP size roles. */
+  /* Application typography; legacy heading sizes reuse semantic roles. */
   --ds-font-family-body: roboto, roboto-fallback, sans-serif;
-  --ds-font-family-heading: roboto-condensed, roboto-condensed-fallback, sans-serif;
-  --ds-font-size-body-m: 22px;
-  --ds-font-size-body-s: 19px;
-  --ds-font-size-body-xs: 17px;
-  --ds-font-size-heading-xxl: 55px;
-  --ds-font-size-heading-xl: 44px;
-  --ds-font-size-heading-l: 34px;
-  --ds-font-size-heading-m: 27px;
-  --ds-font-size-heading-s: 24px;
-  --ds-font-size-heading-xs: 22px;
+  --ds-font-family-heading: var(--ds-font-family-body);
+  --ds-font-size-body-m: 16px;
+  --ds-font-size-body-s: var(--ds-font-size-product);
+  --ds-font-size-body-xs: var(--ds-font-size-supporting);
+  --ds-font-size-heading-xxl: var(--ds-font-size-pdp-title);
+  --ds-font-size-heading-xl: var(--ds-font-size-heading-s);
+  --ds-font-size-heading-l: var(--ds-font-size-pdp-title);
+  --ds-font-size-heading-m: var(--ds-font-size-heading-s);
+  --ds-font-size-heading-s: 20px;
+  --ds-font-size-heading-xs: var(--ds-font-size-product-title-compact);
   --ds-font-size-product: 14px;
   --ds-font-size-product-title: 20px;
+  --ds-font-size-product-title-compact: 16px;
   --ds-font-size-product-description: 16px;
   --ds-font-size-pdp-title: 28px;
   --ds-font-size-price-card: 22px;
@@ -48,14 +49,14 @@
   --ds-font-size-caption: 12px;
   --ds-font-weight-normal: 400;
   --ds-font-weight-medium: 500;
-  --ds-font-weight-semibold: 600;
+  --ds-font-weight-semibold: var(--ds-font-weight-bold);
   --ds-font-weight-bold: 700;
-  --ds-line-height-body: 1.6;
+  --ds-line-height-body: 1.5;
   --ds-line-height-heading: 1.25;
   --ds-line-height-control: 1.4;
-  --ds-line-height-detail: 1.55;
-  --ds-line-height-title: 1.2;
-  --ds-line-height-price: 1.3;
+  --ds-line-height-detail: var(--ds-line-height-body);
+  --ds-line-height-title: 1.3;
+  --ds-line-height-price: 1.2;
   --ds-letter-spacing: 0;
 
   /* Spacing: the suffix is the number of 4px units. */
@@ -140,14 +141,7 @@
 
 @media (width >= 900px) {
   :root {
-    --ds-font-size-body-m: 18px;
-    --ds-font-size-body-s: 16px;
-    --ds-font-size-body-xs: 14px;
-    --ds-font-size-heading-xxl: 45px;
-    --ds-font-size-heading-xl: 36px;
-    --ds-font-size-heading-l: 28px;
-    --ds-font-size-heading-m: 22px;
-    --ds-font-size-heading-s: 20px;
-    --ds-font-size-heading-xs: 18px;
+    --ds-font-size-pdp-title: 32px;
+    --ds-font-size-heading-s: 24px;
   }
 }

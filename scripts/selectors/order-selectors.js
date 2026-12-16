@@ -2,12 +2,13 @@
 import checkoutConfig, { shippingMethods } from '../config/checkout.js';
 import { isCouponDefinition } from '../config/coupons.js';
 import { canonicalPriceMinor, resolveCartProduct, selectCart } from './cart-selectors.js';
+import { validateCouponEligibility } from '../services/coupon-service.js';
 
 const maximum = BigInt(Number.MAX_SAFE_INTEGER);
 const money = (minorUnits) => Object.freeze({ currency: 'USD', fractionDigits: 2, minorUnits });
 const halfUp = (amount, basisPoints) => (amount * BigInt(basisPoints) + 5000n) / 10000n;
 
-export function calculateOrderTotals(snapshot, coupon = null, shippingMethodId = 'standard') {
+export function calculateOrderTotals(snapshot, coupon = null, shippingMethodId = 'standard', now = Date.now()) {
   const shipping = shippingMethods.find((method) => method.id === shippingMethodId);
   if (!shipping) return Object.freeze({ status: 'invalid', reason: 'Invalid shipping selection.', totals: null });
   const products = new Map(snapshot.products.map((product) => [product.id, product]));
@@ -28,10 +29,21 @@ export function calculateOrderTotals(snapshot, coupon = null, shippingMethodId =
   if (coupon !== null && (!isCouponDefinition(coupon) || !coupon.active)) {
     return Object.freeze({ status: 'invalid', reason: 'Coupon has not been validated.', totals: null });
   }
-  const discount = coupon ? halfUp(subtotal, coupon.basisPoints) : 0n;
-  const capped = coupon && coupon.maximumDiscountMinor !== null
+  if (coupon) {
+    const eligibility = validateCouponEligibility(coupon, Number(subtotal), now);
+    if (eligibility.status !== 'valid') {
+      return Object.freeze({ status: 'invalid', reason: eligibility.message, totals: null });
+    }
+  }
+  let discount = 0n;
+  if (coupon) {
+    discount = coupon.type === 'fixed' ? BigInt(coupon.amountMinor)
+      : halfUp(subtotal, coupon.basisPoints);
+  }
+  const limited = coupon && coupon.maximumDiscountMinor != null
     && discount > BigInt(coupon.maximumDiscountMinor)
     ? BigInt(coupon.maximumDiscountMinor) : discount;
+  const capped = limited > subtotal ? subtotal : limited;
   const tax = halfUp(subtotal - capped, checkoutConfig.taxBasisPoints);
   const total = subtotal - capped + tax + BigInt(shipping.priceMinor);
   if (total > maximum) return Object.freeze({ status: 'invalid', reason: 'The order exceeds the supported amount.', totals: null });

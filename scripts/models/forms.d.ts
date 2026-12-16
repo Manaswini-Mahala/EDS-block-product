@@ -51,6 +51,7 @@ export interface FieldUpdate {
 }
 export interface MountOptions extends FieldUpdate {
   readonly onChange: (id: string, value: FieldValue) => void;
+  readonly errorSummary?: boolean;
 }
 export interface FieldMount {
   update(options: FieldUpdate): void;

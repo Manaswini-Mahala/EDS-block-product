@@ -8,6 +8,9 @@ import { prepareContactSchema } from '../scripts/checkout/contact.js';
 import { prepareAddressSchema } from '../scripts/checkout/address.js';
 import { dialCountryOptions } from '../scripts/config/countries.js';
 import { addressOptionProviders } from '../scripts/config/address-geography.js';
+import { seedLocationOptions } from './fixtures/location-options.mjs';
+
+await seedLocationOptions();
 
 test('Payment handoff retains the fixed expiry and positive persistence allowlist', async () => {
   const { normalizeConfigurationDocuments } = await import('../scripts/forms/loader.js');
@@ -23,7 +26,7 @@ test('Payment handoff retains the fixed expiry and positive persistence allowlis
     checkoutDraft: { expiresAt: 2000, readStatus: 'success', writeStatus: 'idle' },
     checkoutDetails: {
       contact: {
-        fullName: 'Test Person', email: 'fiction@example.com', dialCountry: 'IN', mobile: '9876543210',
+        firstName: 'Test', lastName: 'Person', email: 'fiction@example.com', dialCountry: 'IN', mobile: '9876543210',
       },
       deliveryAddress: {
         addressLine1: '12 Test Road', addressLine2: '', country: 'IN', state: 'IN-KA', city: 'IN-KA-BLR', postalCode: '560001',

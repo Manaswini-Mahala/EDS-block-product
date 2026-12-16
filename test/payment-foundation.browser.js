@@ -186,7 +186,7 @@ async function run() {
     && store.getState().status === 'ready');
   store.addToCart(source === 'local' ? 'item' : '1', 1);
   store.setContactDetails({
-    fullName: 'Fictional Person', email: 'fictional@example.test', dialCountry: 'IN', mobile: '9876543210',
+    firstName: 'Fictional', lastName: 'Person', email: 'fictional@example.test', dialCountry: 'IN', mobile: '9876543210',
   });
   store.setDeliveryAddressDetails({ addressLine1: '12 Fictional Road', postalCode: '560001', country: 'IN' });
   store.setDeliveryAddressDetails({ state: 'IN-KA' });

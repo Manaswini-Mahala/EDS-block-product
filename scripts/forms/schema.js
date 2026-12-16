@@ -39,11 +39,11 @@ function exactKeys(value, allowed) {
   }
 }
 
-/** @param {unknown} input @returns {OptionSets} */
-export function normalizeOptionSets(input) {
+/** @param {unknown} input @param {number} [maximum] @returns {OptionSets} */
+export function normalizeOptionSets(input, maximum = 200) {
   if (!isRecord(input) || Object.keys(input).length > 32) throw new TypeError('Invalid option sets.');
   return Object.freeze(Object.fromEntries(Object.entries(input).map(([id, options]) => {
-    if (!isSafeId(id) || !Array.isArray(options) || !options.length || options.length > 200) {
+    if (!isSafeId(id) || !Array.isArray(options) || !options.length || options.length > maximum) {
       throw new TypeError('Invalid option set.');
     }
     const seen = new Set();

@@ -14,6 +14,28 @@
       "basisPoints": 1000,
       "active": true,
       "maximumDiscountMinor": null
+    },
+    {
+      "code": "FLAT10",
+      "type": "fixed",
+      "amountMinor": 1000,
+      "active": true
+    },
+    {
+      "code": "SAVE15",
+      "type": "percentage",
+      "basisPoints": 1500,
+      "active": true,
+      "minimumSubtotalMinor": 10000,
+      "maximumDiscountMinor": 5000,
+      "expiresAt": "2027-12-31T23:59:59Z"
+    },
+    {
+      "code": "EXPIRED10",
+      "type": "percentage",
+      "basisPoints": 1000,
+      "active": true,
+      "expiresAt": "2026-01-01T00:00:00Z"
     }
   ]
 }

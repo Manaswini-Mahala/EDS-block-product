@@ -893,12 +893,12 @@ const tests = [
     retry.click();
     await result.store.initialize();
     assert(!result.filter.querySelector('input[type="search"]').disabled);
-    equal(result.filter.querySelectorAll('input[type="checkbox"]').length, 5);
+    equal(result.filter.querySelectorAll('input[type="checkbox"]').length, 7);
     equal(result.control.calls, 2);
   }],
   ['an empty catalogue has no options and leaves the empty-result message to the listing', async (use) => {
     const result = await use({ records: [] });
-    equal(result.filter.querySelectorAll('input[type="checkbox"]').length, 0);
+    equal(result.filter.querySelectorAll('input[type="checkbox"]').length, 2);
     equal(result.filter.querySelectorAll('.advanced-search-filter-group > .advanced-search-filter-options p').length, 2);
     assert(desktopDialog(result.filter).querySelector('.advanced-search-filter-options-empty').hidden);
     equal(result.filter.querySelector('.advanced-search-filter-status').textContent, '');
@@ -992,7 +992,7 @@ const tests = [
     equal(movedPair.children.length, 2);
     result.store.applyFilters({ searchQuery: 'Portable' });
     equal(listingIds(result.block), [one]);
-    assert(result.filter.querySelector('.advanced-search-filter-group:last-child legend')
+    assert(result.filter.querySelector('[data-filter-group="price"] legend')
       .textContent.includes('USD'));
     assert(result.unrelated.parentElement === result.unrelatedParent);
     equal(result.control.calls, 1);
@@ -1005,7 +1005,8 @@ const tests = [
     assert(minimum().includes(new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).format(100)));
     result.block.remove();
     await new Promise((resolve) => { setTimeout(resolve, 0); });
-    assert(!result.filter.querySelector('.advanced-search-filter-group:last-child legend').textContent.includes('EUR'));
+    const legend = result.filter.querySelector('[data-filter-group="price"] legend');
+    assert(!legend.textContent.includes('EUR'));
     result.mount('USD');
     await result.waitForPrices();
     assert(minimum().includes(new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).format(100)));
@@ -1179,11 +1180,14 @@ const tests = [
     const clock = searchClock(result.frame);
     const values = () => [...result.filter.querySelectorAll('input[type="checkbox"]')]
       .map((control) => control.value);
-    equal(values(), ['Accessories', 'Computers', 'Displays', 'Acme', 'Other']);
+    const expected = [
+      'Accessories', 'Computers', 'Displays', 'Acme', 'Other', 'in-stock', 'out-of-stock',
+    ];
+    equal(values(), expected);
     input(result.filter.querySelector('input[type="search"]'), 'Portable');
     clock.tick(300);
     equal(listingIds(result.block), [one]);
-    equal(values(), ['Accessories', 'Computers', 'Displays', 'Acme', 'Other']);
+    equal(values(), expected);
   }],
   ['multi-select groups use existing OR and AND filtering', async (use) => {
     const result = await use();
@@ -1253,10 +1257,163 @@ const tests = [
   }],
 ];
 
+tests.push(
+  ['availability options preserve stock rules, counts and selections', async (use) => {
+    const result = await use({
+      config: { Layout: 'Sidebar', 'Visible filters': 'Category, Brand, Price' },
+      records: records.map((product, index) => ({
+        ...product,
+        ...(index === 1 ? { availability: false } : {}),
+        ...(index === 2 ? { availability: true, stock: 0 } : {}),
+        ...(index === 3 ? { availability: true } : {}),
+        ...(index === 4 ? { stock: 5 } : {}),
+      })),
+    });
+    const group = result.filter.querySelector('[data-filter-group="availability"]');
+    const controls = group.parentElement;
+    equal([...controls.children].filter((element) => element.tagName === 'FIELDSET')
+      .map((element) => element.dataset.filterGroup), ['category', 'brand', 'price', 'availability']);
+    equal(group.querySelector('legend').textContent, 'Availability');
+    assert(!group.querySelector('button'), 'Availability must not have a View all action');
+    const counts = () => [...group.querySelectorAll('.advanced-search-filter-option-count')]
+      .map((badge) => badge.textContent);
+    equal(counts(), ['(3)', '(2)']);
+    result.store.setComparisonSelected(two, true);
+    equal(listingIds(result.block), [three, two, five, one, four]);
+    selectOption(group, 'in-stock');
+    equal(listingIds(result.block), [five, one, four]);
+    selectOption(group, 'out-of-stock');
+    equal(listingIds(result.block), [three, two, five, one, four]);
+    selectOption(group, 'in-stock');
+    equal(listingIds(result.block), [three, two]);
+    selectOption(group, 'out-of-stock');
+    equal(listingIds(result.block), [three, two, five, one, four]);
+    result.store.applyFilters({
+      searchQuery: 'portable', selectedCategories: ['Computers'], selectedBrands: ['Acme'],
+      minPrice: 1000, maxPrice: 1200, selectedAvailability: ['in-stock'],
+    });
+    equal(listingIds(result.block), [one]);
+    equal(counts(), ['(3)', '(2)']);
+    result.store.applyFilters({ selectedAvailability: ['out-of-stock'] });
+    equal(listingIds(result.block), []);
+    assert(result.block.querySelector('.product-listing-status').textContent.includes('match your filters'));
+    equal(result.store.getState().comparisonIds, [two]);
+    equal(result.control.calls, 1);
+  }],
+  ['availability chips and mobile controls synchronize shared state', async (use) => {
+    const result = await use({
+      pageSize: 1, config: { Layout: 'Sidebar' },
+      records: records.map((product, index) => ({
+        ...product, ...(index === 1 ? { availability: false } : {}),
+      })),
+    });
+    const group = result.filter.querySelector('[data-filter-group="availability"]');
+    const choices = [...group.querySelectorAll('input')];
+    result.store.setComparisonSelected(two, true);
+    result.block.querySelector('[data-action="next"]').click();
+    equal(result.block.querySelector('[aria-current="page"]').dataset.page, '2');
+    selectOption(group, 'in-stock');
+    equal(result.block.querySelector('[aria-current="page"]').dataset.page, '1');
+    const chip = result.filter.querySelector('[data-filter-key="availability:in-stock"]');
+    assert(chip.textContent.includes('Availability: In stock'));
+    equal(chip.getAttribute('aria-label'), 'Remove Availability: In stock');
+    chip.click();
+    equal(result.store.getState().selectedAvailability, []);
+    selectOption(group, 'in-stock');
+    selectOption(group, 'out-of-stock');
+    result.filter.querySelector('[data-filter-key="availability:out-of-stock"]').click();
+    equal(result.store.getState().selectedAvailability, ['in-stock']);
+    result.filter.querySelector('.advanced-search-filter-clear').click();
+    equal(result.store.getState().selectedAvailability, []);
+    await [320, 768].reduce(async (previous, width) => {
+      await previous;
+      await resize(result, width);
+      result.block.querySelector('.product-listing-filter-action').click();
+      const dialog = result.filter.querySelector('.advanced-search-filter-dialog');
+      equal([...dialog.querySelectorAll('[data-group]')].map((button) => button.dataset.group),
+        ['category', 'brand', 'price', 'availability']);
+      dialog.querySelector('[data-group="availability"]').click();
+      assert(choices.every((control) => control.getClientRects().length > 0));
+      assert(choices.every((control) => (
+        control.parentElement.getBoundingClientRect().height >= 43.9
+      )));
+      choices[1].click();
+      equal(result.store.getState().selectedAvailability, ['out-of-stock']);
+      equal(dialog.querySelector('[data-group="availability"]').lastElementChild.textContent, '1');
+      assert(dialog.scrollWidth <= dialog.clientWidth + 1, 'Mobile dialog has horizontal overflow');
+      dialog.querySelector('.advanced-search-filter-reset').click();
+      equal(result.store.getState().selectedAvailability, []);
+      choices[0].click();
+      dialog.querySelector('.advanced-search-filter-apply').click();
+      assert(!dialog.open);
+      await resize(result, 1065);
+      assert(choices[0].checked && !choices[1].checked);
+      assert([...group.querySelectorAll('input')].every((control, index) => control === choices[index]));
+      result.filter.querySelector('.advanced-search-filter-clear').click();
+    }, Promise.resolve());
+    equal(result.store.getState().comparisonIds, [two]);
+    equal(result.control.calls, 1);
+  }],
+  ['availability resets effective mobile batches and preserves commerce', async (use) => {
+    const products = Array.from({ length: 48 }, (unused, index) => ({
+      ...records[0], id: String(index + 10), stock: index % 2 ? 0 : 10,
+    }));
+    const result = await use({ records: products, config: { Layout: 'Sidebar' } });
+    result.frame.contentWindow.IntersectionObserver = undefined;
+    result.block.querySelector('.product-listing-views').lastElementChild.click();
+    result.store.setComparisonSelected(products[1].id, true);
+    result.store.addToCart(products[0].id, 1);
+    const { cart, selectedCurrency } = result.store.getState();
+    await resize(result, 375);
+    const more = result.block.querySelector('.product-listing-load-more');
+    assert(!more.hidden, 'Native progressive-loading fallback should be available');
+    equal(listingIds(result.block).length, 8);
+    more.click();
+    equal(listingIds(result.block).length, 16);
+    result.store.applyFilters({ selectedAvailability: ['in-stock'] });
+    equal(listingIds(result.block), products.filter((product) => product.stock > 0)
+      .slice(0, 8).map((product) => product.id));
+    more.click();
+    equal(listingIds(result.block).length, 16);
+    result.store.applyFilters({ selectedAvailability: ['out-of-stock', 'in-stock'] });
+    equal(listingIds(result.block), products.slice(0, 8).map((product) => product.id));
+    more.click();
+    result.store.applyFilters({ selectedAvailability: [] });
+    equal(listingIds(result.block).length, 16, 'Both and neither must preserve the effective batch');
+    result.store.applyFilters({ selectedAvailability: ['out-of-stock'] });
+    equal(listingIds(result.block), products.filter((product) => product.stock === 0)
+      .slice(0, 8).map((product) => product.id));
+    more.click();
+    result.store.clearFilters();
+    equal(listingIds(result.block), products.slice(0, 8).map((product) => product.id));
+    equal(result.store.getState().comparisonIds, [products[1].id]);
+    assert(result.store.getState().cart === cart);
+    equal(result.store.getState().selectedCurrency, selectedCurrency);
+    equal(result.block.dataset.view, 'list');
+    equal(result.control.calls, 1);
+  }],
+  ['availability retains two zero-count choices for an empty catalogue', async (use) => {
+    const result = await use({ records: [], config: { 'Visible filters': '' } });
+    const group = result.filter.querySelector('[data-filter-group="availability"]');
+    assert(!group.hidden && !group.disabled);
+    equal([...group.querySelectorAll('.advanced-search-filter-option-count')]
+      .map((badge) => badge.textContent), ['(0)', '(0)']);
+    equal(group.querySelectorAll('input[type="checkbox"]').length, 2);
+    assert(!group.querySelector('button'));
+    selectOption(group, 'out-of-stock');
+    assert(result.block.querySelector('.product-listing-status').textContent.includes('No products'));
+    result.filter.querySelector('.advanced-search-filter-clear').click();
+    equal(result.store.getState().selectedAvailability, []);
+    equal(result.control.calls, 1);
+  }],
+);
+
 async function runTests() {
   const summary = { passed: 0, failed: 0, failures: [] };
   const results = document.getElementById('test-results');
-  await tests.reduce(async (previous, [name, run]) => {
+  const only = new URLSearchParams(window.location.search).get('only');
+  const selected = only ? tests.filter(([name]) => name.includes(only)) : tests;
+  await selected.reduce(async (previous, [name, run]) => {
     await previous;
     const frames = [];
     const controls = [];

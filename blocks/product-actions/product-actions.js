@@ -1,6 +1,8 @@
 import { addToCart, setWishlistSelected } from '../../scripts/state/app-state.js';
 import { selectProductCartQuantity } from '../../scripts/selectors/cart-selectors.js';
-import { productDetailMessage, watchProductDetail } from '../../scripts/utils/product-detail-block.js';
+import {
+  hasProductDemonstration, productDemonstrationDisclosure, productDetailMessage, watchProductDetail,
+} from '../../scripts/utils/product-detail-block.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -65,6 +67,7 @@ export default function decorate(block) {
     button.setAttribute('aria-label', button.title);
   });
   const input = element('input', 'input');
+  input.classList.add('ds-control');
   input.type = 'number';
   input.min = '1';
   input.step = '1';
@@ -84,7 +87,9 @@ export default function decorate(block) {
   error.setAttribute('aria-atomic', 'true');
   input.setAttribute('aria-describedby', `${availability.id} ${capacity.id} ${error.id}`);
   controls.append(decrease, input, increase);
-  quantity.append(element('legend', 'label', 'Quantity'), controls);
+  const quantityLabel = element('legend', 'label', 'Quantity');
+  quantityLabel.classList.add('ds-label');
+  quantity.append(quantityLabel, controls);
   const commands = element('div', 'commands');
   const add = element('button', 'add', 'Add to cart');
   add.type = 'submit';
@@ -201,15 +206,20 @@ export default function decorate(block) {
         const row = element('div', 'policy');
         const definition = element('dd', 'policy-value');
         definition.append(policyIcon(icon), doc.createTextNode(value));
-        row.append(element('dt', 'policy-label', label), definition);
+        const caption = element('dt', 'policy-label', label);
+        caption.classList.add('ds-visually-hidden');
+        row.append(caption, definition);
         policies.append(row);
       });
       policies.hidden = !policies.children.length;
       policyNotice.hidden = policies.hidden;
-      const policyOrigin = product.pdpContentProvenance?.kind === 'demonstration'
-        ? 'Demonstration provider' : 'Supplied policy';
-      policyNotice.textContent = policies.hidden ? ''
-        : `${policyOrigin} information; not a verified store promise.`;
+      const isDemonstration = hasProductDemonstration(product);
+      const policyMessage = isDemonstration ? productDemonstrationDisclosure
+        : 'Supplied policy information; not a verified store promise.';
+      policyNotice.textContent = policies.hidden ? '' : policyMessage;
+      if (isDemonstration && !policies.hidden) {
+        policyNotice.dataset.productDisclosure = 'demonstration';
+      } else delete policyNotice.dataset.productDisclosure;
     }
     updateControls();
   }
@@ -273,7 +283,7 @@ export default function decorate(block) {
       error.textContent = 'Unable to update wishlist. Please try again.';
     }
   });
-  const lifecycle = watchProductDetail(block, render);
+  const lifecycle = watchProductDetail(block, render, undefined, { disclosure: policyNotice });
   retry.addEventListener('click', () => lifecycle.retry());
   instances.set(block, { content, lifecycle });
   lifecycle.connect();

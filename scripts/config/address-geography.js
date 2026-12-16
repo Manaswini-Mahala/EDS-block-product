@@ -1,5 +1,6 @@
 import { countries } from './countries.js';
 
+// Legacy schema providers and saved-ID mappings; active dropdowns use Location Service data.
 export const states = Object.freeze([
   { id: 'IN-KA', countryId: 'IN', name: 'Karnataka' },
   { id: 'IN-MH', countryId: 'IN', name: 'Maharashtra' },

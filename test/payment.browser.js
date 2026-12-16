@@ -382,7 +382,7 @@ async function run() {
       store.setWishlistSelected(productId, true);
     }
     store.setContactDetails({
-      fullName: 'Fictional Person', email: 'fiction@example.test', dialCountry: 'IN', mobile: '9876543210',
+      firstName: 'Fictional', lastName: 'Person', email: 'fiction@example.test', dialCountry: 'IN', mobile: '9876543210',
     });
     store.setDeliveryAddressDetails({ addressLine1: '12 Fictional Road', country: 'IN', postalCode: '560001' });
     store.setDeliveryAddressDetails({ state: 'IN-KA' });

@@ -20,6 +20,7 @@ const draftUrl = new URL('../scripts/services/checkout-draft-service.js', import
 const draftImplementationUrl = new URL(`${draftUrl.href}?implementation`);
 const dependencyUrls = [stateUrl, serviceUrl, resolverUrl,
   new URL('../scripts/services/payment-service.js', import.meta.url),
+  new URL('../scripts/services/location-service.js', import.meta.url),
   new URL('../scripts/config/payment.js', import.meta.url),
   new URL('../scripts/selectors/payment-selectors.js', import.meta.url),
   new URL('../scripts/services/checkout-draft-service.js', import.meta.url),
@@ -35,6 +36,7 @@ const dependencyUrls = [stateUrl, serviceUrl, resolverUrl,
   new URL('../scripts/config/coupons.js', import.meta.url),
   new URL('../scripts/services/checkout-persistence-service.js', import.meta.url),
   new URL('../scripts/services/coupon-service.js', import.meta.url),
+  new URL('../scripts/selectors/order-selectors.js', import.meta.url),
   new URL('../scripts/selectors/cart-selectors.js', import.meta.url),
   new URL('../scripts/selectors/product-variant-selectors.js', import.meta.url),
   new URL('../scripts/services/local-product-adapter.js', import.meta.url),
@@ -624,7 +626,7 @@ test('Checkout draft opt-in preserves incomplete details, fixed expiry, privacy 
   assert.equal(first.contact.values.email, 'incomplete@');
   assert.equal(Object.hasOwn(first.contact.values, 'contactNote'), false);
   assert.equal(first.expiresAt - first.createdAt, 1800000);
-  store.setContactDetails({ fullName: 'Test Person' });
+  store.setContactDetails({ firstName: 'Test', lastName: 'Person' });
   assert.equal(JSON.parse(draft.values.get(key)).expiresAt, first.expiresAt);
   draft.setFailure('write');
   store.setContactDetails({ email: 'newer@' });
@@ -710,7 +712,7 @@ test('Billing state shares address rules, preserves independent values and assoc
   const { store, draft } = await createStore(context, undefined, { count: 1, value: 'local' });
   store.initializeCheckoutDraft();
   store.initializeContactDetails(contactSchema, Symbol('contact'));
-  store.setContactDetails({ fullName: 'Private Preview Person', email: 'private@example.test' });
+  store.setContactDetails({ firstName: 'Private Preview', lastName: 'Person', email: 'private@example.test' });
   store.initializeDeliveryAddressDetails(schema, Symbol('delivery'));
   store.initializeDeliveryAddressDetails(schema, Symbol('billing'), 'billing');
   assert.equal(store.getState().checkoutDetails.billingSameAsDelivery, true);
@@ -776,7 +778,7 @@ test('Address and Contact preserve siblings, ownership and atomic geographic tra
   const other = Symbol('other address');
   const contactOwner = Symbol('contact');
   store.initializeContactDetails(contact, contactOwner);
-  store.setContactDetails({ fullName: 'Private Contact' });
+  store.setContactDetails({ firstName: 'Private', lastName: 'Contact' });
   const sibling = store.getState().checkoutDetails.contact;
   store.initializeDeliveryAddressDetails(schema, owner);
   assert.equal(fetchMock.mock.callCount(), 0);
@@ -880,7 +882,7 @@ test('dynamic Contact State reconciles fields, isolates preferences and rejects 
   store.initializeContactDetails(schema, owner);
   assert.equal(fetchMock.mock.callCount(), 0);
   assert.equal(store.getState().checkoutDetails.contact.dialCountry, '');
-  store.setContactDetails({ fullName: 'O\u2019Brien', mobile: '0123456789' });
+  store.setContactDetails({ firstName: 'O\u2019Brien', lastName: 'Person', mobile: '0123456789' });
   const draft = store.getState().checkoutDetails.contact;
   assert(Object.isFrozen(draft));
   assert.equal(store.setContactDetails({ mobile: '0123456789' }), store.getState());
@@ -909,17 +911,17 @@ test('dynamic Contact State reconciles fields, isolates preferences and rejects 
   assert.throws(() => store.initializeContactDetails(changedType, owner));
   store.initializeContactDetails(schema, owner);
   assert(!Object.hasOwn(store.getState().checkoutDetails.contact, 'replyPermission'));
-  assert.equal(store.getState().checkoutDetails.contact.fullName, draft.fullName);
+  assert.equal(store.getState().checkoutDetails.contact.firstName, draft.firstName);
   await store.initialize();
   store.initializeCheckoutPreferences();
   store.setCurrency('INR');
   store.addToCart('P001', 1);
   store.removeCoupon();
-  assert.equal(store.getState().checkoutDetails.contact.fullName, draft.fullName);
-  assert(!JSON.stringify([...commerce.values]).includes(draft.fullName));
+  assert.equal(store.getState().checkoutDetails.contact.firstName, draft.firstName);
+  assert(!JSON.stringify([...commerce.values]).includes(draft.firstName));
   const { cart } = store.getState();
   store.resetContactDetails();
-  assert.equal(store.getState().checkoutDetails.contact.fullName, '');
+  assert.equal(store.getState().checkoutDetails.contact.firstName, '');
   assert.equal(store.getState().cart, cart);
   store.releaseContactDetails(owner);
 });
@@ -1318,6 +1320,7 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
     searchQuery: '',
     selectedCategories: [],
     selectedBrands: [],
+    selectedAvailability: [],
     minPrice: null,
     maxPrice: null,
     sort: 'price-asc',
@@ -1360,6 +1363,7 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
   assert.ok(Object.isFrozen(store.getState().products));
   assert.ok(Object.isFrozen(store.getState().selectedCategories));
   assert.ok(Object.isFrozen(store.getState().selectedBrands));
+  assert.ok(Object.isFrozen(store.getState().selectedAvailability));
   assert.ok(Object.isFrozen(store.getState().comparisonIds));
   assert.equal(fetchMock.mock.callCount(), 0);
 });
@@ -1458,6 +1462,82 @@ test('completed order subtracts only purchased quantities once and preserves wis
     if (previous) Object.defineProperty(globalThis, 'window', previous);
     else delete globalThis.window;
   }
+});
+
+test('coupon minimum revalidates quantities and variants and removes an ineligible application', async (context) => {
+  const products = JSON.parse(await readFile(new URL('../data/products.json', import.meta.url), 'utf8'));
+  const product = { ...products[0], stock: 4 };
+  const rules = structuredClone(couponConfiguration);
+  rules.coupons.find((coupon) => coupon.code === 'SAVE15').minimumSubtotalMinor = 8000000;
+  const { store } = await createStore(context, async (url) => ({
+    ok: true, json: async () => (url.href.endsWith('/data/coupons.json') ? rules : [product]),
+  }), { count: 1, value: 'local' });
+  await store.initialize();
+  const variantId = product.variantGroups[0].options[1].id;
+  store.addToCart(product.id, 1);
+  await store.applyCoupon('SAVE15');
+  assert.equal(store.getState().checkout.coupon.reason, 'minimum');
+  assert.equal(store.getState().checkout.appliedCoupon, null);
+  store.addToCart(product.id, 1, variantId);
+  await store.revalidateCoupon();
+  assert.equal(store.getState().checkout.appliedCoupon.definition.code, 'SAVE15');
+  store.removeFromCart(product.id, variantId);
+  await store.revalidateCoupon();
+  assert.equal(store.getState().checkout.appliedCoupon, null);
+  assert.equal(store.getState().checkout.coupon.reason, 'minimum');
+  assert.match(store.getState().checkout.coupon.message, /no longer eligible.*Review/);
+  store.setCartQuantity(product.id, 2);
+  await store.revalidateCoupon();
+  assert.equal(store.getState().checkout.appliedCoupon.definition.code, 'SAVE15');
+});
+
+test('coupon expiry without cart changes clears entitlement and preserves valid failed replacements', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-14T00:00:00Z') });
+  const rules = structuredClone(couponConfiguration);
+  rules.coupons.find((coupon) => coupon.code === 'COUPON').expiresAt =
+    new Date(Date.now() + 1000).toISOString();
+  const { store, commerce } = await createStore(context, async (url) => ({
+    ok: true, json: async () => (url.href.endsWith('/data/coupons.json') ? rules : catalogue),
+  }), { count: 1, value: 'local' });
+  await store.initialize();
+  store.addToCart('P002', 1);
+  await store.applyCoupon('COUPON');
+  const cart = store.getState().cart;
+  const applied = store.getState().checkout.appliedCoupon;
+  await store.applyCoupon('EXPIRED10');
+  assert.equal(store.getState().checkout.appliedCoupon, applied);
+  assert.equal(store.getState().checkout.coupon.reason, 'expired');
+  context.mock.timers.tick(1000);
+  const first = store.revalidateCoupon();
+  assert.equal(store.revalidateCoupon(), first);
+  assert.equal(store.getState().checkout.appliedCoupon, null);
+  await first;
+  assert.equal(store.getState().checkout.coupon.reason, 'expired');
+  assert.equal(store.getState().cart, cart);
+  const saved = JSON.parse(commerce.values.get('product-discovery.checkout-preferences.v1.local'));
+  assert.equal(saved.couponCode, null);
+});
+
+test('stale coupon responses cannot restore discounts after cart removal', async (context) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { store } = await createStore(context, async (url) => ({
+    ok: true,
+    json: async () => {
+      if (url.href.endsWith('/data/coupons.json')) { await gate; return couponConfiguration; }
+      return catalogue;
+    },
+  }), { count: 1, value: 'local' });
+  await store.initialize();
+  store.addToCart('P002', 1);
+  const pending = store.applyCoupon('FLAT10');
+  store.removeFromCart('P002');
+  await store.revalidateCoupon();
+  release();
+  await pending;
+  assert.equal(store.getState().checkout.appliedCoupon, null);
+  assert.equal(store.getState().checkout.coupon.status, 'invalid');
+  assert.equal(store.getState().checkout.coupon.reason, 'empty');
 });
 
 test('variant cart mutations, persistence and completed removal are configuration-specific', async (context) => {
@@ -2531,6 +2611,7 @@ test('applies filters atomically, normalizes lists, and leaves caller input unto
     searchQuery: '  portable laptop  ',
     selectedCategories: [' Laptop ', 'Laptop', 'Tablet'],
     selectedBrands: [' Brand A ', 'Brand A'],
+    selectedAvailability: [' in-stock ', 'in-stock', 'out-of-stock'],
     minPrice: 0,
     maxPrice: 500,
   };
@@ -2538,14 +2619,18 @@ test('applies filters atomically, normalizes lists, and leaves caller input unto
   assert.equal(snapshot.searchQuery, 'portable laptop');
   assert.deepEqual(snapshot.selectedCategories, ['Laptop', 'Tablet']);
   assert.deepEqual(snapshot.selectedBrands, ['Brand A']);
+  assert.deepEqual(snapshot.selectedAvailability, ['in-stock', 'out-of-stock']);
   assert.equal(snapshot.minPrice, 0);
   assert.equal(snapshot.maxPrice, 500);
   assert.equal(received.length, 2);
   assert.equal(criteria.searchQuery, '  portable laptop  ');
   criteria.selectedCategories.push('Monitor');
+  criteria.selectedAvailability.pop();
   assert.deepEqual(snapshot.selectedCategories, ['Laptop', 'Tablet']);
   assert.ok(Object.isFrozen(snapshot.selectedCategories));
   assert.ok(Object.isFrozen(snapshot.selectedBrands));
+  assert.deepEqual(snapshot.selectedAvailability, ['in-stock', 'out-of-stock']);
+  assert.ok(Object.isFrozen(snapshot.selectedAvailability));
 });
 
 test('merges partial filters and supports null or equal price bounds', async (context) => {
@@ -2567,6 +2652,10 @@ test('rejects malformed or conflicting filters without changing state or notifyi
     { selectedCategories: 'Laptop' }, { selectedCategories: [''] },
     { selectedBrands: [3] }, { selectedBrands: null },
     { selectedCategories: Array(1) }, { selectedBrands: Array(1) },
+    { selectedAvailability: 'in-stock' }, { selectedAvailability: null },
+    { selectedAvailability: [''] }, { selectedAvailability: [false] },
+    { selectedAvailability: ['unknown'] }, { selectedAvailability: ['In stock'] },
+    { searchQuery: 'must not apply', selectedAvailability: ['in-stock', 'unknown'] },
     ...[-1, NaN, Infinity, '10', undefined].map((minPrice) => ({ minPrice })),
     ...[-1, NaN, Infinity, '10', undefined].map((maxPrice) => ({ maxPrice })),
     { minPrice: 200, maxPrice: 100 },
@@ -2616,7 +2705,7 @@ test('rejects overridden map injection without changing state or notifying', asy
   const previous = store.getState();
   const received = [];
   store.subscribe((snapshot) => received.push(snapshot));
-  ['selectedCategories', 'selectedBrands'].forEach((field) => {
+  ['selectedCategories', 'selectedBrands', 'selectedAvailability'].forEach((field) => {
     const payload = { enabled: true };
     const values = ['Valid'];
     const overriddenMap = context.mock.fn(() => [payload]);
@@ -2669,6 +2758,7 @@ test('clearFilters preserves products, sorting, and comparison selection', async
     searchQuery: 'First',
     selectedCategories: ['Laptop'],
     selectedBrands: ['Brand A'],
+    selectedAvailability: ['out-of-stock'],
     minPrice: 10,
     maxPrice: 1000,
   });
@@ -2677,11 +2767,14 @@ test('clearFilters preserves products, sorting, and comparison selection', async
   assert.equal(cleared.searchQuery, '');
   assert.deepEqual(cleared.selectedCategories, []);
   assert.deepEqual(cleared.selectedBrands, []);
+  assert.deepEqual(cleared.selectedAvailability, []);
   assert.equal(cleared.minPrice, null);
   assert.equal(cleared.maxPrice, null);
   assert.equal(cleared.products, previous.products);
   assert.equal(cleared.comparisonIds, previous.comparisonIds);
   assert.equal(cleared.sort, 'price-desc');
+  assert.equal(cleared.cart, previous.cart);
+  assert.equal(cleared.wishlistIds, previous.wishlistIds);
   assert.equal(previous.searchQuery, 'First');
 });
 

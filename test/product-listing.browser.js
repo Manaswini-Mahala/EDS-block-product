@@ -28,12 +28,14 @@ function equal(actual, expected) {
   );
 }
 
-async function waitFor(condition) {
+async function waitFor(condition, message = 'Timed out waiting for fixture') {
   const deadline = performance.now() + 4000;
   return new Promise((resolve, reject) => {
     function check() {
       if (condition()) resolve();
-      else if (performance.now() > deadline) reject(new Error('Timed out waiting for fixture'));
+      else if (performance.now() > deadline) {
+        reject(new Error(typeof message === 'function' ? message() : message));
+      }
       else setTimeout(check, 0);
     }
     check();
@@ -117,7 +119,7 @@ async function setup(products, options = {}) {
     description: product.description,
     price: product.price,
     rating: product.rating,
-    stock: stockFor(product.availability),
+    stock: product.stock ?? stockFor(product.availability),
     thumbnail: product.image?.trim() ? new URL(product.image, localUrl).href : undefined,
     sku: product.specifications?.SKU,
     warrantyInformation: product.specifications?.Warranty,
@@ -267,6 +269,52 @@ async function setup(products, options = {}) {
     const { default: decorateComparison } = await import('../blocks/product-comparison/product-comparison.js');
     decorateComparison(block);
   }
+  async function mountCart({ shell = false } = {}) {
+    const errors = [];
+    window.addEventListener('unhandledrejection', (event) => {
+      errors.push(event.reason?.message ?? String(event.reason));
+    });
+    window.history.replaceState({}, '', source === 'local' ? '/local/cart' : '/cart');
+    const { loadCSS } = await import('../scripts/aem.js');
+    await loadCSS(new URL('../blocks/shopping-cart/shopping-cart.css', import.meta.url).href);
+    const { default: decorateCart } = await import('../blocks/shopping-cart/shopping-cart.js');
+    const cart = node('div');
+    cart.className = 'shopping-cart';
+    appendBlock(cart, 'shopping-cart');
+    decorateCart(cart);
+    await store.refreshProducts();
+    let header;
+    let summary;
+    if (shell) {
+      document.body.append(fixtureRoot, node('footer'));
+      const fetch = window.fetch;
+      window.fetch = (input, ...args) => {
+        const path = new URL(input, window.location.href).pathname;
+        if (path === '/nav.plain.html') {
+          return Promise.resolve(new Response('<div><p>TechStore</p></div><div></div><div></div>'));
+        }
+        if (path === '/footer.plain.html') {
+          return Promise.resolve(new Response('<div><p>TechStore</p></div>'));
+        }
+        if (path === '/icons/cart.svg') {
+          return Promise.resolve(new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+        }
+        return fetch(input, ...args);
+      };
+      header = node('header');
+      document.body.prepend(header);
+      await import('../blocks/header/header.js');
+      await waitFor(() => header.querySelector('.nav-cart-count'),
+        'The EDS Header did not initialize');
+      const { default: decorateSummary } = await import('../blocks/order-summary/order-summary.js');
+      summary = node('div');
+      summary.className = 'order-summary';
+      appendBlock(summary, 'order-summary');
+      decorateSummary(summary);
+    }
+    await waitFor(() => store.getState().catalogueRefresh.status === 'ready');
+    return { cart, header, summary, errors };
+  }
   const block = options.noListing ? null : mount(options.currency);
   async function waitForPrices() {
     await waitFor(() => {
@@ -287,6 +335,7 @@ async function setup(products, options = {}) {
     redecorateFilter,
     mountComparison,
     redecorateComparison,
+    mountCart,
   };
 }
 
@@ -361,6 +410,49 @@ function authorFields(result, fields) {
 }
 
 const tests = [
+  ['Stage 4: compact Grid typography, natural wrapping and aligned controls', async (use) => {
+    const records = products.map((product, index) => ({
+      ...product,
+      name: index === 1 ? 'A professional laptop with a long descriptive product name for work'
+        : `Compact model ${index}`,
+      description: 'A concise product description.',
+      price: index + 1,
+      rating: 4.25,
+    }));
+    const result = await ready(await use(records));
+    const win = result.frame.contentWindow;
+    const doc = result.frame.contentDocument;
+    const style = (element) => win.getComputedStyle(element);
+    for (const width of [320, 768, 1064, 1065, 1440]) {
+      result.frame.style.width = `${width}px`;
+      await waitFor(() => win.innerWidth === width);
+      const cards = [...result.block.querySelectorAll('.product-listing-item')];
+      cards.forEach((card) => {
+        const title = card.querySelector('.product-listing-name');
+        const description = card.querySelector('.product-listing-description');
+        equal(style(title).fontSize, '18px');
+        equal(style(description).fontSize, '14px');
+        equal(style(description).lineHeight, '21px');
+        equal(style(card.querySelector('.product-listing-price')).fontSize, '22px');
+        equal(style(card.querySelector('.ds-rating')).fontSize, '13px');
+        assert(title.scrollHeight <= title.clientHeight + 1, 'Natural title is not clipped');
+        const peers = cards.filter((peer) => Math.abs(peer.getBoundingClientRect().top
+          - card.getBoundingClientRect().top) < 1);
+        for (const selector of [
+          '.product-listing-price', '.product-listing-compare', '.product-listing-add',
+        ]) {
+          const positions = peers.map((peer) => peer.querySelector(selector).getBoundingClientRect().top);
+          assert(positions.every((top) => Math.abs(top - positions[0]) < 1),
+            `${width}px ${selector} remains aligned`);
+        }
+      });
+      assert(doc.documentElement.scrollWidth <= win.innerWidth, `${width}px overflow`);
+    }
+    result.block.querySelectorAll('.product-listing-views button')[1].click();
+    equal(style(result.block.querySelector('.product-listing-name')).fontSize, '16px');
+    equal(style(result.block.querySelector('.product-listing-price')).fontSize, '16px');
+    equal(style(result.block.querySelector('.ds-rating')).fontSize, '13px');
+  }],
   ['shared button variants preserve metrics, selected, disabled and busy states', async (use) => {
     const result = await ready(await use());
     const doc = result.frame.contentDocument;
@@ -1376,10 +1468,137 @@ const tests = [
   }],
 ];
 
+tests.push(
+  ['Cart toast: committed quantity, rapid updates, totals and header count', async (use) => {
+    const result = await use([{
+      id: alpha, name: 'Alpha Laptop', price: 10, stock: 40, availability: true,
+    }]);
+    await result.store.initialize();
+    result.store.addToCart(alpha, 1);
+    const { cart, header, summary } = await result.mountCart({ shell: true });
+    const requests = result.control.calls;
+    const doc = cart.ownerDocument;
+    await waitFor(() => !cart.querySelector('.shopping-cart-line-total')
+      .textContent.includes('unavailable')
+      && summary.querySelector('.order-summary-subtotal').textContent !== '--',
+    'Cart and Order Summary prices did not become ready');
+    assert(!cart.querySelector('.shopping-cart-feedback'));
+    assert(cart.querySelector('.shopping-cart-status').hidden,
+      `Cart status: ${cart.querySelector('.shopping-cart-status').textContent}`);
+    const originalTotal = summary.querySelector('.order-summary-total').textContent;
+    const increase = cart.querySelector('.shopping-cart-increase');
+    increase.click();
+    await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'));
+    const toast = doc.querySelector('.toast-notification');
+    for (let count = 0; count < 30; count += 1) increase.click();
+    equal(result.store.getState().cart[0].quantity, 32);
+    equal(doc.querySelectorAll('.toast-notification').length, 1);
+    assert(doc.querySelector('.toast-notification') === toast);
+    equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 32.');
+    equal(header.querySelector('.nav-cart-count').textContent, '32');
+    assert(cart.querySelector('.shopping-cart-line-total').textContent.includes('320'),
+      'Cart line total did not update immediately');
+    assert(summary.querySelector('.order-summary-subtotal').textContent.includes('320'),
+      'Order Summary subtotal did not update immediately');
+    assert(summary.querySelector('.order-summary-total').textContent !== originalTotal);
+    cart.querySelector('.shopping-cart-decrease').click();
+    equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 31.');
+    const quantity = cart.querySelector('.shopping-cart-quantity');
+    quantity.value = '5';
+    quantity.dispatchEvent(new result.frame.contentWindow.Event('change', { bubbles: true }));
+    equal(result.store.getState().cart[0].quantity, 5);
+    equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 5.');
+    equal(header.querySelector('.nav-cart-count').textContent, '5');
+    assert(summary.querySelector('.order-summary-subtotal').textContent.includes('50'));
+    quantity.value = '41';
+    quantity.dispatchEvent(new result.frame.contentWindow.Event('change', { bubbles: true }));
+    equal(result.store.getState().cart[0].quantity, 5);
+    equal(quantity.getAttribute('aria-invalid'), 'true');
+    assert(cart.querySelector('[role="alert"].shopping-cart-quantity-error').textContent);
+    equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 5.');
+    toast.querySelector('button').click();
+    await waitFor(() => !doc.querySelector('.toast-notification'));
+    equal(doc.activeElement, quantity);
+    equal(result.control.calls, requests);
+  }],
+  ['Cart toast: saved actions, neutral removal and PLP reuse', async (use) => {
+    const result = await use([{
+      id: alpha, name: 'Alpha Laptop', price: 10, stock: 5, availability: true,
+    }]);
+    await result.store.initialize();
+    result.store.addToCart(alpha, 1);
+    const { cart, errors } = await result.mountCart();
+    const doc = cart.ownerDocument;
+    cart.querySelector('.shopping-cart-save').click();
+    await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'),
+      () => `Save toast: ${doc.querySelector('.toast-notification')?.outerHTML}; ${errors}`);
+    equal(doc.querySelector('.toast-notification p').textContent,
+      'Alpha Laptop has been saved for later.');
+    cart.querySelector('.shopping-cart-restore').click();
+    await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'));
+    equal(doc.querySelector('.toast-notification p').textContent,
+      'Alpha Laptop has been moved back to your cart.');
+    cart.querySelector('.shopping-cart-remove').click();
+    await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'));
+    const removal = doc.querySelector('.toast-notification');
+    equal(removal.dataset.type, 'neutral');
+    equal(removal.querySelector('p').textContent, 'Alpha Laptop has been removed from your cart.');
+    assert(removal.querySelector('[role="status"]'));
+    assert(removal.querySelector('button').getBoundingClientRect().left
+      > removal.querySelector('svg').getBoundingClientRect().right);
+    result.block.querySelector('.product-listing-add').click();
+    await waitFor(() => doc.querySelector('.toast-notification-action'),
+      'PLP View Cart action did not appear');
+    equal(doc.querySelectorAll('.toast-notification').length, 1);
+    equal(doc.querySelector('.toast-notification-action').getAttribute('href'),
+      source === 'local' ? '/local/cart' : '/cart');
+    equal(doc.querySelector('.toast-notification-action').textContent, 'View Cart');
+    const input = cart.querySelector('.shopping-cart-quantity');
+    input.value = '2';
+    input.dispatchEvent(new result.frame.contentWindow.Event('change', { bubbles: true }));
+    await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'));
+    const quantityToast = doc.querySelector('.toast-notification');
+    equal(quantityToast.dataset.placement, 'top');
+    assert(!quantityToast.querySelector('a'));
+    result.frame.style.width = '375px';
+    await new Promise((resolve) => {
+      result.frame.contentWindow.requestAnimationFrame(() => {
+        result.frame.contentWindow.requestAnimationFrame(resolve);
+      });
+    });
+    equal(quantityToast.dataset.placement, 'bottom');
+    const bounds = quantityToast.getBoundingClientRect();
+    assert(bounds.left >= 0 && bounds.right <= doc.documentElement.clientWidth + 1);
+    quantityToast.querySelector('button').click();
+    await waitFor(() => !doc.querySelector('.toast-notification'),
+      'Quantity toast did not dismiss manually');
+    cart.querySelector('.shopping-cart-save').click();
+    await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'),
+      'Second Save for Later toast did not appear');
+    doc.querySelector('.toast-notification button').click();
+    await waitFor(() => !doc.querySelector('.toast-notification'));
+    const staleRestore = cart.querySelector('.shopping-cart-restore');
+    result.store.removeSavedItem(alpha);
+    staleRestore.click();
+    assert(cart.querySelector('.shopping-cart-action-error').textContent);
+    assert(!cart.querySelector('.shopping-cart-action-error').hidden);
+    assert(!doc.querySelector('.toast-notification'));
+    equal(result.store.getState().savedForLater.length, 0);
+    result.currencyControl.failure = 'setItem';
+    result.store.addToCart(alpha, 1);
+    assert(!cart.querySelector('.shopping-cart-warning').hidden);
+    equal(result.control.calls, 2);
+  }],
+);
+
 async function runTests() {
   const results = document.getElementById('test-results');
   const summary = { passed: 0, failed: 0, failures: [] };
-  await tests.reduce(async (previous, [name, run]) => {
+  const only = parameters.get('only');
+  let selected = tests;
+  if (only === 'stage4') selected = tests.filter(([name]) => name.startsWith('Stage 4:'));
+  if (only === 'cart-toast') selected = tests.filter(([name]) => name.startsWith('Cart toast:'));
+  await selected.reduce(async (previous, [name, run]) => {
     await previous;
     const frames = [];
     const controls = [];

@@ -25,7 +25,10 @@ test('invalid envelopes, definitions and duplicate codes reject the entire confi
     { version: 1, coupons: [definition, definition] },
     ...[{ code: 'tech10' }, { type: 'fixed' }, { basisPoints: 0 }, { basisPoints: 10001 },
       { basisPoints: 10.1 }, { maximumDiscountMinor: -1 }, { maximumDiscountMinor: 1.5 },
-      { active: 'true' }, { extra: 1 }].map((changes) => ({
+      { active: 'true' }, { extra: 1 }, { minimumSubtotalMinor: -1 },
+      { minimumSubtotalMinor: 1.5 }, { expiresAt: '2026-12-14' },
+      { expiresAt: '2026-02-30T00:00:00Z' },
+      { expiresAt: '2027-01-01T00:00:00+05:30' }].map((changes) => ({
       version: 1, coupons: [{ ...definition, ...changes }],
     }))].forEach((value) => assert.throws(() => validateCouponConfiguration(value)));
 });
@@ -61,9 +64,30 @@ test('unavailable, malformed and invalid configuration never falls back and perm
       },
     });
     await assert.rejects(load());
-    assert.equal((await load()).coupons.length, 2);
+    assert.equal((await load()).coupons.length, configuration.coupons.length);
     assert.equal(requests, 2);
   }));
+});
+
+test('fixed definitions and optional rules validate without changing legacy percentage definitions', () => {
+  const result = validateCouponConfiguration(configuration);
+  assert.equal(result.coupons.find((coupon) => coupon.code === 'FLAT10').amountMinor, 1000);
+  assert.equal(result.coupons.find((coupon) => coupon.code === 'SAVE15').minimumSubtotalMinor, 10000);
+  const fixed = result.coupons.find((coupon) => coupon.code === 'FLAT10');
+  [0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1].forEach((amountMinor) => {
+    assert.throws(() => validateCouponConfiguration({
+      version: 1, coupons: [{ ...fixed, amountMinor }],
+    }));
+  });
+  assert.throws(() => validateCouponConfiguration({
+    version: 1, coupons: [{ ...fixed, basisPoints: 1000 }],
+  }));
+  assert.equal(validateCouponConfiguration({
+    version: 1,
+    coupons: [{
+      ...fixed, maximumDiscountMinor: null, minimumSubtotalMinor: null, expiresAt: null,
+    }],
+  }).coupons[0].type, 'fixed');
 });
 
 test('configuration requests time out with an abort rather than granting fallback coupons', async (context) => {

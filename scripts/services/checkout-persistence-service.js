@@ -1,4 +1,5 @@
 import { shippingMethods } from '../config/checkout.js';
+import { isCouponCode } from '../config/coupons.js';
 
 const validSource = (source) => source === 'local' || source === 'dummyjson';
 const keyFor = (source) => `product-discovery.checkout-preferences.v1.${source}`;
@@ -10,8 +11,7 @@ function validate(value, source) {
     || !fields.every((field) => Object.hasOwn(value, field))) return null;
   if (value.version !== 1 || value.source !== source
     || !shippingMethods.some((method) => method.id === value.shippingMethodId)
-    || (value.couponCode !== null && (typeof value.couponCode !== 'string'
-      || !/^[A-Z0-9_-]{1,64}$/.test(value.couponCode)))) return null;
+    || (value.couponCode !== null && !isCouponCode(value.couponCode))) return null;
   return Object.freeze({ ...value });
 }
 

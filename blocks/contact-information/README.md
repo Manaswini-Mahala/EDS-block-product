@@ -1,5 +1,33 @@
 # Contact Information (Block 12.1)
 
+## Stage 3 Contact Fields (Current)
+
+The schema profile adapts the existing Full Name row into required First Name and
+Last Name rows. No DA.live edit is required to use the current sheet, and no inputs
+are hardcoded in the block. The following explicit sheet structure is also supported
+if authors later choose to update `data/forms/contact-fields` (not changed by this work):
+
+| id | label | type | required | order | span | placeholder | optionsRef | autocomplete |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| firstName | First Name | text | true | 10 | 6 | Enter first name | | given-name |
+| lastName | Last Name | text | true | 20 | 6 | Enter last name | | family-name |
+| email | Email Address | email | true | 30 | 6 | Enter email address | | email |
+| dialCountry | Country Code | select | true | 40 | 2 | | dial-countries | country |
+| mobile | Mobile Number | tel | true | 50 | 4 | Enter mobile number | | tel-national |
+
+Replace the old fullName row; do not retain it alongside firstName/lastName.
+Other supported authored fields can follow with unique orders above 50.
+Core spans are normalized by the business profile so the Email and combined Phone
+columns have equal overall width. On narrow containers fields stack, but the native
+country selector and mobile input stay beside each other.
+
+Both names use the existing Unicode/space/apostrophe/hyphen/period rules with a
+200-character limit each. Legacy draft names are retained verbatim and displayed for
+reference, never split into guessed values; customers complete the two new fields.
+Existing consumers receive a composed fullName only at the compatibility boundary.
+Phone errors remain beneath their own controls, with shared compact error spacing.
+These current rules supersede historical Full Name/layout contracts below.
+
 An independently authorable EDS block using the generic form foundation. No complete
 Checkout page, Address, Shipping Method, Payment, navigation gate or submission is
 implemented. Customer-entered values live only in the existing App State.
@@ -41,7 +69,8 @@ initialization, rendering, error associations and generic validation. The separa
 
 | ID | Type | Business requirement |
 | --- | --- | --- |
-| fullName | text | Required, never conditionally hidden; Unicode name format, at most 200 characters. |
+| firstName | text | Required, never conditionally hidden; Unicode name format, at most 200 characters. |
+| lastName | text | Required, never conditionally hidden; same name rules. |
 | email | email | Required, never conditionally hidden; generic email format check. |
 | dialCountry | select | Required, never conditionally hidden; `dial-countries`, no initial selection. |
 | mobile | tel | Required, never conditionally hidden; national-number demo format for the selected country. |
@@ -133,13 +162,16 @@ Additional fields use the same grid without child-count or fixed-row assumptions
 
 When dialCountry immediately precedes mobile, their existing renderer nodes form a
 related group using their combined span (maximum 12). The authored Mobile label and
-the two inline error nodes span that group; the country label remains accessible but
+each inline error node remains inside its own field wrapper; the country label remains accessible but
 visually hidden. Controls keep separate IDs/names and share aligned rows through CSS
 subgrid. Other authored orders are preserved without forced CSS/DOM reordering.
-Native select options retain full accessible country names; narrow closed selects
-use the available width rather than expanding the grid. Choice labels have 44px targets.
+Native select options retain country names and dialing codes. The compact closed control
+shows an adjacent flag and dialing code, with an ISO-code fallback for image failures.
+The native select keeps its accessible name, keyboard behavior and 44px target.
 
 Errors appear on blur or explicit validation, then update as reviewed fields change.
+There is no visible top-of-form error summary; field errors and accessible associations
+remain. API/schema failures retain their separate status and Retry controls.
 Country changes revalidate a reviewed mobile field. Controls stay stable across State
 updates; generic rendering preserves focus/caret. Form submission is always prevented.
 The block exports `validateContactInformation(block)` and
@@ -148,11 +180,13 @@ Validate/Reset buttons or navigation/coordinator are generated.
 
 ## Countries and Loading
 
-`scripts/config/countries.js` exports immutable country records (`id`, `name`,
-`dialCode`) and `dialCountryOptions`. IN/+91 and US/+1 are the bounded demo scope.
-Values are country IDs, so adding another country sharing a dial code cannot cause
-identifier collisions. Extend the dataset and applicable business phone rules when
-adding countries; the Contact block itself needs no change. No state/city/API is used.
+`scripts/services/location-service.js` supplies ISO2/ISO3, country names, dialing codes
+and HTTPS flag URLs using CountriesNow GET endpoints. IN/US remain the supported scope,
+configured through `supportedCountryCodes` in `scripts/config/countries.js`.
+The static `dialCountryOptions` provider remains solely for unchanged sheet/schema
+compatibility. Display and mandatory-country validation use verified service options.
+Country-loading failures disable the selector and retain entered text with Retry.
+First/Last names use the existing name conventions; national-mobile validation is unchanged.
 
 The generic loader accepts `optionProviders`; the country provider resolves the
 existing `dial-countries` reference without another authored row/sheet or duplicate

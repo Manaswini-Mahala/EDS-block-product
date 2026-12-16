@@ -103,7 +103,13 @@ function productRow(product, headingTag, onComparison, onAdd, eager = false) {
     ? 'Loading price...' : 'Price unavailable');
   content.append(price);
   if (Number.isFinite(product.rating)) {
-    content.append(element('p', 'product-listing-rating', `Rating: ${product.rating} out of 5`));
+    const rating = element('p', 'product-listing-rating ds-rating');
+    rating.setAttribute('role', 'img');
+    rating.setAttribute('aria-label', `Rating: ${product.rating} out of 5`);
+    const star = element('span', 'product-listing-star ds-rating-star');
+    star.setAttribute('aria-hidden', 'true');
+    rating.append(star, document.createTextNode(String(product.rating)));
+    content.append(rating);
   }
   if (product.description?.trim()) {
     content.append(element('p', 'product-listing-description', product.description));
@@ -115,7 +121,7 @@ function productRow(product, headingTag, onComparison, onAdd, eager = false) {
     content.append(availability);
   }
   const label = element('label', 'product-listing-compare');
-  const checkbox = element('input');
+  const checkbox = element('input', 'ds-checkbox');
   checkbox.type = 'checkbox';
   checkbox.setAttribute('aria-label', `Compare ${product.name}`);
   checkbox.addEventListener('change', () => onComparison(product.id, checkbox));
@@ -172,7 +178,7 @@ export default function decorate(block) {
   const toolbar = element('div', 'product-listing-toolbar');
   const count = element('p', 'product-listing-count');
   const sortLabel = element('label', 'product-listing-sort', 'Sort by');
-  const sort = element('select');
+  const sort = element('select', 'ds-control');
   sort.setAttribute('aria-label', 'Sort products');
   sortOptions.forEach(([value, text]) => {
     const option = element('option', '', text);
@@ -476,6 +482,7 @@ export default function decorate(block) {
       snapshot.searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean),
       normalizeSelections(snapshot.selectedCategories),
       normalizeSelections(snapshot.selectedBrands),
+      snapshot.selectedAvailability.length === 1 ? snapshot.selectedAvailability[0] : null,
       snapshot.minPrice, snapshot.maxPrice, snapshot.sort,
     ]);
     if (criteria !== previousCriteria) {

@@ -87,7 +87,6 @@
 :where(.product-actions .product-actions-commands button, .advanced-search-filter .advanced-search-filter-dialog-footer button) {
   --ds-button-padding: var(--ds-space-2) var(--ds-space-4);
   --ds-button-height: var(--ds-command-height);
-
 }
 
 .ds-button-icon {
@@ -96,6 +95,7 @@
 
   flex: none;
   width: var(--ds-control-height);
+  min-width: var(--ds-control-height);
   height: var(--ds-control-height);
 }
 
@@ -161,7 +161,7 @@ header :where(.nav-hamburger, .nav-drop) > button {
   color: var(--ds-button-text);
   font-family: var(--ds-font-family-body);
   font-size: var(--ds-font-size-product);
-  font-weight: var(--ds-font-weight-semibold);
+  font-weight: var(--ds-font-weight-medium);
   line-height: var(--ds-line-height-control);
   letter-spacing: var(--ds-letter-spacing);
   text-align: center;
@@ -176,7 +176,7 @@ header :where(.nav-hamburger, .nav-drop) > button {
   margin-bottom: var(--ds-space-2);
   font-family: var(--ds-font-family-body);
   font-size: var(--ds-font-size-product);
-  font-weight: var(--ds-font-weight-semibold);
+  font-weight: var(--ds-font-weight-medium);
   line-height: var(--ds-line-height-control);
 }
 
@@ -190,9 +190,10 @@ header :where(.nav-hamburger, .nav-drop) > button {
   border-radius: var(--ds-radius-control);
   padding: var(--ds-space-2) var(--ds-space-3);
   background: var(--ds-color-surface);
-  color: var(--ds-color-text);
+  color: var(--ds-color-commerce-text);
   font-family: var(--ds-font-family-body);
   font-size: var(--ds-font-size-product);
+  font-weight: var(--ds-font-weight-normal);
   line-height: var(--ds-line-height-control);
   letter-spacing: var(--ds-letter-spacing);
 }
@@ -200,6 +201,17 @@ header :where(.nav-hamburger, .nav-drop) > button {
 textarea.ds-control {
   min-height: calc(var(--ds-control-height) * 2);
   resize: vertical;
+}
+
+select.ds-control {
+  appearance: none;
+  padding-inline-end: calc(var(--ds-space-8) + var(--ds-space-1));
+  background-image:
+    linear-gradient(45deg, transparent 40%, currentcolor 40% 60%, transparent 60%),
+    linear-gradient(135deg, transparent 40%, currentcolor 40% 60%, transparent 60%);
+  background-position: right 19px center, right 13px center;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
 }
 
 .ds-control::placeholder {
@@ -238,6 +250,43 @@ textarea.ds-control {
   cursor: not-allowed;
 }
 
+.ds-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  color: var(--ds-color-action-primary);
+  font-family: var(--ds-font-family-body);
+  font-size: var(--ds-font-size-supporting);
+  font-weight: var(--ds-font-weight-medium);
+  line-height: var(--ds-line-height-control);
+  vertical-align: middle;
+}
+
+.ds-rating-star {
+  display: inline-block;
+  flex: 0 0 var(--ds-font-size-product);
+  width: var(--ds-font-size-product);
+  height: var(--ds-font-size-product);
+  background: var(--ds-color-action-primary);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 94%, 50% 72%, 21% 94%, 32% 57%, 2% 35%, 39% 35%);
+}
+
+.ds-panel {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--ds-space-4);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-color-surface);
+  color: var(--ds-color-commerce-text);
+}
+
+@media (width >= 900px) {
+  .ds-panel {
+    padding: var(--ds-space-6);
+  }
+}
+
 .ds-focus:focus-visible,
 .ds-button:focus-visible,
 :where(.product-listing, .advanced-search-filter, .product-comparison, .product-image-gallery, .product-information, .product-actions, .product-tabs, .related-products, .ai-product-recommendation) button:focus-visible,
@@ -269,6 +318,11 @@ header :where(.nav-hamburger, .nav-drop) > button:focus-visible,
 }
 
 @media (forced-colors: active) {
+  select.ds-control {
+    appearance: auto;
+    background-image: none;
+  }
+
   .ds-focus:focus-visible,
   .ds-button:focus-visible,
   .ds-control:focus-visible,

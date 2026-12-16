@@ -5,6 +5,7 @@ import { mountFields } from '../../scripts/forms/renderer.js';
 import { dialCountryOptions } from '../../scripts/config/countries.js';
 import { validateContactDetails } from '../../scripts/checkout/contact.js';
 import { readCommerceRoute } from '../../scripts/utils/product-navigation.js';
+import locationService, { LocationServiceError } from '../../scripts/services/location-service.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -72,7 +73,9 @@ export default function decorate(block) {
   retry.classList.add('ds-button', 'ds-button-outline');
   const form = element('form', 'form');
   form.noValidate = true;
-  content.append(status, retry, form);
+  const legacyName = element('p', 'legacy-name');
+  legacyName.hidden = true;
+  content.append(status, retry, legacyName, form);
   block.replaceChildren(content);
   const touched = new Set();
   let connected = false;
@@ -83,7 +86,65 @@ export default function decorate(block) {
   let handle;
   let schema;
   let lastValues;
+  let lastLegacyName;
   let registration;
+  let dialDisplay;
+  let dialFlag;
+  let dialFallback;
+  let dialCode;
+
+  function updateCountries() {
+    const values = store.getState().checkoutDetails.contact;
+    const countries = locationService.peekCountries();
+    handle?.update({ runtime: {
+      dialCountry: {
+        options: countries?.map((country) => ({
+          value: country.iso2, label: `${country.name} (${country.dialCode})`,
+        })) ?? (values.dialCountry ? [{ value: String(values.dialCountry), label: String(values.dialCountry) }] : []),
+        disabled: !countries,
+      },
+    } });
+    const selected = countries?.find((country) => country.iso2 === values.dialCountry);
+    if (!dialDisplay) return;
+    dialCode.textContent = selected?.dialCode ?? 'Code';
+    dialFallback.textContent = selected?.iso2 ?? '';
+    if (selected && dialFlag.getAttribute('src') !== selected.flagUrl) {
+      dialFlag.hidden = false;
+      dialFallback.hidden = true;
+      dialFlag.src = selected.flagUrl;
+    } else if (!selected) {
+      dialFlag.hidden = true;
+      dialFallback.hidden = false;
+      dialFlag.removeAttribute('src');
+    }
+  }
+
+  async function loadCountries() {
+    const current = generation;
+    block.dataset.contactStatus = 'loading';
+    registration?.update('loading');
+    status.textContent = 'Loading countries...';
+    status.hidden = false;
+    retry.hidden = true;
+    try {
+      await locationService.getCountries();
+      if (!connected || !block.isConnected || current !== generation) return;
+      updateCountries();
+      validate();
+      block.dataset.contactStatus = 'ready';
+      registration?.update('ready');
+      status.hidden = true;
+    } catch (error) {
+      if (!connected || !block.isConnected || current !== generation) return;
+      block.dataset.contactStatus = 'error';
+      registration?.update('error');
+      status.textContent = error instanceof LocationServiceError
+        ? `${error.message} Your contact details have been kept.`
+        : 'Country options could not be loaded. Your contact details have been kept. Please retry.';
+      retry.textContent = 'Retry loading countries';
+      retry.hidden = false;
+    }
+  }
 
   function validate(focus = false) {
     if (!schema || !handle || !connected) return null;
@@ -93,7 +154,7 @@ export default function decorate(block) {
     )));
     if (focus) schema.fields.forEach((field) => touched.add(field.id));
     handle.update({ errors });
-    if (focus && !result.valid) handle.focusField(Object.keys(result.errors)[0]);
+    if (focus && !result.valid) Object.keys(result.errors).some((id) => handle.focusField(id));
     return result;
   }
   function groupPhone() {
@@ -107,12 +168,21 @@ export default function decorate(block) {
     dial.before(group);
     group.append(dial, mobile);
     group.prepend(mobile.querySelector('label'));
-    const dialError = dial.querySelector('.generic-form-error');
-    const mobileError = mobile.querySelector('.generic-form-error');
-    dialError.classList.add('contact-information-dial-error');
-    mobileError.classList.add('contact-information-mobile-error');
-    group.append(dialError, mobileError);
     dial.querySelector('label').classList.add('ds-visually-hidden');
+    dialDisplay = element('div', 'dial-display');
+    dialDisplay.setAttribute('aria-hidden', 'true');
+    dialFlag = element('img', 'dial-flag');
+    dialFlag.alt = '';
+    dialFlag.referrerPolicy = 'no-referrer';
+    dialFlag.hidden = true;
+    dialFallback = element('span', 'dial-fallback');
+    dialCode = element('span', 'dial-code', 'Code');
+    dialFlag.addEventListener('error', () => {
+      dialFlag.hidden = true;
+      dialFallback.hidden = false;
+    }, { signal: events.signal });
+    dialDisplay.append(dialFlag, dialFallback, dialCode);
+    dial.querySelector('.generic-form-choices').append(dialDisplay);
   }
   async function load() {
     generation += 1;
@@ -140,7 +210,9 @@ export default function decorate(block) {
       handle?.destroy();
       form.replaceChildren();
       handle = mountFields(form, schema, {
+        errorSummary: false,
         values: store.getState().checkoutDetails.contact,
+        runtime: { dialCountry: { options: [], disabled: true } },
         onChange(id, value) { store.setContactDetails({ [id]: value }); },
       });
       groupPhone();
@@ -148,14 +220,19 @@ export default function decorate(block) {
       lastValues = null;
       unsubscribe = store.subscribe((snapshot) => {
         const values = snapshot.checkoutDetails.contact;
-        if (!connected || !block.isConnected || lastValues === values) return;
+        const savedName = store.getLegacyContactName();
+        if (!connected || !block.isConnected
+          || (lastValues === values && savedName === lastLegacyName)) return;
         lastValues = snapshot.checkoutDetails.contact;
+        lastLegacyName = savedName;
+        legacyName.hidden = !savedName || !!(lastValues.firstName.trim() && lastValues.lastName.trim());
+        legacyName.textContent = savedName
+          ? `Previously entered name: ${savedName}. Please complete First Name and Last Name.` : '';
         handle.update({ values: lastValues });
+        updateCountries();
         validate();
       });
-      block.dataset.contactStatus = 'ready';
-      status.hidden = true;
-      registration?.update('ready');
+      await loadCountries();
     } catch (error) {
       if (!connected || !block.isConnected || current !== generation) return;
       block.dataset.contactStatus = 'error';
@@ -199,7 +276,7 @@ export default function decorate(block) {
         registration.update(block.dataset.contactStatus ?? 'loading');
       }).catch(() => {});
     }
-    retry.addEventListener('click', load, { signal: events.signal });
+    retry.addEventListener('click', () => (schema ? loadCountries() : load()), { signal: events.signal });
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       validate(true);
@@ -222,6 +299,8 @@ export default function decorate(block) {
   function reset() {
     touched.clear();
     store.resetContactDetails();
+    legacyName.hidden = true;
+    legacyName.textContent = '';
     handle?.update({ errors: {} });
   }
   instances.set(block, {

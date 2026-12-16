@@ -17,6 +17,9 @@ import { dialCountryOptions } from '../scripts/config/countries.js';
 import { addressOptionProviders } from '../scripts/config/address-geography.js';
 import { readCommerceRoute, buildCommerceUrl } from '../scripts/utils/product-navigation.js';
 import { PaymentServiceError } from '../scripts/services/payment-service.js';
+import { seedLocationOptions } from './fixtures/location-options.mjs';
+
+await seedLocationOptions();
 
 const contextUrl = new URL('../scripts/utils/order-context.js', import.meta.url);
 const contextSource = await readFile(contextUrl, 'utf8');
@@ -64,7 +67,7 @@ async function fixture() {
     checkoutDetails: {
       ...getState().checkoutDetails,
       contact: {
-        fullName: 'Test Person', email: 'fiction@example.com', dialCountry: 'IN', mobile: '9876543210',
+        firstName: 'Test', lastName: 'Person', email: 'fiction@example.com', dialCountry: 'IN', mobile: '9876543210',
       },
       deliveryAddress: address,
       billingAddress: initializeValues(addressSchema),
@@ -75,13 +78,34 @@ async function fixture() {
   const submitted = [];
   const revealed = [];
   const focused = [];
+  let couponChecks = 0;
+  let refresh = async () => {};
   const state = {
     getState: () => app,
     getContactSchema: () => contactSchema,
     getDeliveryAddressSchema: () => addressSchema,
     initializeCheckoutDraft() {},
     initializeCheckoutPreferences() {},
-    refreshProducts: async () => {},
+    resumeCommerce() {},
+    refreshProducts: () => refresh(),
+    revalidateCoupon: async () => {
+      couponChecks += 1;
+      const coupon = app.checkout.appliedCoupon?.definition;
+      if (coupon?.expiresAt && Date.now() >= Date.parse(coupon.expiresAt)) {
+        app = {
+          ...app,
+          checkout: {
+            ...app.checkout,
+            appliedCoupon: null,
+            coupon: {
+              code: coupon.code, status: 'invalid', reason: 'expired', message: 'Expired.',
+            },
+          },
+        };
+        [...stateListeners].forEach((listener) => listener(app));
+      }
+      return app;
+    },
     resolveProductSourceSelection: () => ({ source, explicit: true }),
     subscribe(listener) {
       stateListeners.add(listener);
@@ -112,7 +136,9 @@ async function fixture() {
     },
     '../services/payment-service.js': { PaymentServiceError },
   };
-  const vm = createContext({ AbortController, Date, URL });
+  const vm = createContext({
+    AbortController, Date, URL, setTimeout, clearTimeout,
+  });
   const module = new SourceTextModule(contextSource, { context: vm, identifier: contextUrl.href });
   await module.link((specifier) => {
     const exports = dependencies[specifier];
@@ -123,13 +149,14 @@ async function fixture() {
   });
   await module.evaluate();
   const billing = { closest: () => ({}), isConnected: true };
+  const lifecycleListeners = new Map();
   const lifecycle = {
     documentElement: {},
     body: {},
     location: { href: 'http://localhost:3000/local/payment' },
     querySelectorAll: () => [billing],
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(name, callback) { lifecycleListeners.set(name, callback); },
+    removeEventListener(name) { lifecycleListeners.delete(name); },
     defaultView: {
       MutationObserver: class {
         observe(target) { this.target = target; }
@@ -161,6 +188,23 @@ async function fixture() {
     revealed,
     focused,
     address,
+    couponChecks: () => couponChecks,
+    setCoupon: (definition) => {
+      app = {
+        ...app,
+        checkout: {
+          ...app.checkout,
+          appliedCoupon: { definition, fingerprint: 'cart' },
+          coupon: { code: definition.code, status: 'valid', message: 'Applied.' },
+        },
+      };
+      [...stateListeners].forEach((listener) => listener(app));
+    },
+    setRefresh: (callback) => { refresh = callback; },
+    visibility: (value) => {
+      lifecycle.visibilityState = value;
+      lifecycleListeners.get('visibilitychange')?.({ type: 'visibilitychange' });
+    },
     app: () => app,
     details: (patch) => {
       app = { ...app, checkoutDetails: { ...app.checkoutDetails, ...patch } };
@@ -232,4 +276,58 @@ test('contact, delivery and draft-recovery failures remain genuine checkout veri
   assert.equal(expired.context.getSnapshot().paymentEntry.verified, false);
   assert.equal(expired.context.getSnapshot().paymentEntry.ready, false);
   expired.dispose();
+});
+
+test('coupon expiry timer revalidates without cart changes and respects visibility and disposal', async (context) => {
+  context.mock.timers.enable({
+    apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-14T00:00:00Z'),
+  });
+  const coupon = {
+    code: 'TIMED', type: 'percentage', basisPoints: 1000, active: true,
+  };
+  const setup = await fixture();
+  setup.details({ billingSameAsDelivery: true });
+  setup.setCoupon({ ...coupon, expiresAt: new Date(Date.now() + 1000).toISOString() });
+  const { cart } = setup.app();
+  context.mock.timers.tick(999);
+  assert.equal(setup.couponChecks(), 0);
+  context.mock.timers.tick(1);
+  assert.equal(setup.couponChecks(), 1);
+  assert.equal(setup.app().checkout.appliedCoupon, null);
+  assert.equal(setup.app().cart, cart);
+  assert.equal(setup.context.getSnapshot().order.display.discount.minorUnits, 0);
+  setup.setCoupon({ ...coupon, expiresAt: new Date(Date.now() + 1000).toISOString() });
+  setup.visibility('hidden');
+  context.mock.timers.tick(1000);
+  assert.equal(setup.couponChecks(), 1);
+  setup.visibility('visible');
+  assert.equal(setup.couponChecks(), 2);
+  setup.setCoupon({ ...coupon, expiresAt: new Date(Date.now() + 1000).toISOString() });
+  setup.dispose();
+  context.mock.timers.tick(1000);
+  assert.equal(setup.couponChecks(), 2);
+});
+
+test('coupon expiry during payment preparation requires changed-total review before submission', async (context) => {
+  context.mock.timers.enable({
+    apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-14T00:00:00Z'),
+  });
+  const setup = await fixture();
+  setup.details({ billingSameAsDelivery: true });
+  setup.setCoupon({
+    code: 'TIMED',
+    type: 'percentage',
+    basisPoints: 1000,
+    active: true,
+    expiresAt: new Date(Date.now() + 1000).toISOString(),
+  });
+  setup.setRefresh(async () => { context.mock.timers.tick(1000); });
+  const result = await setup.context.submitPayment(
+    { method: 'cod', outcome: 'success' },
+    '11111111-1111-4111-8111-111111111111',
+  );
+  assert.equal(result.status, 'order_changed');
+  assert.equal(setup.submitted.length, 0);
+  assert.equal(setup.app().checkout.appliedCoupon, null);
+  setup.dispose();
 });

@@ -62,7 +62,8 @@ export function mountFields(root, source, options) {
   announcement.setAttribute('role', 'status');
   announcement.setAttribute('aria-atomic', 'true');
   const fields = element('div', 'generic-form-fields');
-  content.append(summary, announcement, fields);
+  if (options.errorSummary !== false) content.append(summary);
+  content.append(announcement, fields);
   /** @type {Map<string, FieldView>} */
   const views = new Map();
   let lastAnnouncement = '';
@@ -222,7 +223,7 @@ export function mountFields(root, source, options) {
       renderOptions(view);
       view.help.textContent = [view.field.help, runtime[id]?.help].filter(Boolean).join(' ');
       view.help.hidden = !view.help.textContent;
-      const message = active ? errors[id] ?? '' : '';
+      const message = active && runtime[id]?.disabled !== true ? errors[id] ?? '' : '';
       view.error.textContent = message;
       view.error.hidden = !message;
       view.errorItem.hidden = !message;

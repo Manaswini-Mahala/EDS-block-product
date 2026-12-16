@@ -1,4 +1,7 @@
-import { productDetailMessage, watchProductDetail } from '../../scripts/utils/product-detail-block.js';
+import {
+  hasProductDemonstration, productDemonstrationDisclosure, productDetailMessage,
+  productSpecificationLabel, watchProductDetail,
+} from '../../scripts/utils/product-detail-block.js';
 import createReviewStorage from '../../scripts/services/product-review-storage.js';
 import { registerReviewTarget, refreshProductReviews } from '../../scripts/utils/product-review-navigation.js';
 
@@ -24,6 +27,7 @@ export default function decorate(block) {
   const introductionHeading = authored.querySelector('h1, h2, h3, h4, h5, h6');
   const headingTag = introductionHeading
     ? `h${Math.min(Number(introductionHeading.tagName.substring(1)) + 1, 6)}` : 'h2';
+  const reviewHeadingTag = `h${Math.min(Number(headingTag.substring(1)) + 1, 6)}`;
   const status = element('p', 'product-tabs-status');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-atomic', 'true');
@@ -56,7 +60,9 @@ export default function decorate(block) {
   });
   const viewport = element('div', 'product-tabs-viewport');
   viewport.append(...panels.values());
-  content.append(heading, navigation, viewport);
+  const disclosure = element('p', 'product-tabs-demonstration', productDemonstrationDisclosure);
+  disclosure.hidden = true;
+  content.append(heading, navigation, viewport, disclosure);
   block.replaceChildren(authored, status, retry, content);
   let currentProduct;
   let listeners;
@@ -81,7 +87,7 @@ export default function decorate(block) {
     icon.append(path);
     return icon;
   }
-  function rating(value, label = 'Rating') {
+  function rating(value, label = 'Rating', showNumber = true) {
     const group = element('div', 'product-tabs-rating');
     group.setAttribute('role', 'img');
     group.setAttribute('aria-label', `${label}: ${value} out of 5`);
@@ -95,16 +101,19 @@ export default function decorate(block) {
       outline.append(star(), fill);
       stars.append(outline);
     }
-    const number = element('span', '', `${value} out of 5`);
-    number.setAttribute('aria-hidden', 'true');
-    group.append(stars, number);
+    group.append(stars);
+    if (showNumber) {
+      const number = element('span', '', String(value));
+      number.setAttribute('aria-hidden', 'true');
+      group.append(number);
+    }
     return group;
   }
   function reviewItem(name, value, text) {
     const item = element('article', 'product-tabs-review');
-    const author = element('p');
+    const author = element('p', 'product-tabs-review-author');
     author.append(element('strong', '', name));
-    item.append(author, rating(value), element('p', '', text));
+    item.append(author, rating(value, 'Rating', false), element('p', 'product-tabs-review-description', text));
     return item;
   }
   function storageMessage(result) {
@@ -114,21 +123,24 @@ export default function decorate(block) {
   }
   const form = element('form', 'product-tabs-review-form');
   form.noValidate = true;
-  const formHeading = element(headingTag, '', 'Write a Review');
+  const formHeading = element(reviewHeadingTag, '', 'Write a review');
   formHeading.tabIndex = -1;
   const inputs = {};
   form.append(formHeading);
   [['name', 'Reviewer name', 'input'],
-    ['text', 'Review text', 'textarea']].forEach(([name, label, tag]) => {
-    const field = element(tag);
+    ['text', 'Review', 'textarea']].forEach(([name, label, tag]) => {
+    const field = element(tag, 'ds-control');
     field.name = name;
     field.id = `product-tabs-${sequence}-review-${name}`;
     field.required = true;
     field.maxLength = name === 'name' ? 100 : 5000;
-    const caption = element('label', '', label);
+    field.placeholder = name === 'name' ? 'Enter your name' : 'Share your experience with this product';
+    const caption = element('label', 'ds-label ds-visually-hidden', label);
     caption.htmlFor = field.id;
     inputs[name] = field;
-    form.append(caption, field);
+    const row = element('div', 'product-tabs-review-field');
+    row.append(caption, field);
+    form.append(row);
   });
   const ratingField = element('fieldset', 'product-tabs-rating-field');
   const ratingOptions = element('div', 'product-tabs-rating-options');
@@ -148,10 +160,10 @@ export default function decorate(block) {
     ratingOptions.append(option);
     return radio;
   });
-  ratingField.append(element('legend', '', 'Your rating'), ratingOptions);
+  ratingField.append(element('legend', 'ds-label ds-visually-hidden', 'Your rating'), ratingOptions);
   [inputs.rating] = radios;
-  inputs.text.previousElementSibling.before(ratingField);
-  const submit = element('button', '', 'Submit review');
+  inputs.name.parentElement.before(ratingField);
+  const submit = element('button', 'ds-button ds-button-primary', 'Submit review');
   submit.type = 'submit';
   const feedback = element('p', 'product-tabs-review-feedback');
   feedback.id = `product-tabs-${sequence}-feedback`;
@@ -201,6 +213,9 @@ export default function decorate(block) {
     content.hidden = snapshot.status !== 'ready';
     if (snapshot.status !== 'ready' || snapshot.product === currentProduct) return;
     currentProduct = snapshot.product;
+    disclosure.hidden = !hasProductDemonstration(currentProduct);
+    if (!disclosure.hidden) disclosure.dataset.productDisclosure = 'demonstration';
+    else delete disclosure.dataset.productDisclosure;
     scope = { source: snapshot.route.source, productId: currentProduct.id };
     const focusInside = viewport.contains(doc.activeElement);
     const overview = panels.get('Overview');
@@ -214,7 +229,7 @@ export default function decorate(block) {
       .filter(([key, value]) => key.trim() && value.trim());
     details.replaceChildren(...entries.map(([key, value]) => {
       const pair = element('div', 'product-tabs-pair');
-      pair.append(element('dt', '', key), element('dd', '', value));
+      pair.append(element('dt', '', productSpecificationLabel(key)), element('dd', '', value));
       return pair;
     }));
     details.hidden = !entries.length;
@@ -238,7 +253,14 @@ export default function decorate(block) {
       reviewList.append(item);
     });
     reviews.replaceChildren();
-    if (currentProduct.rating !== undefined) reviews.append(rating(currentProduct.rating, 'Product rating'));
+    if (currentProduct.rating !== undefined) {
+      const summary = element('section', 'product-tabs-review-summary');
+      summary.append(
+        element(reviewHeadingTag, '', 'Customer reviews'),
+        rating(currentProduct.rating, 'Product rating'),
+      );
+      reviews.append(summary);
+    }
     reviews.append(form, reviewList);
     feedback.textContent = '';
     form.reset();
@@ -268,10 +290,6 @@ export default function decorate(block) {
       anchor.href = link.url;
       support.append(anchor);
     });
-    if (currentProduct.pdpContentProvenance?.kind === 'demonstration') {
-      support.prepend(element('p', 'product-tabs-disclosure', 'Demonstration content; supplied policies are not verified seller commitments.'));
-      specifications.prepend(element('p', 'product-tabs-disclosure', 'Demo data: authored supplementary specifications are not independently verified.'));
-    }
     activate(selected);
     if (focusInside) tabs[selected].focus();
   }
@@ -281,7 +299,7 @@ export default function decorate(block) {
     listeners = null;
     unregister?.();
     unregister = null;
-  });
+  }, { disclosure });
   function connect() {
     if (!listeners) {
       listeners = new doc.defaultView.AbortController();

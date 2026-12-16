@@ -89,8 +89,12 @@
   color: var(--ds-color-action-primary);
 }
 
-.order-summary .order-summary-coupon-form:has([aria-invalid='true']) .order-summary-coupon-status {
+.order-summary .order-summary-coupon-status[data-tone='error'] {
   color: var(--ds-color-error);
+}
+
+.order-summary .order-summary-applied-coupon {
+  color: var(--ds-color-success);
 }
 
 .order-summary .order-summary-warning {

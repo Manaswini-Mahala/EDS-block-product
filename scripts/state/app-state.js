@@ -11,10 +11,16 @@ import {
 import createCheckoutPersistenceService from '../services/checkout-persistence-service.js';
 import checkoutConfig, { shippingMethods, draftFieldTypes, draftLifetimeMs } from '../config/checkout.js';
 import createCheckoutDraftService from '../services/checkout-draft-service.js';
-import createCouponService, { cartFingerprint } from '../services/coupon-service.js';
+import createCouponService, {
+  cartFingerprint, validateCouponEligibility,
+} from '../services/coupon-service.js';
+import { isCouponCode } from '../config/coupons.js';
+import { calculateOrderTotals } from '../selectors/order-selectors.js';
 import { initializeValues, isRecord } from '../forms/validation.js';
 import { formSchemaKey } from '../forms/schema.js';
-import { contactSchemaKey, prepareContactSchema, validateContactDetails } from '../checkout/contact.js';
+import {
+  contactSchemaKey, prepareContactSchema, validateContactDetails, contactFullName,
+} from '../checkout/contact.js';
 import {
   prepareAddressSchema, assertAddressGeography, applyAddressPatch, validateAddressDetails,
 } from '../checkout/address.js';
@@ -30,6 +36,7 @@ let draftSource = null;
 let pendingDraft = null;
 let draftCreatedAt = null;
 let draftOrderId = null;
+let legacyContactName = '';
 let draftTimer;
 let draftSuppressed = false;
 let lastDraft = '';
@@ -39,7 +46,10 @@ const editedBranches = new Set();
 let restoreDraftBranch;
 
 const emptyValues = Object.freeze([]);
-const filterKeys = ['searchQuery', 'selectedCategories', 'selectedBrands', 'minPrice', 'maxPrice'];
+const filterKeys = [
+  'searchQuery', 'selectedCategories', 'selectedBrands', 'selectedAvailability',
+  'minPrice', 'maxPrice',
+];
 const sortValues = ['price-asc', 'price-desc', 'name-asc', 'name-desc', 'rating-desc'];
 const subscribers = new Set();
 /** @type {Set<symbol>} */
@@ -77,6 +87,7 @@ let state = Object.freeze({
   searchQuery: '',
   selectedCategories: emptyValues,
   selectedBrands: emptyValues,
+  selectedAvailability: emptyValues,
   minPrice: null,
   maxPrice: null,
   sort: 'price-asc',
@@ -279,7 +290,7 @@ function normalizeOptions(values, previous) {
   }
   const options = [...values];
   if (options.some((value) => typeof value !== 'string' || !value.trim())) {
-    throw new TypeError('Selected categories and brands must be arrays of nonblank strings.');
+    throw new TypeError('Filter selections must be arrays of nonblank strings.');
   }
   const normalized = [...new Set(options.map((value) => value.trim()))];
   if (normalized.length === previous.length
@@ -421,6 +432,7 @@ function expireDraft() {
   const result = draftPersistence.clear(draftSource);
   draftClearPending = result.status !== 'success';
   pendingDraft = null;
+  legacyContactName = '';
   draftCreatedAt = null;
   draftOrderId = null;
   lastDraft = '';
@@ -436,12 +448,17 @@ function draftBranch(branch, schema) {
   if (!schema) return pendingDraft?.[branch] ?? null;
   const allowed = draftFieldTypes[branch];
   const fields = schema.fields.filter((field) => allowed[field.id] === field.type);
-  return {
+  const result = {
     fieldTypes: Object.fromEntries(fields.map((field) => [field.id, field.type])),
     values: Object.fromEntries(fields.map((field) => [
       field.id, state.checkoutDetails[branch][field.id],
     ])),
   };
+  if (branch === 'contact' && legacyContactName) {
+    result.fieldTypes.fullName = 'text';
+    result.values.fullName = legacyContactName;
+  }
+  return result;
 }
 function saveCustomerDraft() {
   if (!draftSource || draftSuppressed) return;
@@ -475,6 +492,8 @@ export function initializeCheckoutDraft() {
   draftSource = selection.source;
   const result = draftPersistence.read(draftSource);
   pendingDraft = result.data;
+  legacyContactName = typeof pendingDraft?.contact?.values.fullName === 'string'
+    ? pendingDraft.contact.values.fullName : '';
   draftCreatedAt = pendingDraft?.createdAt ?? null;
   draftOrderId = pendingDraft?.checkoutId ?? null;
   draftDiagnostic({ readStatus: result.status, expiresAt: pendingDraft?.expiresAt ?? null });
@@ -535,8 +554,12 @@ export function getConfirmedContactDetails(orderId) {
   const branch = contactSchema ? draftBranch('contact', contactSchema) : pendingDraft?.contact;
   if (!branch?.values) return null;
   return Object.freeze({
-    fullName: typeof branch.values.fullName === 'string' ? branch.values.fullName : '',
+    fullName: contactFullName(branch.values),
   });
+}
+
+export function getLegacyContactName() {
+  return legacyContactName;
 }
 /** @param {import('../models/forms').FormSchema} source @param {symbol} owner */
 export function initializeContactDetails(source, owner) {
@@ -550,6 +573,7 @@ export function initializeContactDetails(source, owner) {
     throw new TypeError('Conflicting Contact configurations are active.');
   }
   const previous = state.checkoutDetails.contact;
+  if (typeof previous.fullName === 'string' && previous.fullName) legacyContactName = previous.fullName;
   const retained = Object.fromEntries(schema.fields.filter(
     (field) => Object.hasOwn(previous, field.id),
   ).map((field) => [field.id, previous[field.id]]));
@@ -594,6 +618,7 @@ export function setContactDetails(patch) {
 
 export function resetContactDetails() {
   if (!contactSchema) return state;
+  legacyContactName = '';
   return setContactDetails(initializeValues(contactSchema));
 }
 
@@ -616,7 +641,7 @@ export function initializeDeliveryAddressDetails(source, owner, type = 'delivery
       .map((field) => [field.id, previous[field.id]]),
   );
   const values = initializeValues(schema, retained);
-  assertAddressGeography(values);
+  assertAddressGeography(values, false);
   configuration.schema = schema;
   owners.add(owner);
   const unchanged = Object.keys(previous).length === Object.keys(values).length
@@ -644,7 +669,7 @@ export function setDeliveryAddressDetails(patch, type = 'delivery') {
   const { branch, schema } = addressConfiguration(type);
   if (!schema) throw new Error('Initialize Address configuration first.');
   const previous = state.checkoutDetails[branch];
-  const values = applyAddressPatch(schema, previous, patch);
+  const values = applyAddressPatch(schema, previous, patch, !draftSuppressed);
   if (Object.keys(values).every((id) => values[id] === previous[id])) return state;
   publish({
     checkoutDetails: Object.freeze({ ...state.checkoutDetails, [branch]: values }),
@@ -676,10 +701,13 @@ restoreDraftBranch = (branch, schema) => {
   const values = {};
   let partial = false;
   Object.entries(saved.values).forEach(([id, value]) => {
+    if (branch === 'contact' && id === 'fullName') return;
     const field = schema.fields.find((item) => item.id === id);
     if (!field || field.type !== saved.fieldTypes[id]) { partial = true; return; }
     const options = field.optionsRef ? schema.optionSets[field.optionsRef] : null;
-    values[id] = options && value && !options.some((option) => option.value === value) ? '' : value;
+    const dynamicGeography = branch !== 'contact' && ['country', 'state', 'city'].includes(id);
+    values[id] = !dynamicGeography && options && value
+      && !options.some((option) => option.value === value) ? '' : value;
     if (values[id] !== value) partial = true;
   });
   draftSuppressed = true;
@@ -712,6 +740,7 @@ export function clearCheckoutDetails() {
   } finally { draftSuppressed = false; }
   clearTimeout(draftTimer);
   pendingDraft = null;
+  legacyContactName = '';
   draftCreatedAt = null;
   draftOrderId = null;
   lastDraft = '';
@@ -848,6 +877,13 @@ export function applyFilters(criteria) {
     state.selectedCategories,
   );
   filters.selectedBrands = normalizeOptions(filters.selectedBrands, state.selectedBrands);
+  filters.selectedAvailability = normalizeOptions(
+    filters.selectedAvailability,
+    state.selectedAvailability,
+  );
+  if (filters.selectedAvailability.some((value) => !['in-stock', 'out-of-stock'].includes(value))) {
+    throw new TypeError('Availability selections must be in-stock or out-of-stock.');
+  }
   ['minPrice', 'maxPrice'].forEach((key) => {
     const value = filters[key];
     if (value !== null && (!Number.isFinite(value) || value < 0)) {
@@ -866,6 +902,7 @@ export function clearFilters() {
     searchQuery: '',
     selectedCategories: emptyValues,
     selectedBrands: emptyValues,
+    selectedAvailability: emptyValues,
     minPrice: null,
     maxPrice: null,
   });
@@ -1226,12 +1263,20 @@ export function retryCheckoutPersistence(replaceUnreadable = false) {
 }
 
 function validateCouponAttempt(code, fingerprint, revalidating = false) {
+  const previousApplied = state.checkout.appliedCoupon;
   const { source } = productServiceResolver.getSourceSelection();
   couponRevision += 1;
   const revision = couponRevision;
   const hasItems = state.cart.length > 0;
+  const calculation = calculateOrderTotals(state, null, state.checkout.shippingMethodId);
+  const subtotalMinor = calculation.totals?.subtotal.minorUnits;
+  const keepApplied = previousApplied?.fingerprint === fingerprint
+    && validateCouponEligibility(previousApplied.definition, subtotalMinor).status === 'valid';
   couponRequest = Promise.resolve().then(() => couponService.validateCoupon(code, {
-    source, fingerprint, hasItems,
+    source,
+    fingerprint,
+    hasItems,
+    ...(subtotalMinor === undefined ? {} : { subtotalMinor }),
   })).then((result) => {
     if (revision !== couponRevision) return state;
     const appliedCoupon = result.status === 'valid'
@@ -1243,7 +1288,17 @@ function validateCouponAttempt(code, fingerprint, revalidating = false) {
       ...state.checkout,
       appliedCoupon,
       coupon: Object.freeze({
-        code, status: result.status, message: result.message, fingerprint,
+        code,
+        status: result.status,
+        fingerprint,
+        message: result.status === 'invalid' && revalidating && previousApplied
+          ? `${code} is no longer eligible. ${result.message} Review your updated total.`
+          : result.message,
+        ...(result.status === 'invalid' ? {
+          reason: result.reason,
+          ...(result.minimumSubtotalMinor === undefined ? {}
+            : { minimumSubtotalMinor: result.minimumSubtotalMinor }),
+        } : {}),
       }),
     };
     if (result.status === 'valid' || revalidating) {
@@ -1270,8 +1325,7 @@ function validateCouponAttempt(code, fingerprint, revalidating = false) {
   publish({
     checkout: Object.freeze({
       ...state.checkout,
-      appliedCoupon: state.checkout.appliedCoupon?.fingerprint === fingerprint
-        ? state.checkout.appliedCoupon : null,
+      appliedCoupon: keepApplied ? previousApplied : null,
       coupon: Object.freeze({
         code, status: 'pending', fingerprint, message: 'Verifying coupon...',
       }),
@@ -1286,7 +1340,7 @@ export function applyCoupon(value) {
   const code = value.trim().toUpperCase();
   const { source } = productServiceResolver.getSourceSelection();
   const fingerprint = cartFingerprint(state, source);
-  if (!/^[A-Z0-9_-]{1,64}$/.test(code)) {
+  if (!isCouponCode(code)) {
     couponRevision += 1;
     couponRequest = null;
     return Promise.resolve(publish({
@@ -1308,12 +1362,29 @@ export function applyCoupon(value) {
   return validateCouponAttempt(code, fingerprint);
 }
 
+export function revalidateCoupon() {
+  if (!checkoutHydrated || state.status !== 'ready') return Promise.resolve(state);
+  const { appliedCoupon, coupon } = state.checkout;
+  const code = appliedCoupon?.definition.code ?? coupon.code;
+  if (!code) return Promise.resolve(state);
+  const { source } = productServiceResolver.getSourceSelection();
+  const fingerprint = cartFingerprint(state, source);
+  if (coupon.code === code && coupon.status === 'pending' && coupon.fingerprint === fingerprint) {
+    return couponRequest;
+  }
+  return validateCouponAttempt(code, fingerprint, true);
+}
+
 function reconcileCoupon(snapshot) {
   if (!checkoutHydrated || snapshot.status !== 'ready') return;
   const { source } = productServiceResolver.getSourceSelection();
   const fingerprint = cartFingerprint(snapshot, source);
   const { appliedCoupon, coupon } = snapshot.checkout;
-  if (appliedCoupon && appliedCoupon.fingerprint !== fingerprint) {
+  const calculation = appliedCoupon
+    ? calculateOrderTotals(snapshot, null, snapshot.checkout.shippingMethodId) : null;
+  const subtotalMinor = calculation?.totals?.subtotal.minorUnits;
+  if (appliedCoupon && (appliedCoupon.fingerprint !== fingerprint
+    || validateCouponEligibility(appliedCoupon.definition, subtotalMinor).status !== 'valid')) {
     validateCouponAttempt(appliedCoupon.definition.code, fingerprint, true);
   } else if (coupon.code && (coupon.fingerprint !== fingerprint || coupon.status === 'idle')) {
     validateCouponAttempt(coupon.code, fingerprint, coupon.status === 'idle');

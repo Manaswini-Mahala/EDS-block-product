@@ -3,8 +3,11 @@ import readProductSource from '../../scripts/config/product-source.js';
 import loadConfiguration, { resolveConfigurationUrl } from '../../scripts/forms/loader.js';
 import { mountFields } from '../../scripts/forms/renderer.js';
 import { addressOptionProviders } from '../../scripts/config/address-geography.js';
-import { resolveAddressRuntime, validateAddressDetails } from '../../scripts/checkout/address.js';
+import {
+  resolveAddressRuntime, validateAddressDetails, loadAddressLocations,
+} from '../../scripts/checkout/address.js';
 import { readCommerceRoute } from '../../scripts/utils/product-navigation.js';
+import { LocationServiceError } from '../../scripts/services/location-service.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -96,6 +99,49 @@ export default function decorate(block) {
   let lastValues;
   let lastSame;
   let registration;
+  let locationGeneration = 0;
+  let locationKey;
+  let locationFailed = false;
+
+  async function loadLocations() {
+    locationGeneration += 1;
+    const current = locationGeneration;
+    const snapshot = store.getState();
+    const inherited = billing && snapshot.checkoutDetails.billingSameAsDelivery;
+    const values = inherited ? snapshot.checkoutDetails.deliveryAddress : valuesFrom(snapshot);
+    locationKey = JSON.stringify([values.country, values.state, inherited]);
+    locationFailed = false;
+    block.dataset.addressStatus = 'loading';
+    updateRegistration('loading');
+    status.textContent = 'Loading location options...';
+    status.hidden = false;
+    retry.hidden = true;
+    handle?.update({ runtime: resolveAddressRuntime(schema, valuesFrom(snapshot)) });
+    try {
+      await loadAddressLocations(values, () => {
+        if (!connected || !block.isConnected || current !== locationGeneration) return;
+        handle.update({ runtime: resolveAddressRuntime(schema, valuesFrom(store.getState())) });
+        validate();
+      });
+      if (!connected || !block.isConnected || current !== locationGeneration) return;
+      handle.update({ runtime: resolveAddressRuntime(schema, valuesFrom(store.getState())) });
+      validate();
+      block.dataset.addressStatus = 'ready';
+      updateRegistration('ready');
+      status.hidden = true;
+    } catch (error) {
+      if (!connected || !block.isConnected || current !== locationGeneration) return;
+      locationFailed = true;
+      handle.update({ runtime: resolveAddressRuntime(schema, valuesFrom(store.getState()), true) });
+      block.dataset.addressStatus = 'error';
+      updateRegistration('error');
+      status.textContent = error instanceof LocationServiceError
+        ? `${error.message} Your address details have been kept.`
+        : 'Location options could not be loaded. Your address details have been kept. Please retry.';
+      retry.textContent = 'Retry loading location options';
+      retry.hidden = false;
+    }
+  }
 
   function updateRegistration(sectionStatus) {
     registration?.update(sectionStatus);
@@ -119,6 +165,8 @@ export default function decorate(block) {
   }
   async function load() {
     generation += 1;
+    locationGeneration += 1;
+    locationKey = null;
     const current = generation;
     block.dataset.addressStatus = 'loading';
     updateRegistration('loading');
@@ -144,6 +192,7 @@ export default function decorate(block) {
       form.replaceChildren();
       const initial = valuesFrom(store.getState());
       handle = mountFields(form, schema, {
+        errorSummary: false,
         values: initial,
         runtime: resolveAddressRuntime(schema, initial),
         onChange(id, value) { store.setDeliveryAddressDetails({ [id]: value }, type); },
@@ -154,8 +203,10 @@ export default function decorate(block) {
       unsubscribe = store.subscribe((snapshot) => {
         const values = valuesFrom(snapshot);
         const inherited = billing && snapshot.checkoutDetails.billingSameAsDelivery;
+        const selected = inherited ? snapshot.checkoutDetails.deliveryAddress : values;
+        const selectedKey = JSON.stringify([selected.country, selected.state, inherited]);
         if (!connected || !block.isConnected
-          || (values === lastValues && inherited === lastSame)) return;
+          || (values === lastValues && inherited === lastSame && selectedKey === locationKey)) return;
         if (billing && inherited !== lastSame) touched.clear();
         lastValues = values;
         lastSame = inherited;
@@ -163,16 +214,14 @@ export default function decorate(block) {
         form.hidden = inherited;
         const focused = form.contains(doc.activeElement)
           ? doc.activeElement.closest('[data-field-id]')?.dataset.fieldId : undefined;
-        const runtime = resolveAddressRuntime(schema, values);
+        const runtime = resolveAddressRuntime(schema, values, locationFailed);
         const result = validateAddressDetails(values, schema);
         handle.update({ values, runtime, errors: inherited ? {} : reviewedErrors(result) });
         if (focused && runtime[focused]?.disabled) {
           handle.focusField(focused === 'city' && !runtime.state.disabled ? 'state' : 'country');
         }
+        if (locationKey !== selectedKey) loadLocations();
       });
-      block.dataset.addressStatus = 'ready';
-      status.hidden = true;
-      updateRegistration('ready');
     } catch (error) {
       if (!connected || !block.isConnected || current !== generation) return;
       block.dataset.addressStatus = 'error';
@@ -189,6 +238,7 @@ export default function decorate(block) {
     if (!connected) return;
     connected = false;
     generation += 1;
+    locationGeneration += 1;
     unsubscribe?.();
     observer?.disconnect();
     events?.abort();
@@ -217,7 +267,7 @@ export default function decorate(block) {
         registration.update(block.dataset.addressStatus ?? 'loading');
       }).catch(() => {});
     }
-    retry.addEventListener('click', load, { signal: events.signal });
+    retry.addEventListener('click', () => (schema ? loadLocations() : load()), { signal: events.signal });
     same.addEventListener('change', () => store.setBillingSameAsDelivery(same.checked), {
       signal: events.signal,
     });

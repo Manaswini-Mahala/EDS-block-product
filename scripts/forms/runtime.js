@@ -1,5 +1,6 @@
 import { normalizeOptionSets } from './schema.js';
 import { isRecord } from './validation.js';
+import { locationOptionLimit } from '../services/location-service.js';
 
 /** @param {import('../models/forms').FormSchema} schema
  * @param {unknown} input @returns {import('../models/forms').FormRuntime} */
@@ -21,7 +22,9 @@ export default function normalizeFieldRuntime(schema, input = {}) {
         throw new TypeError('Runtime options require a choice field and an array.');
       }
       result.options = entry.options.length
-        ? normalizeOptionSets({ runtime: entry.options }).runtime : Object.freeze([]);
+        ? normalizeOptionSets({ runtime: entry.options },
+          field.type === 'select' && ['state', 'city'].includes(field.id) ? locationOptionLimit : 200).runtime
+        : Object.freeze([]);
     }
     return [id, Object.freeze(result)];
   })));

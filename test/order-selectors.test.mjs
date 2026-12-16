@@ -38,6 +38,23 @@ test('coupon cap, quantities, zero prices and half-up rounding', () => {
   assert.equal(calculateOrderTotals(snapshot(1.005, 2)).itemCount, 2);
 });
 
+test('fixed discounts obey maximum and merchandise caps without changing tax or shipping', () => {
+  const flat = rules.coupons.find((definition) => definition.code === 'FLAT10');
+  const fixed = calculateOrderTotals(snapshot(100), flat, 'express');
+  assert.equal(fixed.totals.discount.minorUnits, 1000);
+  assert.equal(fixed.totals.tax.minorUnits, 1620);
+  assert.equal(fixed.totals.total.minorUnits, 11619);
+  assert.equal(calculateOrderTotals(snapshot(5), flat).totals.discount.minorUnits, 500);
+  assert.equal(calculateOrderTotals(snapshot(5), flat).totals.total.minorUnits, 0);
+  assert.equal(calculateOrderTotals(snapshot(100), {
+    ...flat, maximumDiscountMinor: 500,
+  }).totals.discount.minorUnits, 500);
+  const save = rules.coupons.find((definition) => definition.code === 'SAVE15');
+  assert.equal(calculateOrderTotals(snapshot(99.99), save).status, 'invalid');
+  assert.equal(calculateOrderTotals(snapshot(100), save).totals.discount.minorUnits, 1500);
+  assert.equal(calculateOrderTotals(snapshot(400), save).totals.discount.minorUnits, 5000);
+});
+
 test('missing prices, bad shipping, invalid coupons and unsafe totals fail closed', () => {
   const missing = snapshot();
   delete missing.products[0].price;

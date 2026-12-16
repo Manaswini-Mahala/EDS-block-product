@@ -64,17 +64,22 @@
   line-height: var(--ds-line-height-control);
 }
 
+.contact-information .generic-form .ds-control[aria-invalid='true'] {
+  border-color: var(--ds-color-error);
+}
+
 .contact-information .contact-information-phone {
   display: grid;
-  grid-template-columns: minmax(10.5rem, 0.9fr) minmax(0, 2.1fr);
-  grid-template-rows: auto auto auto auto auto;
+  grid-template-columns: 68px minmax(0, 1fr);
+  grid-template-rows: subgrid;
   gap: 0 var(--ds-space-2);
 }
 
 .contact-information .contact-information-phone .generic-form-field {
   display: grid;
   grid-template-rows: subgrid;
-  grid-row: 1 / span 5;
+  grid-row: 2 / span 3;
+  margin-bottom: 0;
 }
 
 .contact-information .contact-information-phone > [data-field-id='dialCountry'] {
@@ -91,27 +96,66 @@
 }
 
 .contact-information .contact-information-phone .generic-form-choices {
-  grid-row: 2;
+  grid-row: 1;
 }
 
 .contact-information .contact-information-phone .generic-form-help {
+  grid-row: 2;
+}
+
+.contact-information .contact-information-phone .generic-form-error {
   grid-row: 3;
 }
 
-.contact-information .contact-information-phone > .generic-form-error {
-  grid-column: 1 / -1;
-}
-
-.contact-information .contact-information-phone > .contact-information-dial-error {
-  grid-row: 4;
-}
-
-.contact-information .contact-information-phone > .contact-information-mobile-error {
-  grid-row: 5;
+.contact-information .contact-information-legacy-name {
+  margin: 0 0 var(--ds-space-4);
+  font-size: var(--ds-font-size-supporting);
+  line-height: var(--ds-line-height-body);
+  color: var(--ds-color-commerce-muted);
+  overflow-wrap: anywhere;
 }
 
 .contact-information .contact-information-phone select {
-  padding-inline: var(--ds-space-2);
+  padding-inline: calc(var(--ds-space-1) + 1px);
+}
+
+.contact-information [data-field-id='dialCountry'] .generic-form-choices {
+  position: relative;
+}
+
+.contact-information [data-field-id='dialCountry'] select {
+  color: transparent;
+  background-image: none;
+}
+
+.contact-information [data-field-id='dialCountry'] option {
+  color: var(--ds-color-commerce-text);
+}
+
+.contact-information .contact-information-dial-display {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: calc(var(--ds-space-1) / 2);
+  align-items: center;
+  padding-inline: calc(var(--ds-space-1) + 1px);
+  pointer-events: none;
+}
+
+.contact-information .contact-information-dial-display::after {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  border: var(--ds-space-1) solid transparent;
+  border-top-color: currentcolor;
+  border-bottom: 0;
+  content: '';
+}
+
+.contact-information .contact-information-dial-flag {
+  flex-shrink: 0;
+  width: var(--ds-space-4);
+  height: var(--ds-space-4);
+  object-fit: contain;
 }
 
 .contact-information .contact-information-status {
@@ -122,12 +166,6 @@
 .contact-information .contact-information-retry {
   min-height: var(--ds-control-height);
   white-space: normal;
-}
-
-@container contact-information (width >= 350px) {
-  .contact-information .contact-information-phone {
-    grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr);
-  }
 }
 
 @container contact-information (width >= 480px) {

@@ -3,6 +3,11 @@ import { loadCSS } from '../aem.js';
 const controllers = new WeakMap();
 const stylesheet = new URL('../../styles/toast-notification.css', import.meta.url);
 const DISMISS_TRANSITION_MS = 180;
+const iconPaths = {
+  success: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM7 12l3 3 7-7',
+  error: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v6M12 17h.01',
+  neutral: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM8 8l8 8M16 8l-8 8',
+};
 
 function controllerFor(doc) {
   if (controllers.has(doc)) return controllers.get(doc);
@@ -30,16 +35,20 @@ function controllerFor(doc) {
     if (immediate) remove(entry);
     else {
       entry.node.dataset.leaving = 'true';
-      entry.removeTimer = setTimeout(() => remove(entry), DISMISS_TRANSITION_MS);
+      const timer = setTimeout(() => {
+        if (active === entry && entry.timer === timer) remove(entry);
+      }, DISMISS_TRANSITION_MS);
+      entry.timer = timer;
     }
   }
 
   function show(owner, options, getPosition) {
     const {
-      type = 'success', title, message, action, duration = 5000, returnFocus,
+      type = 'success', title, message, action, duration = 5000, returnFocus, key,
     } = options;
-    if (!['success', 'error'].includes(type) || typeof title !== 'string'
-      || typeof message !== 'string' || !Number.isFinite(duration) || duration < 0) {
+    if (!Object.prototype.hasOwnProperty.call(iconPaths, type) || typeof title !== 'string'
+      || typeof message !== 'string' || !Number.isFinite(duration) || duration < 0
+      || (key !== undefined && (typeof key !== 'string' || !key.trim()))) {
       throw new TypeError('Invalid toast notification options.');
     }
     if (action) {
@@ -47,6 +56,14 @@ function controllerFor(doc) {
       if (!['http:', 'https:'].includes(url.protocol) || typeof action.label !== 'string') {
         throw new TypeError('Invalid toast action link.');
       }
+    }
+    const optionsToRender = {
+      type, title, message, action, duration, returnFocus,
+    };
+    if (active?.owner === owner && key !== undefined && active.key === key
+      && active.node.dataset.leaving !== 'true') {
+      active.update(optionsToRender);
+      return;
     }
     if (active) remove(active);
     const node = doc.createElement('aside');
@@ -63,9 +80,6 @@ function controllerFor(doc) {
     icon.setAttribute('stroke-linejoin', 'round');
     icon.setAttribute('aria-hidden', 'true');
     const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', type === 'success'
-      ? 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM7 12l3 3 7-7'
-      : 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v6M12 17h.01');
     icon.append(path);
     const copy = doc.createElement('div');
     copy.className = 'toast-notification-copy';
@@ -79,13 +93,6 @@ function controllerFor(doc) {
     text.className = 'toast-notification-message';
     announcement.append(heading, text);
     copy.append(announcement);
-    if (action) {
-      const link = doc.createElement('a');
-      link.className = 'toast-notification-action';
-      link.href = action.href;
-      link.textContent = action.label;
-      copy.append(link);
-    }
     const close = doc.createElement('button');
     close.type = 'button';
     close.className = 'toast-notification-close';
@@ -95,12 +102,14 @@ function controllerFor(doc) {
     doc.body.append(node);
     const entry = {
       owner,
+      key,
       node,
       returnFocus,
+      duration,
       remaining: duration,
       started: 0,
       timer: null,
-      removeTimer: null,
+      revision: 0,
       hovered: false,
       focused: false,
     };
@@ -114,11 +123,16 @@ function controllerFor(doc) {
     }
 
     function resume() {
-      if (active !== entry || entry.hovered || entry.focused || !duration
+      if (active !== entry || entry.hovered || entry.focused || !entry.duration
         || node.dataset.leaving === 'true' || node.hidden) return;
       clearTimeout(entry.timer);
       entry.started = Date.now();
-      entry.timer = setTimeout(() => dismiss(owner), entry.remaining);
+      const timer = setTimeout(() => {
+        if (active !== entry || entry.timer !== timer) return;
+        entry.timer = null;
+        dismiss(owner);
+      }, entry.remaining);
+      entry.timer = timer;
     }
 
     function pause() {
@@ -153,25 +167,52 @@ function controllerFor(doc) {
     });
     entry.cleanup = () => {
       clearTimeout(entry.timer);
-      clearTimeout(entry.removeTimer);
+      entry.timer = null;
       events.forEach(([name, listener]) => node.removeEventListener(name, listener));
       close.removeEventListener('click', closeClick);
       doc.defaultView.removeEventListener('resize', position);
       doc.removeEventListener('scroll', position, true);
       observer.disconnect();
     };
-    position();
-    stylesReady.then((loaded) => {
-      if (active !== entry || !node.isConnected) return;
-      if (!loaded) {
-        remove(entry);
-        return;
-      }
-      node.hidden = false;
-      heading.textContent = title;
-      text.textContent = message;
-      resume();
-    });
+    entry.update = (next) => {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+      entry.duration = next.duration;
+      entry.remaining = next.duration;
+      entry.returnFocus = next.returnFocus;
+      entry.revision += 1;
+      const { revision } = entry;
+      node.dataset.type = next.type;
+      path.setAttribute('d', iconPaths[next.type]);
+      announcement.setAttribute('role', next.type === 'error' ? 'alert' : 'status');
+      announcement.setAttribute('aria-live', next.type === 'error' ? 'assertive' : 'polite');
+      announcement.setAttribute('aria-busy', 'true');
+      if (heading.textContent !== next.title) heading.textContent = next.title;
+      if (text.textContent !== next.message) text.textContent = next.message;
+      let link = copy.querySelector('a');
+      if (next.action) {
+        if (!link) {
+          link = doc.createElement('a');
+          link.className = 'toast-notification-action';
+          copy.append(link);
+        }
+        link.href = next.action.href;
+        link.textContent = next.action.label;
+      } else link?.remove();
+      position();
+      stylesReady.then((loaded) => {
+        if (active !== entry || revision !== entry.revision || !node.isConnected
+          || node.dataset.leaving === 'true') return;
+        if (!loaded) {
+          remove(entry);
+          return;
+        }
+        node.hidden = false;
+        announcement.removeAttribute('aria-busy');
+        resume();
+      });
+    };
+    entry.update(optionsToRender);
   }
 
   const controller = { show, dismiss };

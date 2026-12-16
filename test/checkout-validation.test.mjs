@@ -7,6 +7,9 @@ import { prepareAddressSchema } from '../scripts/checkout/address.js';
 import { normalizeConfigurationDocuments } from '../scripts/forms/loader.js';
 import { dialCountryOptions } from '../scripts/config/countries.js';
 import { addressOptionProviders } from '../scripts/config/address-geography.js';
+import { seedLocationOptions } from './fixtures/location-options.mjs';
+
+await seedLocationOptions();
 
 let order = 0;
 const field = (id, type = 'text', optionsRef = '') => {
@@ -29,7 +32,7 @@ const input = () => ({
   contactSchema,
   addressSchema,
   contactValues: {
-    fullName: 'Test Person', email: 'test@example.com', dialCountry: 'IN', mobile: '9876543210', contactNote: 'Call',
+    firstName: 'Test', lastName: 'Person', email: 'test@example.com', dialCountry: 'IN', mobile: '9876543210', contactNote: 'Call',
   },
   addressValues: {
     addressLine1: '12 Main Road', country: 'IN', state: 'IN-KA', city: 'IN-KA-BLR', postalCode: '560001', landmark: 'Gate',
@@ -52,7 +55,7 @@ test('combined validation is immutable and separate from navigation permission',
   assert(Object.isFrozen(result.sections.contact.errors));
   assert(Object.isFrozen(result.sections));
   assert(Object.isFrozen(result.reasons));
-  source.contactValues.fullName = 'Changed';
+  source.contactValues.firstName = 'Changed';
   assert.equal(result.validationReady, true);
 });
 

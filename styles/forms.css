@@ -1,5 +1,5 @@
 .generic-form {
-  color: var(--ds-color-text);
+  color: var(--ds-color-commerce-text);
   font-family: var(--ds-font-family-body);
   font-size: var(--ds-font-size-product);
   line-height: var(--ds-line-height-body);
@@ -12,16 +12,44 @@
 .generic-form .generic-form-fields {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: var(--ds-space-6) var(--ds-space-4);
+  gap: 0 var(--ds-space-4);
+  align-items: start;
 }
 
-.generic-form .generic-form-field {
+.generic-form .generic-form-field:not(fieldset) {
+  display: grid;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+
+.generic-form :where(.generic-form-field) > .ds-label {
+  grid-row: 1;
+}
+
+.generic-form :where(.generic-form-field) > .generic-form-choices {
+  grid-row: 2;
+}
+
+.generic-form :where(.generic-form-field) > .generic-form-help {
+  grid-row: 3;
+}
+
+.generic-form :where(.generic-form-field) > .generic-form-error {
+  grid-row: 4;
+}
+
+.generic-form :where(.generic-form-field) {
   grid-column: 1 / -1;
   box-sizing: border-box;
   min-width: 0;
   margin: 0;
   border: 0;
   padding: 0;
+}
+
+.generic-form .generic-form-fields > * {
+  grid-row: span 4;
+  margin-bottom: var(--ds-space-6);
 }
 
 .generic-form :where(.ds-label, .generic-form-help, .generic-form-error, .generic-form-choice-label) {
@@ -39,38 +67,11 @@
   clear: both;
 }
 
-:is(
-  .contact-information .generic-form [data-field-id='dialCountry'],
-  .delivery-address .generic-form [data-field-id='country'],
-  .delivery-address .generic-form [data-field-id='state'],
-  .delivery-address .generic-form [data-field-id='city']
-) select.ds-control {
-  appearance: none;
-  padding-inline-end: 36px;
-  background-image:
-    linear-gradient(45deg, transparent 40%, currentcolor 40% 60%, transparent 60%),
-    linear-gradient(135deg, transparent 40%, currentcolor 40% 60%, transparent 60%);
-  background-position: right 19px center, right 13px center;
-  background-size: 6px 6px;
-  background-repeat: no-repeat;
-}
-
-@media (forced-colors: active) {
-  :is(
-    .contact-information .generic-form [data-field-id='dialCountry'],
-    .delivery-address .generic-form [data-field-id='country'],
-    .delivery-address .generic-form [data-field-id='state'],
-    .delivery-address .generic-form [data-field-id='city']
-  ) select.ds-control {
-    appearance: auto;
-    background-image: none;
-  }
-}
-
 .generic-form :where(.generic-form-choice, .generic-form-checkbox-row) {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--ds-space-2);
+  min-height: var(--ds-control-height);
 }
 
 .generic-form .generic-form-choice {
@@ -80,7 +81,7 @@
 }
 
 .generic-form :where(.generic-form-choice, .generic-form-checkbox-row) .ds-checkbox {
-  margin-top: var(--ds-space-1);
+  margin: 0;
 }
 
 .generic-form .generic-form-checkbox-row .ds-label {
@@ -88,12 +89,13 @@
 }
 
 .generic-form :where(.generic-form-help, .generic-form-error) {
-  margin: var(--ds-space-2) 0 0;
+  margin: var(--ds-space-1) 0 0;
   font-size: var(--ds-font-size-supporting);
+  line-height: var(--ds-line-height-control);
 }
 
 .generic-form .generic-form-help {
-  color: var(--ds-color-muted);
+  color: var(--ds-color-commerce-muted);
 }
 
 .generic-form :where(.generic-form-error, .generic-form-required) {
@@ -124,7 +126,7 @@
 }
 
 @media (width >= 900px) {
-  .generic-form .generic-form-field {
+  .generic-form :where(.generic-form-field) {
     grid-column: span var(--form-span, 12);
   }
 }

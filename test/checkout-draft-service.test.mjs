@@ -37,6 +37,22 @@ test('drafts preserve incomplete values with source isolation and immutable read
   assert.equal(service.clear('local').status, 'success');
   assert.equal(service.read('local').status, 'empty');
 });
+test('new name fields and unsplit legacy names coexist without renewed draft expiry', () => {
+  const { service, advance } = fixture();
+  const value = payload();
+  value.contact = {
+    fieldTypes: { fullName: 'text', firstName: 'text', lastName: 'text' },
+    values: { fullName: 'Unsplit legacy name', firstName: '', lastName: '' },
+  };
+  assert.equal(service.write('local', value).status, 'success');
+  assert.deepEqual(service.read('local').data.contact.values, value.contact.values);
+  advance(500);
+  value.contact.values.firstName = 'Mary Jane';
+  value.contact.values.lastName = 'de la Cruz';
+  assert.equal(service.write('local', value).status, 'success');
+  assert.equal(service.read('local').data.expiresAt, payload().expiresAt);
+  assert.equal(service.read('local').data.contact.values.fullName, 'Unsplit legacy name');
+});
 test('fixed expiry is not extended by writes and expires at the exact boundary', () => {
   const { service, advance, entries } = fixture();
   service.write('local', payload());
