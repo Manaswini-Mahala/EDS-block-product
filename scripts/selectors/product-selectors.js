@@ -1,19 +1,26 @@
 import { getState } from '../state/app-state.js';
 import { selectAddCapacity } from './cart-selectors.js';
 
+/** @typedef {import('../models/product').Product} Product */
+/** @typedef {import('../models/product-discovery').SortOrder} SortOrder */
+
 const nameCollator = new Intl.Collator('en', { sensitivity: 'base' });
 
+/** @param {unknown} value */
 function normalizeText(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
+/** @param {number | undefined} first @param {number | undefined} second
+ * @param {number} direction */
 function compareNumbers(first, second, direction) {
   const firstPresent = Number.isFinite(first);
   const secondPresent = Number.isFinite(second);
   if (!firstPresent || !secondPresent) return Number(secondPresent) - Number(firstPresent);
-  return (first - second) * direction;
+  return ((/** @type {number} */ (first)) - (/** @type {number} */ (second))) * direction;
 }
 
+/** @type {Readonly<Record<SortOrder, (first: Product, second: Product) => number>>} */
 const sortComparators = Object.freeze({
   'price-asc': (first, second) => compareNumbers(first.price, second.price, 1),
   'price-desc': (first, second) => compareNumbers(first.price, second.price, -1),
@@ -28,6 +35,8 @@ export function selectAvailability(product) {
   return selectAddCapacity({ cart: [] }, product) > 0 ? 'in-stock' : 'out-of-stock';
 }
 
+/** @param {Pick<import('../models/product-discovery').ProductDiscoveryState,
+ * keyof import('../models/product-discovery').ProductFilters | 'products' | 'sort'>} [snapshot] */
 export function selectProducts(snapshot = getState()) {
   if (!Object.prototype.hasOwnProperty.call(sortComparators, snapshot.sort)) {
     throw new RangeError('Unsupported sorting preference.');
@@ -45,8 +54,10 @@ export function selectProducts(snapshot = getState()) {
       && (snapshot.selectedAvailability.length !== 1
         || selectAvailability(product) === snapshot.selectedAvailability[0])
       && (!hasPriceBounds || (Number.isFinite(product.price)
-        && (snapshot.minPrice === null || product.price >= snapshot.minPrice)
-        && (snapshot.maxPrice === null || product.price <= snapshot.maxPrice)));
+        && (snapshot.minPrice === null
+          || (/** @type {number} */ (product.price)) >= snapshot.minPrice)
+        && (snapshot.maxPrice === null
+          || (/** @type {number} */ (product.price)) <= snapshot.maxPrice)));
   });
 
   return matchingProducts.sort(sortComparators[snapshot.sort]);

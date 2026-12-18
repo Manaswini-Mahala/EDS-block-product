@@ -327,8 +327,15 @@ These are extension requirements, not implemented capabilities or a performance 
   [Product Discovery](../../../tsconfig.product-discovery.json) and
   [Forms](../../../tsconfig.forms.json) checkers. [Root](../../../tsconfig.json) extends
   Product Discovery; it is not a third independent coverage graph. Inspect transitive
-  files before inclusion: App State, Discovery/Order contexts and Payment view are not
-  currently covered, while Detail Context and Payment Service are. Do not weaken checks.
+  files before inclusion: App State, core product/currency/pricing services and shared
+  selectors are covered; Discovery/Order contexts and Payment view are not. Detail
+  Context and Payment Service remain covered. Do not weaken checks.
+- Annotate canonical state and meaningful async/collection boundaries using existing
+  models; let consumers infer from them. Preserve one snapshot, publication mechanism,
+  immediate subscriptions, no-op identity and reentrant persistence/notification order.
+  The commerce writer accepts untrusted input and validates before storage; only a
+  successful write establishes trusted recovered cart entries. Do not assume a journal
+  array contains validated domain records or replace validation with an assertion.
 - Checkout persistence, Coupon Service and Order Selectors are checked as actual
   JavaScript implementations, without adjacent declaration substitutes. Keep reusable
   result contracts in the existing service/order models and use guard-backed narrowing

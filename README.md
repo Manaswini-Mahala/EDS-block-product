@@ -124,16 +124,31 @@ CI, explicitly check out the intended frontend contract revision alongside the b
 do not silently use `main` or assume the older runtime pin contains these declarations.
 Future API changes need producer/consumer tests against both candidate and pinned
 consumers; matching declarations alone do not prove deployed wire compatibility.
-The full assessment currently reports 1,462 diagnostics (1,359 owned, 103 vendored),
-one more than before this contract split. The stronger successful-payment result
-exposes an existing null-only inference for App State's initial payment order ID in
-[Order Context](scripts/controllers/order-context.js#L623). Explicit snapshot typing
-is deferred; no runtime guard or state behavior was changed to hide that diagnostic.
+Core implementation checking now includes product adapters/normalization, currency
+and pricing services, Product/Related/Payment Selectors and the canonical
+[App State](scripts/state/app-state.js). Passing coverage is 57/93 implementations
+(61.3%), up from 42/93. App State uses the existing readonly snapshot contract,
+typed publication/subscription boundaries and pending requests; its single snapshot,
+55 public exports and command-factory ownership remain unchanged.
+
+The [commerce persistence writer](scripts/services/commerce-persistence-service.js)
+accepts `unknown`, matching its existing runtime validation boundary. It validates the
+complete envelope and entries before accessing storage. Recovered cart-removal journal
+contents remain untrusted until a successful validated write; array shape alone does
+not establish a trusted cart. Runtime validation, storage formats and write ordering
+are unchanged.
+
+The full assessment reports 1,339 diagnostics (1,236 owned, 103 vendored). Correcting
+canonical snapshot inference resolves the previously exposed Order Context
+`orderId`/`never` diagnostic without changing that controller or its ownership checks.
+Discovery and Order controllers remain outside passing coverage, with 19 and 119
+assessment diagnostics respectively. Controller-wide and exhaustive UI remediation
+remain deferred.
 
 The [development checker](test/typecheck.mjs) discovers runtime JavaScript recursively
 under `blocks/`, `scripts/` and future `components/`, including untracked local files.
 Only vendored `scripts/aem.js` is excluded from the runtime inventory. The passing
-aggregate checks all three unchanged configurations sequentially, reports actual
+aggregate checks all three existing profiles with unchanged compiler options sequentially, reports actual
 transitive coverage and uncovered files, and protects the implementation identities
 in the [coverage baseline](test/typecheck-baseline.json). It rejects declaration
 shadowing, production compiler suppressions and weakened checking options. Negative

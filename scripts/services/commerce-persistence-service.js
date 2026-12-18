@@ -163,7 +163,7 @@ export default function createCommercePersistenceService({
 
   /**
    * @param {CommerceSource} source
-   * @param {PersistedCommerce} value
+   * @param {unknown} value
    * @returns {import('../models/services').CommerceWriteResult}
    */
   function write(source, value) {

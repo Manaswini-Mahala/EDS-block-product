@@ -43,5 +43,5 @@ export type CheckoutWriteResult = CommerceWriteResult;
 
 export interface CommercePersistenceServiceContract {
   read(source: PersistedCommerce['source']): CommerceReadResult;
-  write(source: PersistedCommerce['source'], data: PersistedCommerce): CommerceWriteResult;
+  write(source: PersistedCommerce['source'], data: unknown): CommerceWriteResult;
 }

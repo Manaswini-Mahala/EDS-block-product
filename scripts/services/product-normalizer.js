@@ -4,6 +4,8 @@ import {
 import { productVariantError, resolveProductVariant } from '../selectors/product-variant-selectors.js';
 
 /** @typedef {import('../models/product').Product} Product */
+/** @typedef {NonNullable<Product['variantGroups']>} VariantGroups */
+/** @typedef {import('../models/product').ProductVariantOption} VariantOption */
 /** @typedef {{ -readonly [Key in keyof Product]: Product[Key] }} MutableProduct */
 /** @typedef {import('../models/product').ProductPdpFields} ProductPdpFields */
 /**
@@ -145,6 +147,7 @@ function copyPdp(record, base) {
   return fields;
 }
 
+/** @param {VariantGroups} groups */
 function copyVariantGroups(groups) {
   return groups.map((group) => ({
     ...group,
@@ -161,16 +164,20 @@ function copyVariantGroups(groups) {
   }));
 }
 
+/** @param {MutableProduct} product @param {unknown} groups @param {string} source */
 function applyDefaultVariants(product, groups, source) {
   if (groups === undefined) return;
   const error = productVariantError(groups, product);
   if (error) invalid(source, `product ${product.id}: invalid ${error}`);
-  product.variantGroups = copyVariantGroups(groups);
-  const defaultOption = groups[0].options.find(
-    (option) => option.id === groups[0].defaultVariantId,
+  // The validator checks the complete shape, override keys and default option membership.
+  product.variantGroups = copyVariantGroups(/** @type {VariantGroups} */ (groups));
+  const defaultOption = /** @type {VariantOption} */ (
+    (/** @type {VariantGroups} */ (groups))[0].options.find(
+      (option) => option.id === (/** @type {VariantGroups} */ (groups))[0].defaultVariantId,
+    )
   );
   Object.entries(defaultOption.overrides).forEach(([field, value]) => {
-    if (value === null) delete product[field];
+    if (value === null) delete product[/** @type {keyof VariantOption['overrides']} */ (field)];
   });
   Object.assign(product, resolveProductVariant(product).product);
 }

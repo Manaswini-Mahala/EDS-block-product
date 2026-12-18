@@ -115,15 +115,18 @@ export default function createProductPricingService({
       currencyService.convertAmount(0, quote);
       /** @type {Map<string, import('../models/currency').PriceComparison>} */
       const comparisons = new Map();
-      const amounts = Object.fromEntries(state.products.flatMap((product) => [
-        product,
-        ...(product.variantGroups?.[0]?.options.filter((option) => (
-          option.id !== product.variantGroups[0].defaultVariantId
-        )).map((option) => ({
-          ...resolveCartProduct(product, option.id),
-          id: cartPriceKey(product.id, option.id),
-        })) ?? []),
-      ]).filter(
+      const amounts = Object.fromEntries(state.products.flatMap((product) => {
+        const group = product.variantGroups?.[0];
+        return [
+          product,
+          ...(group?.options.filter((option) => (
+            option.id !== group.defaultVariantId
+          )).map((option) => ({
+            ...resolveCartProduct(product, option.id),
+            id: cartPriceKey(product.id, option.id),
+          })) ?? []),
+        ];
+      }).filter(
         (product) => Number.isFinite(product.price),
       ).map((product) => {
         if (product.sourceCurrency !== currencyConfig.canonicalCurrency) {
@@ -262,6 +265,7 @@ export default function createProductPricingService({
     if (current.status !== 'ready'
       || !Number.isFinite(amount) || amount < 0
       || !Number.isFinite(originalPrice)
+      || typeof originalPrice !== 'number'
       || originalPrice < amount) {
       return null;
     }

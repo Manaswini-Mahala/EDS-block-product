@@ -27,6 +27,13 @@
     "scripts/selectors/order-selectors.js",
     "scripts/models/*.d.ts",
     "scripts/services/product-service.js",
+    "scripts/services/product-service-resolver.js",
+    "scripts/services/product-pricing-service.js",
+    "scripts/services/currency-preference-service.js",
+    "scripts/selectors/related-product-selectors.js",
+    "scripts/selectors/payment-selectors.js",
+    "scripts/state/app-state.js",
+    "scripts/selectors/product-selectors.js",
     "test/product-contracts.ts"
   ]
 }

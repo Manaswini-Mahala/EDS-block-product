@@ -6,7 +6,7 @@ import { ProductServiceError } from './product-service.js';
  * @param {() => import('../config/product-source').ProductSourceMetadata} readSource
  * @returns {{ getService: () => import('../models/services').NormalizedProductServiceContract,
  * resolveSourceSelection:
- * () => import('../models/product-discovery').ProductSourceSelection | null,
+ * () => import('../models/product-discovery').ProductSourceSelection,
  * getSourceSelection: () => import('../models/product-discovery').ProductSourceSelection | null }}
  */
 export default function createProductServiceResolver(readSource) {
@@ -45,7 +45,8 @@ export default function createProductServiceResolver(readSource) {
 
   function resolveSourceSelection() {
     getService();
-    return selection;
+    // A successful source resolution assigns both the service and its validated selection.
+    return /** @type {NonNullable<typeof selection>} */ (selection);
   }
 
   return { getService, resolveSourceSelection, getSourceSelection: () => selection };

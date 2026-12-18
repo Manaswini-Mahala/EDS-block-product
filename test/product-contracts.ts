@@ -35,6 +35,22 @@ import type { CheckoutPreferences, CouponValidationResult, OrderCalculation, Ord
 import type { PaymentSubmissionResult, ApiErrorResponse, UpiQrResponse } from '../scripts/models/api';
 import type { CompletedOrderLine } from '../scripts/models/order';
 import { selectCart } from '../scripts/selectors/cart-selectors.js';
+import * as appState from '../scripts/state/app-state.js';
+import { selectProducts } from '../scripts/selectors/product-selectors.js';
+
+const canonicalSnapshot: ProductDiscoveryState = appState.getState();
+const initialization: Promise<ProductDiscoveryState> = appState.initialize();
+const stopCanonicalSubscription: () => void = appState.subscribe((snapshot) => {
+  const paymentOrderId: string | null = snapshot.payment.orderId;
+  const products: readonly Product[] = snapshot.products;
+  void [paymentOrderId, products];
+});
+const selectedCanonicalProducts: Product[] = selectProducts(canonicalSnapshot);
+// @ts-expect-error Canonical payment state remains immutable.
+canonicalSnapshot.payment.orderId = 'changed';
+// @ts-expect-error Public sorting commands accept only supported sort values.
+appState.setSort('unsupported');
+void [initialization, stopCanonicalSubscription, selectedCanonicalProducts];
 
 selectCart({
   products: [], cart: [], savedForLater: [], catalogueRefresh: { status: 'ready' },
@@ -495,10 +511,11 @@ if (restoredCommerce.status === 'success') {
 }
 // @ts-expect-error Persistence source arguments use only the configured sources.
 persistence.read('other');
-// @ts-expect-error Writes require a versioned, source-scoped payload.
-persistence.write('local', commerce);
-// @ts-expect-error Write payloads cannot include product prices.
-persistence.write('local', { ...persistedCommerce, price: 10 });
+declare const untrustedCommerce: unknown;
+const checkedWrite: CommerceWriteResult = persistence.write('local', untrustedCommerce);
+// @ts-expect-error Untrusted payloads do not relax source scoping.
+persistence.write('other', untrustedCommerce);
+void checkedWrite;
 // @ts-expect-error Read result data is readonly.
 restoredCommerce.data = persistedCommerce;
 

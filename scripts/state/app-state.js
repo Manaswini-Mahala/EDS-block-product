@@ -15,24 +15,35 @@ import createPaymentCommands from './internal/payment-commands.js';
 import createCheckoutDetailsCommands from './internal/checkout-details-commands.js';
 import createCheckoutPreferencesCommands from './internal/checkout-preferences-commands.js';
 
+/** @typedef {import('../models/product-discovery').ProductDiscoveryState} AppState */
+/** @typedef {import('../models/product-discovery').ProductFilters} ProductFilters */
+/** @typedef {import('../models/product').Product} Product */
+/** @typedef {import('../models/commerce').CartEntry} CartEntry */
+
 const productServiceResolver = createProductServiceResolver(readProductSource);
 const currencyPreference = createCurrencyPreferenceService();
 const commercePersistence = createCommercePersistenceService();
 
+/** @type {readonly never[]} */
 const emptyValues = Object.freeze([]);
+/** @type {readonly (keyof ProductFilters)[]} */
 const filterKeys = [
   'searchQuery', 'selectedCategories', 'selectedBrands', 'selectedAvailability',
   'minPrice', 'maxPrice',
 ];
+/** @type {Set<(snapshot: AppState) => boolean>} */
 const subscribers = new Set();
+/** @type {Promise<AppState> | null} */
 let initialization = null;
 let publishing = false;
 let commerceHydrated = false;
 let cartClearedBeforeHydration = false;
 let wishlistClearedBeforeHydration = false;
+/** @type {Promise<AppState> | null} */
 let refreshRequest = null;
 let persistenceBlocked = false;
 let unsavedCommerce = false;
+/** @type {Readonly<AppState>} */
 let state = Object.freeze({
   products: emptyValues,
   status: 'idle',
@@ -79,14 +90,17 @@ let state = Object.freeze({
   }),
 });
 
+/** @param {AppState} snapshot */
 function notifySubscribers(snapshot) {
   [...subscribers].forEach((subscriber) => {
     if (state === snapshot && subscribers.has(subscriber)) subscriber(snapshot);
   });
 }
 
+/** @param {AppState} snapshot @returns {AppState['commercePersistence']} */
 function persistCommerce(snapshot) {
   const selection = productServiceResolver.getSourceSelection();
+  /** @type {import('../models/services').CommerceWriteResult} */
   const result = selection && !persistenceBlocked ? commercePersistence.write(selection.source, {
     version: 3,
     source: selection.source,
@@ -100,8 +114,12 @@ function persistCommerce(snapshot) {
     : Object.freeze({ ...snapshot.commercePersistence, writeStatus: result.status });
 }
 
+/** @param {Partial<AppState>} changes @param {boolean} [persist] */
 function publish(changes, persist = false) {
-  if (!Object.keys(changes).some((key) => changes[key] !== state[key])) return state;
+  if (!Object.keys(changes).some((key) => (
+    (/** @type {Readonly<Record<string, unknown>>} */ (changes))[key]
+      !== (/** @type {Readonly<Record<string, unknown>>} */ (state))[key]
+  ))) return state;
   const next = { ...state, ...changes };
   if (persist && commerceHydrated) next.commercePersistence = persistCommerce(next);
   state = Object.freeze(next);
@@ -129,18 +147,22 @@ function requireCartStock(product, quantity) {
   }
 }
 
+/** @param {readonly Product[]} products */
 function hydrateCommerce(products) {
   const selection = productServiceResolver.getSourceSelection();
+  /** @type {import('../models/services').CommerceReadResult} */
   const result = selection ? commercePersistence.read(selection.source)
     : { status: 'invalid-data', data: null };
   const catalogue = new Map(products.map((product) => [product.id, product]));
   const saved = result.data;
   let baselineChanged = false;
+  /** @type {CartEntry[]} */
   const cartEntries = [];
   if (saved && !cartClearedBeforeHydration) {
     saved.cart.forEach((entry) => {
       const baseProduct = catalogue.get(entry.productId);
       let { variantId } = entry;
+      /** @type {Product | null | undefined} */
       let effectiveProduct = baseProduct;
       if (baseProduct) {
         try {
@@ -218,7 +240,7 @@ function hydrateCommerce(products) {
     savedForLater: Object.freeze(savedForLater),
     catalogueRefresh: Object.freeze({ status: 'ready', error: null }),
     commercePersistence: Object.freeze({ readStatus: result.status, writeStatus: 'idle' }),
-  }, Boolean(persist || result.migrated || baselineChanged));
+  }, Boolean(persist || (result.status === 'success' && result.migrated) || baselineChanged));
 }
 
 export function resumeCommerce() {
@@ -236,6 +258,7 @@ export function retryCommercePersistence(replaceUnreadable = false) {
   return publish({ commercePersistence: diagnostics });
 }
 
+/** @param {unknown} values @param {readonly string[]} previous */
 function normalizeOptions(values, previous) {
   if (!Array.isArray(values)
     || Object.prototype.hasOwnProperty.call(values, 'map')) {
@@ -245,7 +268,8 @@ function normalizeOptions(values, previous) {
   if (options.some((value) => typeof value !== 'string' || !value.trim())) {
     throw new TypeError('Filter selections must be arrays of nonblank strings.');
   }
-  const normalized = [...new Set(options.map((value) => value.trim()))];
+  const normalized = [...new Set((/** @type {string[]} */ (options))
+    .map((value) => value.trim()))];
   if (normalized.length === previous.length
     && normalized.every((value, index) => value === previous[index])) return previous;
   return Object.freeze(normalized);
@@ -286,8 +310,10 @@ export function resolveProductSourceSelection() {
   return productServiceResolver.resolveSourceSelection();
 }
 
+/** @param {(snapshot: AppState) => void} listener */
 export function subscribe(listener) {
   if (typeof listener !== 'function') throw new TypeError('A subscriber must be a function.');
+  /** @param {AppState} snapshot */
   const subscriber = (snapshot) => {
     try {
       listener(snapshot);
@@ -389,14 +415,21 @@ export function clearCurrencyPreference() {
   });
 }
 
+/** @param {unknown} criteria */
 export function applyFilters(criteria) {
   if (criteria === null || typeof criteria !== 'object' || Array.isArray(criteria)
-    || Reflect.ownKeys(criteria).some((key) => !filterKeys.includes(key))) {
+    || Reflect.ownKeys(criteria).some((key) => (
+      !(/** @type {readonly PropertyKey[]} */ (filterKeys)).includes(key)
+    ))) {
     throw new TypeError('Filters must be an object containing supported filter fields.');
   }
-  const filters = Object.fromEntries(filterKeys.map((key) => [key, state[key]]));
+  const filters = /** @type {Record<keyof ProductFilters, unknown>} */ (
+    Object.fromEntries(filterKeys.map((key) => [key, state[key]]))
+  );
   filterKeys.forEach((key) => {
-    if (Object.prototype.propertyIsEnumerable.call(criteria, key)) filters[key] = criteria[key];
+    if (Object.prototype.propertyIsEnumerable.call(criteria, key)) {
+      filters[key] = (/** @type {Record<string, unknown>} */ (criteria))[key];
+    }
   });
   if (typeof filters.searchQuery !== 'string') throw new TypeError('Search query must be a string.');
   filters.searchQuery = filters.searchQuery.trim();
@@ -409,20 +442,22 @@ export function applyFilters(criteria) {
     filters.selectedAvailability,
     state.selectedAvailability,
   );
-  if (filters.selectedAvailability.some((value) => !['in-stock', 'out-of-stock'].includes(value))) {
+  if ((/** @type {readonly string[]} */ (filters.selectedAvailability))
+    .some((value) => !['in-stock', 'out-of-stock'].includes(value))) {
     throw new TypeError('Availability selections must be in-stock or out-of-stock.');
   }
-  ['minPrice', 'maxPrice'].forEach((key) => {
+  (/** @type {const} */ (['minPrice', 'maxPrice'])).forEach((key) => {
     const value = filters[key];
-    if (value !== null && (!Number.isFinite(value) || value < 0)) {
+    if (value !== null && (!Number.isFinite(value) || (/** @type {number} */ (value)) < 0)) {
       throw new TypeError('Price bounds must be null or finite nonnegative numbers.');
     }
   });
   if (filters.minPrice !== null && filters.maxPrice !== null
-    && filters.minPrice > filters.maxPrice) {
+    && (/** @type {number} */ (filters.minPrice)) > (/** @type {number} */ (filters.maxPrice))) {
     throw new RangeError('Minimum price cannot exceed maximum price.');
   }
-  return publish(filters);
+  // Every filter field has been normalized and validated above.
+  return publish(/** @type {ProductFilters} */ (filters));
 }
 
 export function clearFilters() {
@@ -436,11 +471,13 @@ export function clearFilters() {
   });
 }
 
+/** @param {import('../models/product-discovery').SortOrder} value */
 export function setSort(value) {
   if (!sortValues.includes(value)) throw new RangeError('Unsupported sorting preference.');
   return publish({ sort: value });
 }
 
+/** @param {string} id @param {boolean} selected */
 export function setComparisonSelected(id, selected) {
   if (typeof id !== 'string' || !id.trim() || id !== id.trim()) {
     throw new TypeError('Product ID must be a nonblank string without surrounding whitespace.');
@@ -560,6 +597,7 @@ export function removeFromCart(productId, variantId) {
   }, true);
 }
 
+/** @param {string} orderId @param {readonly import('../models/commerce').CartItem[]} lines */
 export function clearPurchasedCartOnce(orderId, lines) {
   if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(orderId)
     || !Array.isArray(lines) || !lines.length
@@ -583,6 +621,7 @@ export function clearPurchasedCartOnce(orderId, lines) {
   const saved = commerceHydrated ? null : commercePersistence.read(selection.source);
   if (saved && !['success', 'empty'].includes(saved.status)) return false;
   const sourceCart = commerceHydrated ? state.cart : (saved?.data?.cart ?? []);
+  /** @param {unknown} first @param {unknown} second */
   const sameCart = (first, second) => JSON.stringify(first) === JSON.stringify(second);
   let order = marker.orders[orderId];
   if (order) {
@@ -611,13 +650,14 @@ export function clearPurchasedCartOnce(orderId, lines) {
     try { storage.setItem(markerKey, JSON.stringify(marker)); } catch { return false; }
   }
 
-  if (!sameCart(sourceCart, order.after)) {
+  const pending = /** @type {{after: readonly unknown[], completed: boolean}} */ (order);
+  if (!sameCart(sourceCart, pending.after)) {
     const wishlistIds = commerceHydrated ? state.wishlistIds : saved?.data?.wishlistIds ?? [];
     const savedForLater = commerceHydrated ? state.savedForLater : saved?.data?.savedForLater ?? [];
     const payload = {
       version: 3,
       source: selection.source,
-      cart: order.after,
+      cart: pending.after,
       wishlistIds,
       savedForLater,
     };
@@ -626,7 +666,8 @@ export function clearPurchasedCartOnce(orderId, lines) {
     if (commerceHydrated) {
       unsavedCommerce = false;
       publish({
-        cart: Object.freeze(order.after),
+        // A successful write has validated the complete persisted cart, not just its array shape.
+        cart: Object.freeze(/** @type {readonly CartEntry[]} */ (pending.after)),
         commercePersistence: Object.freeze({
           readStatus: state.commercePersistence.readStatus,
           writeStatus: 'success',
@@ -634,7 +675,7 @@ export function clearPurchasedCartOnce(orderId, lines) {
       });
     }
   }
-  order.completed = true;
+  pending.completed = true;
   try {
     storage.setItem(markerKey, JSON.stringify(marker));
   } catch { return false; }
@@ -664,6 +705,7 @@ export function clearWishlist() {
   return publish({ wishlistIds: emptyValues }, true);
 }
 
+/** @param {string} productId @param {string} [variantId] */
 export function moveCartItemToSaved(productId, variantId) {
   const identity = cartIdentity(productId, variantId);
   const entry = state.cart.find((value) => (
@@ -680,6 +722,7 @@ export function moveCartItemToSaved(productId, variantId) {
   }, true);
 }
 
+/** @param {string} productId @param {string} [variantId] */
 export function restoreSavedItem(productId, variantId) {
   const identity = cartIdentity(productId, variantId);
   if (!state.savedForLater.some((entry) => (
@@ -688,6 +731,7 @@ export function restoreSavedItem(productId, variantId) {
   return addToCart(productId, 1, variantId);
 }
 
+/** @param {string} productId @param {string} [variantId] */
 export function removeSavedItem(productId, variantId) {
   const identity = cartIdentity(productId, variantId);
   return publish({
@@ -697,6 +741,7 @@ export function removeSavedItem(productId, variantId) {
   }, true);
 }
 
+/** @param {string} productId @param {number} expectedPriceMinor @param {string} [variantId] */
 export function acknowledgeCartPriceChange(productId, expectedPriceMinor, variantId) {
   const product = resolveCartProduct(requireCommerceProduct(productId), variantId);
   const price = canonicalPriceMinor(product.price);

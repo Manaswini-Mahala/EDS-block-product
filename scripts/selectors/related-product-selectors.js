@@ -1,8 +1,10 @@
+/** @param {{readonly id?: unknown} | null | undefined} value */
 function validProduct(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     && typeof value.id === 'string' && value.id.trim().length > 0 && value.id === value.id.trim();
 }
 
+/** @param {unknown} value */
 function category(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
