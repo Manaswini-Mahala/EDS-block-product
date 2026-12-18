@@ -2,11 +2,13 @@ import * as store from '../state/app-state.js';
 import readProductSource from '../config/product-source.js';
 import createCurrencyService from '../services/currency-service.js';
 import { getDiscoveryPricing, registerCommerceLifecycle } from './product-discovery-context.js';
-import { readCommerceRoute, buildCommerceUrl } from './product-navigation.js';
+import { readCommerceRoute, buildCommerceUrl } from '../utils/product-navigation.js';
 import { selectOrder } from '../selectors/order-selectors.js';
 import validateCheckout, { validateCheckoutDetails } from '../checkout/validation.js';
 import createPaymentEntry, { paymentDraftReady } from '../checkout/payment-entry.js';
 import { PaymentServiceError } from '../services/payment-service.js';
+import createPaymentRecoveryService from '../services/payment-recovery-service.js';
+import createPaymentWorkflow from '../checkout/payment-workflow.js';
 
 const contexts = new WeakMap();
 const sectionSelectors = {
@@ -36,6 +38,8 @@ export function resolveCommerceRoute(doc) {
 export function createOrderContext({
   state = store, pricing, route, lifecycle,
   currencyService = createCurrencyService(),
+  paymentRecovery,
+  createSubmissionId = () => lifecycle.defaultView.crypto.randomUUID(),
 }) {
   const listeners = new Set();
   let offState;
@@ -53,6 +57,9 @@ export function createOrderContext({
   let paymentRequest;
   let paymentPreparationRequest;
   let paymentController;
+  let workflow;
+  let getPaymentWorkflow;
+  let recoverySnapshot;
   let paymentEntryLoader;
   let entryRequest;
   let entryStatus = 'idle';
@@ -106,6 +113,7 @@ export function createOrderContext({
         pricing: null,
         order: null,
         ...(app.payment ? { payment: app.payment } : {}),
+        paymentRecovery: recoverySnapshot,
       });
     }
     const price = pricing.getSnapshot();
@@ -136,6 +144,7 @@ export function createOrderContext({
       order,
       checking,
       navigationMessage,
+      paymentRecovery: recoverySnapshot,
       cartCompleted: (checkoutRoute || paymentRoute) && order.canProceed,
       checkoutCompleted: paymentReady,
       ...((checkoutRoute || paymentRoute) ? {
@@ -191,7 +200,8 @@ export function createOrderContext({
     syncCouponExpiry(app);
     const price = confirmationRoute ? null : pricing.getSnapshot();
     const sections = checkoutRoute || paymentRoute ? authoredSections() : {};
-    const inputs = [app, price, attempted, validatedInputs, checking, navigationMessage,
+    const inputs = [app, price, attempted, validatedInputs, checking,
+      navigationMessage, recoverySnapshot,
       paymentEntryLoader?.getStatus(), entryStatus,
       ...(checkoutRoute ? [state.getContactSchema(), state.getDeliveryAddressSchema()] : []),
       ...Object.entries(sections).flatMap(([role, elements]) => [
@@ -306,6 +316,7 @@ export function createOrderContext({
     syncCouponExpiry(state.getState());
     const returning = event.type === 'pageshow' ? event.persisted : lifecycle.visibilityState === 'visible';
     if (!returning) return;
+    if (paymentRoute) getPaymentWorkflow().refreshRecovery();
     if (state.getState().status === 'ready') state.initializeCheckoutPreferences(true);
     if (checkoutRoute || paymentRoute) {
       state.initializeCheckoutDraft();
@@ -329,7 +340,10 @@ export function createOrderContext({
     listeners.add(notify);
     if (!active) {
       active = true;
-      if (paymentRoute) paymentController = new AbortController();
+      if (paymentRoute) {
+        paymentController = new AbortController();
+        getPaymentWorkflow().refreshRecovery();
+      }
       if (checkoutRoute || paymentRoute) state.initializeCheckoutDraft?.();
       if (!confirmationRoute) offPricing = pricing.subscribe(update);
       offState = state.subscribe(update);
@@ -371,6 +385,7 @@ export function createOrderContext({
       couponTimer = null;
       couponDeadline = null;
       paymentController?.abort();
+      workflow?.retire();
       paymentEntryLoader?.dispose();
       paymentEntryLoader = null;
       entryRequest = null;
@@ -575,7 +590,7 @@ export function createOrderContext({
     paymentPreparationRequest = request;
     return request;
   }
-  function submitPayment(payment, submissionId) {
+  function submitPayment(payment, submissionId, { canSubmit = () => true } = {}) {
     requirePayment();
     if (paymentRequest) return paymentRequest;
     paymentController ??= new AbortController();
@@ -588,13 +603,25 @@ export function createOrderContext({
       if (!sameInputs(prepared.inputs, validationInputs(current, pricing.getSnapshot()))) {
         throw new PaymentServiceError('ORDER_CHANGED');
       }
+      if (!canSubmit()) throw new PaymentServiceError('PAYMENT_DISABLED');
+      const { checkoutDraft, checkoutDetails } = current;
       return state.submitPayment({ ...prepared.order, payment }, submissionId, {
         signal,
+        canSubmit,
       }).then((result) => {
         if (result.status === 'successful') {
+          const latest = state.getState();
+          const draftAssociated = result.submissionId === submissionId
+            && result.orderId === result.order?.orderId && result.order.source === route.source
+            && latest.checkoutDraft === checkoutDraft
+            && latest.checkoutDetails === checkoutDetails
+            && latest.payment.submissionId === submissionId
+            && latest.payment.orderId === result.orderId
+            && paymentDraftReady(state, Date.now(), true)
+            && state.associateOrderDraft(result.orderId);
           return {
             ...result,
-            draftAssociated: state.associateOrderDraft(result.orderId),
+            draftAssociated,
           };
         }
         return result;
@@ -605,8 +632,10 @@ export function createOrderContext({
     paymentRequest = request;
     return request;
   }
-  function checkPaymentSubmission(submissionId) {
-    return state.checkPaymentSubmission(submissionId, { signal: paymentController?.signal });
+  function checkPaymentSubmission(submissionId, { expectedOrderId } = {}) {
+    return state.checkPaymentSubmission(submissionId, {
+      signal: paymentController?.signal, expectedOrderId,
+    });
   }
   function getCompletedOrder(orderId) {
     if (!confirmationRoute || route.orderId !== orderId) {
@@ -618,6 +647,25 @@ export function createOrderContext({
   function loadUpiQr() {
     return state.loadUpiQr({ signal: paymentController?.signal });
   }
+  getPaymentWorkflow = () => {
+    workflow ??= createPaymentWorkflow({
+      source: route.source,
+      recovery: paymentRecovery ?? createPaymentRecoveryService({
+        source: route.source, getStorage: () => lifecycle?.defaultView?.localStorage,
+      }),
+      createSubmissionId,
+      submitPayment,
+      checkPaymentSubmission,
+      clearPurchasedCartOnce: state.clearPurchasedCartOnce,
+      onRecoveryChange: () => {
+        const next = workflow?.getRecovery();
+        if (next === recoverySnapshot) return;
+        recoverySnapshot = next;
+        update();
+      },
+    });
+    return workflow;
+  };
   return {
     subscribe,
     getSnapshot,
@@ -632,6 +680,16 @@ export function createOrderContext({
     checkPaymentSubmission,
     getCompletedOrder,
     loadUpiQr,
+    recoverOrSubmitPayment: (payment, owner) => {
+      requirePayment();
+      return getPaymentWorkflow().recoverOrSubmitPayment(payment, owner);
+    },
+    reconcileCompletedOrder: (order, isCurrent) => {
+      if (!confirmationRoute || order.orderId !== route.orderId || order.source !== route.source) {
+        return Promise.reject(new PaymentServiceError('INVALID_DATA'));
+      }
+      return getPaymentWorkflow().reconcileCompletedOrder(order, isCurrent);
+    },
   };
 }
 

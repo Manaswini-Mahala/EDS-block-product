@@ -10,7 +10,7 @@ This is a vanilla Adobe Edge Delivery Services storefront with reusable blocks u
 - `scripts/state/app-state.js`: commerce, checkout, wishlist, saved-for-later, payment, draft and persisted collection state.
 - `scripts/services/`: catalogue, product pricing, currency, checkout draft, payment transport and persisted-commerce services.
 - `scripts/selectors/`: cart, order, payment, product and pricing projections.
-- `scripts/utils/order-context.js`: shared route, state, pricing, checkout, payment and confirmation orchestration.
+- `scripts/controllers/order-context.js`: shared route, state, pricing, checkout, payment and confirmation orchestration.
 - `scripts/checkout/`: checkout entry, validation and mounted billing/contact/address composition.
 - `data/products.json`: Local catalogue presentation and stock data.
 - `data/product-enrichment.json`: approved enrichment that is API-first for DummyJSON and additive for missing presentation fields.
@@ -1007,7 +1007,7 @@ lifecycles without using visitor storage.
 
 ### PDP Foundation: Detail Context and Listing Links (Gate 4)
 
-`scripts/utils/product-detail-context.js` default-exports
+`scripts/controllers/product-detail-context.js` default-exports
 `createProductDetailContext({ store, pricing, readSource, url })`. Supply existing App State
 (including `getProductSourceSelection()` and `resolveProductSourceSelection()`),
 Product Pricing Service, and a synchronous
@@ -1016,7 +1016,7 @@ supplies `readSource: () => readProductSource(doc)` from the existing metadata l
 The URL defaults to the current location and is parsed once with `readProductRoute()`.
 
 Application consumers obtain the shared context through `getProductDetailContext()`
-from `scripts/utils/product-discovery-context.js`. That existing owner caches one
+from `scripts/controllers/product-discovery-context.js`. That existing owner caches one
 context per document and supplies its existing document/default-group pricing service.
 `getDiscoveryPricing(section = document, group = 'default')` exposes the same existing
 section/group coordinator when a consumer needs its pricing API. PDP consumers must
@@ -2094,7 +2094,7 @@ Run the native suite above and both browser suites after shared-context changes.
 Targeted lint commands from the repository root:
 
 ```sh
-npx --no-install eslint blocks/advanced-search-filter/advanced-search-filter.js blocks/product-listing/product-listing.js scripts/utils/product-discovery-context.js test/advanced-search-filter.browser.js test/product-listing.browser.js
+npx --no-install eslint blocks/advanced-search-filter/advanced-search-filter.js blocks/product-listing/product-listing.js scripts/controllers/product-discovery-context.js test/advanced-search-filter.browser.js test/product-listing.browser.js
 npx --no-install stylelint blocks/advanced-search-filter/advanced-search-filter.css blocks/product-listing/product-listing.css
 ```
 
@@ -2207,7 +2207,7 @@ not injected HTML.
 
 ### Shared discovery context
 
-`scripts/utils/product-discovery-context.js` exports:
+`scripts/controllers/product-discovery-context.js` exports:
 
 - `createPriceFormatter(currency = '')`: returns a document-language
 	`Intl.NumberFormat`. Empty/invalid currency uses decimal formatting, with no
@@ -2258,7 +2258,7 @@ Run the native suite documented above plus `/test/product-listing.html`,
 context changes. Targeted lint commands:
 
 ```sh
-npx --no-install eslint blocks/product-comparison/product-comparison.js scripts/utils/product-discovery-context.js test/product-comparison.browser.js test/product-listing.browser.js
+npx --no-install eslint blocks/product-comparison/product-comparison.js scripts/controllers/product-discovery-context.js test/product-comparison.browser.js test/product-listing.browser.js
 npx --no-install stylelint blocks/product-comparison/product-comparison.css
 ```
 

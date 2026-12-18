@@ -1,6 +1,6 @@
 import {
   getDiscoveryPricing, getProductDetailContext,
-} from '../../scripts/utils/product-discovery-context.js';
+} from '../../scripts/controllers/product-discovery-context.js';
 import {
   hasProductDemonstration, productDemonstrationDisclosure, productDetailMessage,
   productSpecificationLabel, watchProductDetail,

@@ -185,7 +185,7 @@ async function setup(products, options = {}) {
   };
   const store = await import('../scripts/state/app-state.js');
   const { default: decorate } = await import('../blocks/product-listing/product-listing.js');
-  const context = await import('../scripts/utils/product-discovery-context.js');
+  const context = await import('../scripts/controllers/product-discovery-context.js');
   const fixtureRoot = document.getElementById('fixture');
   fixtureRoot.classList.add('section');
   function appendBlock(block, name) {

@@ -1,5 +1,9 @@
+import { getState, initialize, subscribe } from '../../scripts/state/app-state.js';
+import { getDiscoveryPricing } from '../../scripts/controllers/product-discovery-context.js';
+import createCurrencyService from '../../scripts/services/currency-service.js';
+
 const instances = new WeakMap();
-const API_URL = 'https://dummyjson.com/products?utm_source=chatgpt.com';
+const currency = createCurrencyService();
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -25,7 +29,7 @@ function retrieveProducts(products, query, topK = 4) {
     .filter((p) => p.price <= maxPrice)
     .map((product) => {
       const searchableText = [
-        product.title,
+        product.name,
         product.category,
         product.brand || '',
         ...(product.tags || []),
@@ -35,9 +39,9 @@ function retrieveProducts(products, query, topK = 4) {
 
       let score = 0;
       terms.forEach((term) => {
-        if (product.title.toLowerCase().includes(term)) score += 5;
+        if (product.name.toLowerCase().includes(term)) score += 5;
         if ((product.tags || []).some((t) => t.toLowerCase().includes(term))) score += 4;
-        if (product.category.toLowerCase().includes(term)) score += 3;
+        if ((product.category || '').toLowerCase().includes(term)) score += 3;
         if (searchableText.includes(term)) score += 1;
       });
 
@@ -52,7 +56,7 @@ function retrieveProducts(products, query, topK = 4) {
 }
 
 // --- 2. AUGMENTED RESPONSE: Build summary + product cards ---
-function renderRecommendations(container, query, matches) {
+function renderRecommendations(container, query, matches, pricing) {
   container.replaceChildren();
 
   if (!matches.length) {
@@ -72,18 +76,31 @@ function renderRecommendations(container, query, matches) {
   matches.forEach((item) => {
     const card = element('article', 'ai-product-recommendation-card');
 
-    const img = element('img', 'ai-product-recommendation-thumb');
-    img.src = item.thumbnail;
-    img.alt = item.title;
-    img.loading = 'lazy';
+    if (item.image) {
+      const img = element('img', 'ai-product-recommendation-thumb');
+      img.src = item.image;
+      img.alt = item.name;
+      img.loading = 'lazy';
+      card.append(img);
+    }
 
     const info = element('div', 'ai-product-recommendation-info');
-    const title = element('h3', '', item.title);
-    const meta = element('p', 'ai-product-recommendation-meta', `$${item.price.toFixed(2)} • ★ ${item.rating} • ${item.category}`);
-    const desc = element('p', 'ai-product-recommendation-desc', item.description);
+    const title = element('h3', '', item.name);
+    const amount = pricing.status === 'ready' ? pricing.amounts[item.id] : null;
+    let price = 'Loading price...';
+    if (amount) {
+      const locale = container.ownerDocument.documentElement.lang || undefined;
+      price = currency.formatMoney(amount, locale);
+    } else if (pricing.status === 'error' || !Number.isFinite(item.price)) {
+      price = 'Price unavailable';
+    }
+    const meta = element('p', 'ai-product-recommendation-meta', [
+      price, ...(Number.isFinite(item.rating) ? [`★ ${item.rating}`] : []), item.category,
+    ].filter(Boolean).join(' • '));
+    const desc = element('p', 'ai-product-recommendation-desc', item.description || '');
 
     info.append(title, meta, desc);
-    card.append(img, info);
+    card.append(info);
     grid.append(card);
   });
 
@@ -91,7 +108,11 @@ function renderRecommendations(container, query, matches) {
 }
 
 export default function decorate(block) {
-  if (instances.get(block)?.parentElement === block) return;
+  const previous = instances.get(block);
+  if (previous && block.contains(previous.content)) { previous.connect(); return; }
+  previous?.disconnect();
+  const doc = block.ownerDocument;
+  const win = doc.defaultView;
 
   const rows = [...block.children];
   const values = rows.map((row) => (row.children.length
@@ -163,27 +184,48 @@ export default function decorate(block) {
 
   if (layout.children.length) content.append(layout);
   block.replaceChildren(content);
-  instances.set(block, content);
+  const pricing = getDiscoveryPricing(doc);
+  let connected = false;
+  let generation = 0;
+  let offState;
+  let offPricing;
+  let observer;
+  let lastQuery = '';
+  let hide;
 
-  // --- 3. WIRE UP INTERACTIVITY & API CACHING ---
-  let cachedProducts = null;
-
+  function isCurrent(current) {
+    return connected && generation === current && block.isConnected && block.contains(content);
+  }
+  function renderResults() {
+    if (!isCurrent(generation) || !lastQuery) return;
+    const app = getState();
+    if (app.status === 'error') {
+      resultsContainer.replaceChildren(element('p', 'ai-product-recommendation-error', 'Unable to fetch recommendations right now.'));
+    } else if (app.status === 'ready') {
+      const matches = retrieveProducts(app.products, lastQuery);
+      renderRecommendations(resultsContainer, lastQuery, matches, pricing.getSnapshot());
+    }
+  }
+  function watchCatalogue() {
+    offPricing ??= pricing.subscribe(renderResults);
+    offState ??= subscribe(renderResults);
+  }
   async function runSearch(rawQuery) {
+    generation += 1;
+    const current = generation;
+    if (!isCurrent(current)) return;
     const query = rawQuery.trim();
     if (!query) return;
+    lastQuery = query;
 
     resultsContainer.replaceChildren(element('p', 'ai-product-recommendation-loading', 'Finding recommendations...'));
 
     try {
-      if (!cachedProducts) {
-        const res = await fetch(API_URL);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        cachedProducts = data.products || [];
-      }
-      const matches = retrieveProducts(cachedProducts, query);
-      renderRecommendations(resultsContainer, query, matches);
+      watchCatalogue();
+      await initialize();
+      if (isCurrent(current)) renderResults();
     } catch (err) {
+      if (!isCurrent(current)) return;
       resultsContainer.replaceChildren(element('p', 'ai-product-recommendation-error', 'Unable to fetch recommendations right now.'));
       // eslint-disable-next-line no-console
       console.error('AI Product Recommendation error:', err);
@@ -205,6 +247,7 @@ export default function decorate(block) {
 
   suggestionItems.forEach((li) => {
     const triggerSuggestion = () => {
+      if (!isCurrent(generation)) return;
       if (input) {
         input.value = li.textContent;
         input.dispatchEvent(new Event('input'));
@@ -219,4 +262,28 @@ export default function decorate(block) {
       }
     });
   });
+
+  function disconnect() {
+    if (!connected) return;
+    connected = false;
+    generation += 1;
+    offState?.(); offPricing?.(); observer?.disconnect();
+    offState = null; offPricing = null;
+    win.removeEventListener('pagehide', hide);
+  }
+  hide = (event) => {
+    if (!event.persisted) disconnect();
+  };
+  function connect() {
+    if (connected) return;
+    connected = true;
+    if (lastQuery) { watchCatalogue(); renderResults(); }
+    observer = new win.MutationObserver(() => {
+      if (!block.isConnected || !block.contains(content)) disconnect();
+    });
+    observer.observe(doc.body, { childList: true, subtree: true });
+    win.addEventListener('pagehide', hide);
+  }
+  instances.set(block, { content, connect, disconnect });
+  connect();
 }

@@ -40,14 +40,14 @@ async function runCases(browser, origin, cases, exercise) {
         await page.goto(`${origin}/test/payment.html?source=${source}&${scenario}`);
         await page.locator('.payment-content').waitFor();
         await page.waitForFunction(async ({ fx, billing }) => {
-          const { default: getContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+          const { default: getContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
           const value = getContext(document).getSnapshot();
           return (billing ? value.paymentEntry.status === 'ready' : value.paymentEntry.ready) && value.order.canProceed
             && !!value.order.display?.total && value.pricing.status === 'ready'
             && (!fx || value.appState.checkout.coupon.status === 'valid');
         }, { fx: scenario.startsWith('scenario=fx'), billing: scenario.startsWith('scenario=billing') });
         const snapshot = () => page.evaluate(async () => {
-          const { default: getContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+          const { default: getContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
           const value = getContext(document).getSnapshot();
           const app = value.appState;
           return {
@@ -73,7 +73,7 @@ async function runCases(browser, origin, cases, exercise) {
           });
         };
         const invalidate = () => page.evaluate(async () => {
-          const { default: getContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+          const { default: getContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
           getContext(document).invalidatePaymentReview();
         });
         await exercise({
@@ -109,7 +109,7 @@ export async function runBillingJourney(browser, { origin = 'http://localhost:41
       const billing = page.locator('.delivery-address[data-address-type="billing"]');
       await page.waitForFunction(async () => {
         const block = document.querySelector('[data-address-type="billing"]');
-        const { default: getContext } = await import(new URL('/scripts/utils/order-context.js', location.href).href);
+        const { default: getContext } = await import(new URL('/scripts/controllers/order-context.js', location.href).href);
         return block?.dataset.addressStatus === 'ready'
           && getContext(document).getSnapshot().paymentEntry.ready;
       });
@@ -536,7 +536,7 @@ export async function runHistoryJourney(browser, { origin = 'http://localhost:41
     await pay();
     check(await page.locator('.payment-history-panel, .payment-history, .payment-record, .payment-check, .payment-resume').count() === 0, 'No customer-facing historical cards or per-attempt actions');
     const internal = () => page.evaluate(async () => {
-      const { default: getContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+      const { default: getContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
       const { payment } = getContext(document).getSnapshot().appState;
       return {
         ids: Object.keys(payment.attempts),
@@ -560,7 +560,7 @@ export async function runHistoryJourney(browser, { origin = 'http://localhost:41
       check((await internal()).ids.length === 2, 'Repeated hydration retains both attempts without duplicating them');
       await page.evaluate(async () => {
         window.paymentFixture.lateCaptured = true;
-        const { default: getContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+        const { default: getContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
         await getContext(document).initializePayment();
       });
       check(await page.locator('.payment-pay').isDisabled(), 'A backend payment/review block remains enforced');
@@ -592,7 +592,7 @@ export async function runReplacementJourney(browser, { origin = 'http://localhos
       window.paymentFixture.lateCaptured = true;
       window.paymentFixture.status = 'Successful';
       window.paymentFixture.version += 1;
-      const { default: getContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+      const { default: getContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
       await getContext(document).initializePayment();
     });
     await page.waitForFunction(() => window.paymentFixture.lateCaptured
@@ -612,7 +612,7 @@ export async function runFxReviewJourney(browser, { origin = 'http://localhost:4
     const replacement = scenario.includes('replacement=1');
     await page.evaluate(async () => {
       await window.paymentBrowserResult;
-      const { default: getContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+      const { default: getContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
       await getContext(document).preparePaymentReview();
       getContext(document).invalidatePaymentReview();
     });

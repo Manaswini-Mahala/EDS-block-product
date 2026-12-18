@@ -3,7 +3,7 @@ import createProductPricingService from '../services/product-pricing-service.js'
 import createProductDetailContext from './product-detail-context.js';
 import readProductSource from '../config/product-source.js';
 import createProductCurrencyLoader, { parseHomepageCurrency } from '../config/product-currency.js';
-import { cartSourceForPath } from './product-navigation.js';
+import { cartSourceForPath } from '../utils/product-navigation.js';
 
 const sections = new WeakMap();
 const documentPricing = new WeakMap();

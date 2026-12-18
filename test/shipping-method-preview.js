@@ -1,7 +1,7 @@
 import decorate from '../blocks/shipping-method/shipping-method.js';
 import decorateOrder from '../blocks/order-summary/order-summary.js';
 import * as store from '../scripts/state/app-state.js';
-import { getDiscoveryPricing } from '../scripts/utils/product-discovery-context.js';
+import { getDiscoveryPricing } from '../scripts/controllers/product-discovery-context.js';
 
 const previewUrl = window.location.href;
 const source = new URL(previewUrl).searchParams.get('source') === 'local' ? 'local' : 'dummyjson';

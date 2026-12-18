@@ -21,11 +21,13 @@ import {
   readCommerceRoute, buildCommerceUrl, buildOrderConfirmationUrl,
 } from '../scripts/utils/product-navigation.js';
 import { PaymentServiceError } from '../scripts/services/payment-service.js';
+import createPaymentWorkflow from '../scripts/checkout/payment-workflow.js';
+import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
 import { seedLocationOptions } from './fixtures/location-options.js';
 
 await seedLocationOptions();
 
-const contextUrl = new URL('../scripts/utils/order-context.js', import.meta.url);
+const contextUrl = new URL('../scripts/controllers/order-context.js', import.meta.url);
 const contextSource = await readFile(contextUrl, 'utf8');
 const paymentUrl = new URL('../blocks/payment/payment.js', import.meta.url);
 const paymentSource = await readFile(paymentUrl, 'utf8');
@@ -56,6 +58,7 @@ async function fixture({
   targetCurrency = 'USD', cachedRate = 91.95, loadFreshRate = async () => 91.96,
   refreshCatalogue = async () => {}, initialize = true,
   validateCoupon = async (value) => value,
+  submit = async () => ({ status: 'failed' }), publishSubmission = true,
 } = {}) {
   const source = 'local';
   let rate = cachedRate;
@@ -114,6 +117,7 @@ async function fixture({
   };
   const stateListeners = new Set();
   const submitted = [];
+  const associations = [];
   const revealed = [];
   const focused = [];
   let couponChecks = 0;
@@ -166,10 +170,21 @@ async function fixture({
       listener(app);
       return () => stateListeners.delete(listener);
     },
-    submitPayment: async (input, id) => {
-      submitted.push({ input, id });
-      return { status: 'failed' };
+    submitPayment: async (input, id, options) => {
+      submitted.push({ input, id, options });
+      const result = await submit(input, id, options);
+      if (publishSubmission) {
+        app = {
+          ...app,
+          payment: {
+            ...app.payment, status: result.status, submissionId: id, orderId: result.orderId ?? null,
+          },
+        };
+        [...stateListeners].forEach((listener) => listener(app));
+      }
+      return result;
     },
+    associateOrderDraft: (id) => { associations.push(id); return true; },
   };
   let entryStatus = 'idle';
   const dependencies = {
@@ -177,7 +192,7 @@ async function fixture({
     '../config/product-source.js': { default: () => ({ count: 1, value: source }) },
     '../services/currency-service.js': { default: createCurrencyService },
     './product-discovery-context.js': { getDiscoveryPricing: () => {}, registerCommerceLifecycle: () => {} },
-    './product-navigation.js': { readCommerceRoute, buildCommerceUrl },
+    '../utils/product-navigation.js': { readCommerceRoute, buildCommerceUrl },
     '../selectors/order-selectors.js': { selectOrder },
     '../checkout/validation.js': { default: validateCheckout, validateCheckoutDetails },
     '../checkout/payment-entry.js': {
@@ -189,6 +204,8 @@ async function fixture({
       }),
     },
     '../services/payment-service.js': { PaymentServiceError },
+    '../services/payment-recovery-service.js': { default: createPaymentRecoveryService },
+    '../checkout/payment-workflow.js': { default: createPaymentWorkflow },
   };
   const timers = new Set();
   const vm = createContext({
@@ -276,6 +293,7 @@ async function fixture({
     stateListenerCount: () => stateListeners.size,
     pendingTimers: () => timers.size,
     submitted,
+    associations,
     revealed,
     focused,
     address,
@@ -307,6 +325,14 @@ async function fixture({
       app = { ...app, checkoutDraft: { ...app.checkoutDraft, expiresAt: Date.now() - 1 } };
       [...stateListeners].forEach((listener) => listener(app));
     },
+    replaceDraft: () => {
+      app = { ...app, checkoutDraft: { ...app.checkoutDraft } };
+      [...stateListeners].forEach((listener) => listener(app));
+    },
+    unrelatedUpdate: () => {
+      app = { ...app, sort: 'name-desc', payment: { ...app.payment, upiQr: 'cached-qr' } };
+      [...stateListeners].forEach((listener) => listener(app));
+    },
     dispose: () => { registration.dispose(); off(); },
   };
 }
@@ -322,7 +348,7 @@ async function mountPayment(context) {
     },
   });
   const dependencies = {
-    '../../scripts/utils/order-context.js': {
+    '../../scripts/controllers/order-context.js': {
       default: () => context,
       resolveCommerceRoute: () => context.getSnapshot().route,
     },
@@ -853,3 +879,81 @@ test('retired payment preparation cannot submit or clear a new activation reques
   assert.equal(setup.submitted.length, 1);
   assert.equal(setup.submitted[0].id, id);
 });
+
+test('Payment view retirement during fresh pricing blocks the actual state submission', async (t) => {
+  const setup = await fixture();
+  t.after(setup.dispose);
+  setup.details({ billingSameAsDelivery: true });
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  setup.setRefresh(async () => { started.resolve(); await gate.promise; });
+  let current = true;
+  const request = setup.context.submitPayment({ method: 'cod', outcome: 'success' },
+    '11111111-1111-4111-8111-111111111111', { canSubmit: () => current });
+  await started.promise;
+  current = false;
+  gate.resolve();
+  await assert.rejects(request, { code: 'PAYMENT_DISABLED' });
+  assert.equal(setup.submitted.length, 0);
+  assert.equal(setup.associations.length, 0);
+});
+
+for (const mismatch of ['source', 'order', 'submission']) {
+  test(`inconsistent completed ${mismatch} cannot associate current customer details`, async (t) => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const setup = await fixture({ submit: async () => ({
+      status: 'successful', orderId: 'completed-order',
+      submissionId: mismatch === 'submission' ? 'other-submission' : id,
+      order: { orderId: mismatch === 'order' ? 'other-order' : 'completed-order',
+        source: mismatch === 'source' ? 'dummyjson' : 'local' },
+    }) });
+    t.after(setup.dispose);
+    setup.details({ billingSameAsDelivery: true });
+    const result = await setup.context.submitPayment({ method: 'cod', outcome: 'success' }, id);
+    assert.equal(result.draftAssociated, false);
+    assert.deepEqual(setup.associations, []);
+  });
+}
+
+for (const scenario of ['unchanged', 'changed', 'replaced', 'expired', 'superseded', 'retired-unchanged', 'retired-changed']) {
+  test(`completed payment associates only its originating valid draft: ${scenario}`, async (t) => {
+    let now = Date.now();
+    if (scenario === 'expired') t.mock.method(Date, 'now', () => now);
+    const pending = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const setup = await fixture({
+      publishSubmission: scenario !== 'superseded',
+      submit: () => { started.resolve(); return pending.promise; },
+    });
+    t.after(() => { pending.resolve({ status: 'failed' }); setup.dispose(); });
+    setup.details({ billingSameAsDelivery: true });
+    const id = '11111111-1111-4111-8111-111111111111';
+    const orderId = '22222222-2222-4222-8222-222222222222';
+    const request = setup.context.submitPayment({ method: 'cod', outcome: 'success' }, id);
+    await started.promise;
+    const before = setup.app();
+    if (scenario.startsWith('retired')) {
+      setup.dispose();
+      assert.equal(setup.submitted[0].options.signal.aborted, true);
+    }
+    if (scenario === 'changed' || scenario === 'retired-changed') {
+      setup.details({ contact: { ...before.checkoutDetails.contact, email: 'newer@example.test' } });
+    } else if (scenario === 'replaced') setup.replaceDraft();
+    else if (scenario === 'expired') now += 60001;
+    else if (scenario === 'unchanged' || scenario === 'retired-unchanged') {
+      setup.unrelatedUpdate();
+      assert.equal(setup.app().checkoutDraft, before.checkoutDraft);
+      assert.equal(setup.app().checkoutDetails, before.checkoutDetails);
+    }
+    pending.resolve({ status: 'successful', submissionId: id, orderId,
+      order: { orderId, source: 'local' } });
+    const result = await request;
+    const associated = scenario === 'unchanged' || scenario === 'retired-unchanged';
+    assert.equal(result.status, 'successful');
+    assert.equal(result.orderId, orderId);
+    assert.equal(result.draftAssociated, associated);
+    assert.deepEqual(setup.associations, associated ? [orderId] : []);
+    if (scenario === 'expired') assert.equal(setup.app().checkoutDraft, before.checkoutDraft);
+  });
+}

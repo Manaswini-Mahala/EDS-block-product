@@ -102,7 +102,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
         && document.querySelector('.delivery-address')?.dataset.addressStatus === 'ready'
         && document.querySelector('.shipping-method')?.dataset.preferencesStatus === 'ready');
       const snapshot = () => page.evaluate(async () => {
-        const { default: getOrderContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+        const { default: getOrderContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
         const { checkout, order, appState } = getOrderContext(document).getSnapshot();
         return { checkout, order, preferences: appState.checkout };
       });
@@ -304,7 +304,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
       await page.waitForFunction(() => document.querySelector('.shipping-method-price-status').hidden);
       rateFailure = true;
       await page.clock.setSystemTime(new Date(Date.now() + 86400001));
-      await page.evaluate(async () => (await import(new URL('/scripts/utils/product-discovery-context.js', window.location.href).href)).getDiscoveryPricing(document).getSnapshot());
+      await page.evaluate(async () => (await import(new URL('/scripts/controllers/product-discovery-context.js', window.location.href).href)).getDiscoveryPricing(document).getSnapshot());
       await page.waitForSelector('.shipping-method-retry-pricing:not([hidden])');
       assert(!(await snapshot()).checkout.validationReady, `${source}: expired failed quote blocks validation`);
       rateFailure = false; await page.clock.setSystemTime(new Date());
@@ -385,7 +385,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
       await review(); assert((await snapshot()).checkout.sections.contact.status === 'detached', `${source}: detached content fails closed`);
       await page.locator('#remount').click(); await ready(); await fill();
       const notifications = await page.evaluate(async () => {
-        const { default: getOrderContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+        const { default: getOrderContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
         let count = 0; const off = getOrderContext(document).subscribe(() => { count += 1; });
         document.querySelector('.order-summary-product-description').textContent = 'Internal presentation update';
         await new Promise((resolve) => { requestAnimationFrame(resolve); }); off(); return count;

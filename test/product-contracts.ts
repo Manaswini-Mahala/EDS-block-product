@@ -9,7 +9,7 @@ import type { CartEntry, CommerceState, PersistedCommerce } from '../scripts/mod
 import type { ProductRouteSelection, ProductDetailSnapshot, ProductDetailContext } from '../scripts/models/product-detail';
 import { buildProductUrl, readProductRoute } from '../scripts/utils/product-navigation.js';
 import createCommercePersistenceService from '../scripts/services/commerce-persistence-service.js';
-import createProductDetailContext from '../scripts/utils/product-detail-context.js';
+import createProductDetailContext from '../scripts/controllers/product-detail-context.js';
 import type { CommercePersistenceServiceContract, CommerceReadResult, CommerceWriteResult } from '../scripts/models/services';
 import type { FormValues } from '../scripts/models/forms';
 import type { ShippingPresentation } from '../scripts/models/order';
@@ -20,6 +20,29 @@ import type { CheckoutDraft } from '../scripts/models/order';
 import createCheckoutDraftService from '../scripts/services/checkout-draft-service.js';
 import createPaymentService from '../scripts/services/payment-service.js';
 import type { PaymentService, PaymentState, PaymentStatus, PaymentSubmissionInput } from '../scripts/models/payment';
+import type { PaymentWorkflowOutcome, PaymentWorkflowOwner, PaymentRecoverySnapshot } from '../scripts/models/payment';
+import createPaymentWorkflow from '../scripts/checkout/payment-workflow.js';
+import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
+
+declare const workflowOutcome: PaymentWorkflowOutcome;
+declare const workflowOwner: PaymentWorkflowOwner;
+declare const recoverySnapshot: PaymentRecoverySnapshot;
+if (workflowOutcome.kind === 'successful') {
+  const completedOrder = workflowOutcome.order;
+  const localCleanup: 'reconciled' | 'pending' = workflowOutcome.cart;
+  void completedOrder;
+  void localCleanup;
+}
+// @ts-expect-error A workflow cannot change payment state through its result.
+workflowOutcome.kind = 'failed';
+// @ts-expect-error Workflow ownership has no DOM dependency.
+workflowOwner.element = document.body;
+if (recoverySnapshot.ticket) {
+  // @ts-expect-error Recovery tickets never contain customer or payment field values.
+  recoverySnapshot.ticket.cardNumber = '4242424242424242';
+}
+void createPaymentWorkflow;
+void createPaymentRecoveryService;
 
 const paymentService: PaymentService = createPaymentService();
 const pendingPayment: PaymentStatus = 'processing';

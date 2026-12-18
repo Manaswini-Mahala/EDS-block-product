@@ -260,7 +260,7 @@ Created (8), repository-relative:
 `test/payment-foundation.html`, `test/payment-foundation.browser.js`.
 
 Modified (10): `scripts/state/app-state.js`,
-`scripts/models/product-discovery.d.ts`, `scripts/utils/order-context.js`,
+`scripts/models/product-discovery.d.ts`, `scripts/controllers/order-context.js`,
 `test/app-state.test.mjs`, `test/product-selectors.test.mjs`,
 `test/order-context.test.mjs`, `test/product-contracts.ts`,
 `scripts/checkout/README.md`, `README.md`,
@@ -441,7 +441,7 @@ Modified:
 scripts/config/checkout.js
 scripts/utils/product-navigation.js
 scripts/selectors/order-selectors.js
-scripts/utils/order-context.js
+scripts/controllers/order-context.js
 scripts/state/app-state.js
 scripts/models/order.d.ts
 scripts/models/product-discovery.d.ts
@@ -494,7 +494,7 @@ unavailable/expired prices and failed preference writes cannot become ready.
 
 ## Context And Lifecycle
 
-`../utils/order-context.js` retains default `getOrderContext(document)` and exports
+`../controllers/order-context.js` retains default `getOrderContext(document)` and exports
 `registerCheckoutSection(element, role, handlers)`. Context exposes `subscribe`,
 `getSnapshot`, `registerSection` and `attemptValidation`. Registration returns
 `update(status)` and `dispose()`; optional handlers are `reveal(errors)` and
@@ -662,7 +662,7 @@ test/checkout-integration-journey.mjs
 Modified (13):
 
 ```text
-scripts/utils/order-context.js
+scripts/controllers/order-context.js
 scripts/models/order.d.ts
 blocks/contact-information/contact-information.js
 blocks/delivery-address/delivery-address.js

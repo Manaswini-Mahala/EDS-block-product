@@ -310,7 +310,7 @@ scripts/models/order.d.ts
 scripts/selectors/order-selectors.js
 scripts/services/checkout-persistence-service.js
 scripts/services/coupon-service.js
-scripts/utils/order-context.js
+scripts/controllers/order-context.js
 test/checkout-persistence-service.test.mjs
 test/order-context.test.mjs
 test/order-selectors.test.mjs

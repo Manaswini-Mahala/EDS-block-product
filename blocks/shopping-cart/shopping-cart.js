@@ -5,7 +5,7 @@ import {
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import readProductSource from '../../scripts/config/product-source.js';
 import { buildProductUrl, cartSourceForPath } from '../../scripts/utils/product-navigation.js';
-import { getDiscoveryPricing, registerCommerceLifecycle } from '../../scripts/utils/product-discovery-context.js';
+import { getDiscoveryPricing, registerCommerceLifecycle } from '../../scripts/controllers/product-discovery-context.js';
 import createToastNotification from '../../scripts/utils/toast-notification.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 

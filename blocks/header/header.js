@@ -1,4 +1,4 @@
-import { getProductDetailContext, registerCommerceLifecycle } from '../../scripts/utils/product-discovery-context.js';
+import { getProductDetailContext, registerCommerceLifecycle } from '../../scripts/controllers/product-discovery-context.js';
 import { buildCartUrl, cartSourceForPath } from '../../scripts/utils/product-navigation.js';
 import { decorateIcons, getMetadata } from '../../scripts/aem.js';
 import { loadFragment } from '../fragment/fragment.js';

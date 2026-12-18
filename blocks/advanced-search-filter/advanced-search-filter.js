@@ -1,7 +1,7 @@
 import {
   applyFilters, clearFilters, getState, initialize, subscribe,
 } from '../../scripts/state/app-state.js';
-import { registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
+import { registerDiscovery } from '../../scripts/controllers/product-discovery-context.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 import createDiscoveryDialog from '../../scripts/utils/product-discovery-dialog.js';
 import { selectAvailability } from '../../scripts/selectors/product-selectors.js';

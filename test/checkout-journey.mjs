@@ -44,7 +44,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
     });
     const path = (step) => `${source === 'local' ? '/local' : ''}/${step}`;
     const snap = () => page.evaluate(async () => {
-      const { default: getOrderContext } = await import('/scripts/utils/order-context.js');
+      const { default: getOrderContext } = await import('/scripts/controllers/order-context.js');
       return getOrderContext(document).getSnapshot();
     });
     const checkoutReady = () => page.waitForFunction(() => document.querySelector('.contact-information')?.dataset.contactStatus === 'ready'
@@ -198,7 +198,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
         nonGetDestinations: submissions.map(({ url }) => url) });
     } catch (error) {
       const diagnostics = await page.evaluate(async () => {
-        const { default: getOrderContext } = await import('/scripts/utils/order-context.js');
+        const { default: getOrderContext } = await import('/scripts/controllers/order-context.js');
         const current = getOrderContext(document).getSnapshot();
         return { route: current.route, checking: current.checking,
           navigationMessage: current.navigationMessage,
@@ -222,12 +222,12 @@ async function inspectDeliveredCheckout(browser, { checkoutPath = '/checkout' } 
       && document.querySelector('.delivery-address')?.dataset.addressStatus === 'ready'
       && document.querySelector('.shipping-method')?.dataset.preferencesStatus === 'ready');
     const pricingSettled = await page.waitForFunction(async () => {
-      const { getDiscoveryPricing } = await import(new URL('/scripts/utils/product-discovery-context.js', window.location.href).href);
+      const { getDiscoveryPricing } = await import(new URL('/scripts/controllers/product-discovery-context.js', window.location.href).href);
       return ['ready', 'error'].includes(getDiscoveryPricing(document).getSnapshot().status);
     }, null, { timeout: 25000 }).then(() => true, () => false);
     const result = await page.evaluate(async () => {
       const state = await import(new URL('/scripts/state/app-state.js', window.location.href).href);
-      const { default: getOrderContext } = await import(new URL('/scripts/utils/order-context.js', window.location.href).href);
+      const { default: getOrderContext } = await import(new URL('/scripts/controllers/order-context.js', window.location.href).href);
       const current = getOrderContext(document).getSnapshot();
       return { evidence: 'Public Checkout main and linked sheets with local code, fixture head/navigation',
         path: window.location.pathname,

@@ -2,11 +2,11 @@ import * as store from '../../scripts/state/app-state.js';
 import readProductSource from '../../scripts/config/product-source.js';
 import loadShippingPresentation from '../../scripts/config/shipping-presentation.js';
 import { resolveConfigurationUrl } from '../../scripts/utils/configuration-loader.js';
-import { getDiscoveryPricing } from '../../scripts/utils/product-discovery-context.js';
+import { getDiscoveryPricing } from '../../scripts/controllers/product-discovery-context.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import { shippingMethods } from '../../scripts/config/checkout.js';
 import { decorateIcons } from '../../scripts/aem.js';
-import { registerCheckoutSection } from '../../scripts/utils/order-context.js';
+import { registerCheckoutSection } from '../../scripts/controllers/order-context.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();

@@ -1,4 +1,4 @@
-import { getProductDetailContext } from './product-discovery-context.js';
+import { getProductDetailContext } from '../controllers/product-discovery-context.js';
 
 const documents = new WeakMap();
 const messages = {

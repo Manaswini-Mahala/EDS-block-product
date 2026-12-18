@@ -270,7 +270,7 @@ export default function decorate(block) {
     const connection = events;
     const route = readCommerceRoute(doc.location.href, readProductSource(doc));
     if (route.status === 'selected' && route.step === 'checkout') {
-      import('../../scripts/utils/order-context.js').then(({ registerCheckoutSection }) => {
+      import('../../scripts/controllers/order-context.js').then(({ registerCheckoutSection }) => {
         if (connection.signal.aborted || !block.isConnected || !block.contains(content)) return;
         registration = registerCheckoutSection(block, 'contact', {
           reveal(errors) {

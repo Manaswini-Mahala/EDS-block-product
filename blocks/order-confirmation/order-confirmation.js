@@ -1,5 +1,5 @@
 import * as store from '../../scripts/state/app-state.js';
-import getOrderContext, { resolveCommerceRoute } from '../../scripts/utils/order-context.js';
+import getOrderContext, { resolveCommerceRoute } from '../../scripts/controllers/order-context.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import { buildHomepageUrl } from '../../scripts/utils/product-navigation.js';
 import checkoutConfig, { shippingMethods } from '../../scripts/config/checkout.js';
@@ -38,6 +38,10 @@ export default function decorate(block) {
   let generation = 0;
   let observer;
   let hide;
+
+  function isCurrent(current) {
+    return connected && current === generation && block.isConnected && block.contains(content);
+  }
 
   function unavailable(message) {
     heading.textContent = 'Order Confirmation';
@@ -99,6 +103,7 @@ export default function decorate(block) {
   }
 
   function render(snapshot, deliveryDetails, contactDetails, cartUpdated) {
+    const current = generation;
     const order = snapshot.completedOrder;
     const { appState } = snapshot;
     const statusCopy = {
@@ -158,9 +163,9 @@ export default function decorate(block) {
     copy.addEventListener('click', async () => {
       try {
         await win.navigator.clipboard.writeText(order.orderReference);
-        copyFeedback.textContent = 'Copied';
+        if (isCurrent(current) && content.contains(copyFeedback)) copyFeedback.textContent = 'Copied';
       } catch {
-        copyFeedback.textContent = 'Copy unavailable';
+        if (isCurrent(current) && content.contains(copyFeedback)) copyFeedback.textContent = 'Copy unavailable';
       }
     });
     summaryTitle.append(packageIcon, summaryCopy, copy);
@@ -196,6 +201,7 @@ export default function decorate(block) {
       image.src = presentationImage;
       image.alt = `${line.name} product image`;
       image.addEventListener('error', () => {
+        if (!isCurrent(current) || !content.contains(image)) return;
         if (image.src.endsWith('/icons/laptop.svg')) return;
         image.src = '/icons/laptop.svg';
         image.alt = '';
@@ -309,6 +315,7 @@ export default function decorate(block) {
   }
 
   async function load(current) {
+    if (!isCurrent(current)) return;
     if (route.status !== 'selected' || route.step !== 'order-confirmation'
       || !route.orderId) {
       unavailable('This order reference is missing or invalid. Return to Payment and try again.');
@@ -320,18 +327,21 @@ export default function decorate(block) {
     try {
       const context = getOrderContext(doc);
       const order = await context.getCompletedOrder(route.orderId);
-      if (!connected || current !== generation || !block.isConnected) return;
+      if (!isCurrent(current)) return;
       if (!order || order.orderId !== route.orderId || order.source !== route.source) {
         unavailable('This order is completed, but its historical order details are unavailable.');
         return;
       }
-      const cartUpdated = store.clearPurchasedCartOnce(order.orderId, order.lines);
+      const completed = await context.reconcileCompletedOrder(order, () => isCurrent(current));
+      const cartUpdated = completed.cart === 'reconciled';
+      if (!isCurrent(current)) return;
       let catalogueState = store.getState();
       if (order.lines.some((line) => !line.image
         && !catalogueState.products.some((product) => product.id === line.productId))) {
         await store.refreshProducts();
         catalogueState = store.getState();
       }
+      if (!isCurrent(current)) return;
       render(
         { completedOrder: order, appState: catalogueState },
         store.getConfirmedDeliveryDetails(order.orderId),
@@ -339,11 +349,11 @@ export default function decorate(block) {
         cartUpdated,
       );
     } catch {
-      if (connected && current === generation && block.isConnected) {
+      if (isCurrent(current)) {
         unavailable('This order could not be verified. No order confirmation is shown.');
       }
     } finally {
-      if (connected && current === generation) content.setAttribute('aria-busy', 'false');
+      if (isCurrent(current)) content.setAttribute('aria-busy', 'false');
     }
   }
 

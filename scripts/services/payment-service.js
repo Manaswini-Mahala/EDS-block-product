@@ -1,3 +1,4 @@
+import { isCouponCode } from '../config/coupons.js';
 import { resolvePaymentConfig } from '../config/payment.js';
 import { cartIdentity } from '../selectors/cart-selectors.js';
 
@@ -65,8 +66,7 @@ function validOrder(value) {
     || !Array.isArray(value.lines) || !value.lines.length
     || !validTotals(value.canonicalTotals) || !validTotals(value.displayedTotals)
     || !['standard', 'express', 'same-day'].includes(value.shippingMethodId)
-    || (value.couponCode !== null && (typeof value.couponCode !== 'string'
-      || !/^[A-Z0-9_-]{1,40}$/.test(value.couponCode)))
+    || (value.couponCode !== null && !isCouponCode(value.couponCode))
     || !['card', 'upi', 'cod'].includes(value.paymentMethod)
     || value.outcome !== (value.paymentMethod === 'cod' ? 'accepted' : 'simulated')) return false;
   return value.lines.every((line) => exact(line, ['productId', 'name', 'image', 'quantity', 'unitPrice', 'lineTotal',
@@ -103,8 +103,8 @@ function validateInput(input, submissionId) {
     || !exact(input, ['source', 'items', 'shippingMethodId', 'couponCode', 'expectedMoney', 'payment'])
     || !source(input.source) || !Array.isArray(input.items) || !input.items.length
     || !['standard', 'express', 'same-day'].includes(input.shippingMethodId)
-    || (input.couponCode !== null && (typeof input.couponCode !== 'string'
-      || !/^[A-Z0-9_-]{1,40}$/.test(input.couponCode))) || !validMoney(input.expectedMoney)) {
+    || (input.couponCode !== null && !isCouponCode(input.couponCode))
+    || !validMoney(input.expectedMoney)) {
     throw new PaymentServiceError('INVALID_DATA');
   }
   const validItems = input.items.every((item) => exact(item, ['productId', 'quantity',

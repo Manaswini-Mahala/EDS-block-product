@@ -1,6 +1,6 @@
 import { getProductSourceSelection } from '../../scripts/state/app-state.js';
 import { selectRelatedProducts } from '../../scripts/selectors/related-product-selectors.js';
-import { getDiscoveryPricing } from '../../scripts/utils/product-discovery-context.js';
+import { getDiscoveryPricing } from '../../scripts/controllers/product-discovery-context.js';
 import { productDetailMessage, watchProductDetail } from '../../scripts/utils/product-detail-block.js';
 import { buildProductUrl } from '../../scripts/utils/product-navigation.js';
 

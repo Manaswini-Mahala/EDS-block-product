@@ -5,7 +5,7 @@ import {
 } from '../../scripts/state/app-state.js';
 import { selectAddCapacity } from '../../scripts/selectors/cart-selectors.js';
 import { selectProducts } from '../../scripts/selectors/product-selectors.js';
-import { createPriceFormatter, registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
+import { createPriceFormatter, registerDiscovery } from '../../scripts/controllers/product-discovery-context.js';
 import { buildCartUrl, buildProductUrl } from '../../scripts/utils/product-navigation.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 import createToastNotification from '../../scripts/utils/toast-notification.js';

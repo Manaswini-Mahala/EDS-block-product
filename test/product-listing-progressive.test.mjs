@@ -236,7 +236,7 @@ async function fixture({
     '../../scripts/state/app-state.js': state,
     '../../scripts/selectors/cart-selectors.js': { selectAddCapacity },
     '../../scripts/selectors/product-selectors.js': { selectAvailability, selectProducts },
-    '../../scripts/utils/product-discovery-context.js': discovery,
+    '../../scripts/controllers/product-discovery-context.js': discovery,
     '../../scripts/utils/product-navigation.js': { buildCartUrl, buildProductUrl },
     '../../scripts/config/product-discovery.js': { discoveryDesktopMedia },
   };

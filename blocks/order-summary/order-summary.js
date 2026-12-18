@@ -1,5 +1,5 @@
 import * as store from '../../scripts/state/app-state.js';
-import getOrderContext, { resolveCommerceRoute, registerCheckoutSection } from '../../scripts/utils/order-context.js';
+import getOrderContext, { resolveCommerceRoute, registerCheckoutSection } from '../../scripts/controllers/order-context.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import checkoutConfig from '../../scripts/config/checkout.js';
 import { buildCartUrl } from '../../scripts/utils/product-navigation.js';

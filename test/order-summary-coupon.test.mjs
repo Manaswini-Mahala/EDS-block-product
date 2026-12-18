@@ -123,7 +123,7 @@ async function fixture(step) {
   };
   const dependencies = {
     '../../scripts/state/app-state.js': { applyCoupon, removeCoupon, getState: () => app },
-    '../../scripts/utils/order-context.js': {
+    '../../scripts/controllers/order-context.js': {
       default: () => context,
       resolveCommerceRoute: () => snapshot().route,
       registerCheckoutSection: () => ({ update() {}, dispose() {} }),
