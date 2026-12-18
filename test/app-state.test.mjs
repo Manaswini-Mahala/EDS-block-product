@@ -20,7 +20,12 @@ const checkoutUrl = new URL('../scripts/services/checkout-persistence-service.js
 const checkoutImplementationUrl = new URL(`${checkoutUrl.href}?implementation`);
 const draftUrl = new URL('../scripts/services/checkout-draft-service.js', import.meta.url);
 const draftImplementationUrl = new URL(`${draftUrl.href}?implementation`);
+const preferencesCommandsUrl = new URL('../scripts/state/internal/checkout-preferences-commands.js', import.meta.url);
+const preferencesCommandsImplementationUrl = new URL(`${preferencesCommandsUrl.href}?implementation`);
 const dependencyUrls = [stateUrl, serviceUrl, resolverUrl,
+  preferencesCommandsUrl,
+  new URL('../scripts/state/internal/payment-commands.js', import.meta.url),
+  new URL('../scripts/state/internal/checkout-details-commands.js', import.meta.url),
   new URL('../scripts/constants/payment-constants.js', import.meta.url),
   new URL('../scripts/constants/product-constants.js', import.meta.url),
   new URL('../scripts/constants/form-constants.js', import.meta.url),
@@ -98,6 +103,20 @@ async function createStore(context, fetchImplementation = async (url) => (
       : fetchMock(...args)
   ));
   const sources = new Map(moduleSources);
+  sources.set(preferencesCommandsImplementationUrl.href, sources.get(preferencesCommandsUrl.href));
+  sources.set(preferencesCommandsUrl.href, `
+    import createCommands from './checkout-preferences-commands.js?implementation';
+    export const calls = { constructions: 0, reconciliations: 0, initialStatus: null };
+    export default function createPreferencesCommands(dependencies) {
+      calls.constructions += 1;
+      const commands = createCommands(dependencies);
+      return { ...commands, reconcileCoupon(snapshot) {
+        calls.reconciliations += 1;
+        if (calls.reconciliations === 1) calls.initialStatus = snapshot.status;
+        return commands.reconcileCoupon(snapshot);
+      } };
+    }
+  `);
   sources.set(draftImplementationUrl.href, sources.get(draftUrl.href));
   sources.set(draftUrl.href, `
     import createPersistence from './checkout-draft-service.js?implementation';
@@ -243,6 +262,7 @@ async function createStore(context, fetchImplementation = async (url) => (
     service: modules.get(serviceUrl.href).namespace,
     resolver: modules.get(resolverUrl.href).namespace,
     reader: modules.get(readerUrl.href).namespace,
+    preferencesCommands: modules.get(preferencesCommandsUrl.href).namespace,
     preference: modules.get(preferenceUrl.href).namespace,
     get commerce() { return modules.get(commerceUrl.href).namespace; },
     get draft() { return modules.get(draftUrl.href).namespace; },
@@ -1256,6 +1276,31 @@ test('dynamic Contact State reconciles fields, isolates preferences and rejects 
   assert.equal(store.getState().checkoutDetails.contact.firstName, '');
   assert.equal(store.getState().cart, cart);
   store.releaseContactDetails(owner);
+});
+
+test('preferences factory registers one immediate private reconciliation hook through the facade', async (context) => {
+  const setup = await createStore(context, undefined, { count: 1, value: 'local' });
+  const { store, preferencesCommands, reader } = setup;
+  assert.equal(preferencesCommands.calls.constructions, 1);
+  assert.equal(preferencesCommands.calls.reconciliations, 1);
+  assert.equal(preferencesCommands.calls.initialStatus, 'idle');
+  assert.equal(reader.reads, 0);
+  assert.equal(Object.hasOwn(store, 'reconcileCoupon'), false);
+  await store.initialize();
+  assert.equal(preferencesCommands.calls.reconciliations, 3);
+  store.initializeCheckoutPreferences();
+  assert.equal(preferencesCommands.calls.reconciliations, 4);
+  const calls = preferencesCommands.calls.reconciliations;
+  const unsubscribe = store.subscribe(() => {});
+  assert.equal(preferencesCommands.calls.reconciliations, calls);
+  store.initializeCheckoutPreferences();
+  assert.equal(preferencesCommands.calls.reconciliations, calls);
+  store.setShippingMethod('express');
+  assert.equal(preferencesCommands.calls.reconciliations, calls + 1);
+  await setup.importTwice();
+  assert.equal(preferencesCommands.calls.constructions, 1);
+  assert.equal(preferencesCommands.calls.reconciliations, calls + 1);
+  unsubscribe();
 });
 
 ['local', 'dummyjson'].forEach((source) => {

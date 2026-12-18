@@ -12,6 +12,9 @@
     "types": []
   },
   "include": [
+    "scripts/state/internal/payment-commands.js",
+    "scripts/state/internal/checkout-details-commands.js",
+    "scripts/state/internal/checkout-preferences-commands.js",
     "scripts/constants/*.js",
     "scripts/config/product-discovery.js",
     "scripts/config/shipping-presentation.js",
@@ -19,6 +22,9 @@
     "scripts/checkout/payment-workflow.js",
     "scripts/services/payment-recovery-service.js",
     "scripts/services/checkout-draft-service.js",
+    "scripts/services/checkout-persistence-service.js",
+    "scripts/services/coupon-service.js",
+    "scripts/selectors/order-selectors.js",
     "scripts/models/*.d.ts",
     "scripts/services/product-service.js",
     "test/product-contracts.ts"

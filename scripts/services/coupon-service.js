@@ -3,7 +3,11 @@ import loadCouponConfiguration from '../config/coupons.js';
 import { resolveCartProduct } from '../selectors/cart-selectors.js';
 import { ProductServiceError } from './product-service.js';
 
-/** @param {import('../models/order').CouponDefinition} definition
+/** @typedef {import('../models/order').CouponDefinition} CouponDefinition */
+/** @typedef {import('../models/order').CouponValidationContext} CouponValidationContext */
+/** @typedef {{readonly coupons: readonly CouponDefinition[]}} CouponConfiguration */
+
+/** @param {CouponDefinition} definition
  * @param {number | undefined} subtotalMinor @param {number} [now]
  * @returns {import('../models/order').CouponEligibilityResult} */
 export function validateCouponEligibility(definition, subtotalMinor, now = Date.now()) {
@@ -33,6 +37,9 @@ export function validateCouponEligibility(definition, subtotalMinor, now = Date.
   return { status: 'valid' };
 }
 
+/** @param {Pick<import('../models/product-discovery').ProductDiscoveryState,
+ * 'products' | 'cart'>} snapshot
+ * @param {import('../models/product-discovery').ProductSource} source */
 export function cartFingerprint(snapshot, source) {
   const products = new Map(snapshot.products.map((product) => [product.id, product]));
   return JSON.stringify([source, checkoutConfig.ruleRevision, snapshot.cart.map((entry) => {
@@ -44,12 +51,17 @@ export function cartFingerprint(snapshot, source) {
   })]);
 }
 
+/** @param {{
+ * loadConfiguration?: () => CouponConfiguration | Promise<CouponConfiguration>,
+ * request?: (code: string, context: CouponValidationContext) => boolean | Promise<boolean>,
+ * now?: () => number
+ * }} [options] */
 export default function createCouponService({
   loadConfiguration = loadCouponConfiguration,
   request = async () => true,
   now = Date.now,
 } = {}) {
-  /** @param {string} code @param {import('../models/order').CouponValidationContext} context
+  /** @param {string} code @param {CouponValidationContext} context
    * @returns {Promise<import('../models/order').CouponValidationResult>} */
   async function validateCoupon(code, context) {
     if (!['local', 'dummyjson'].includes(context.source) || !context.hasItems) {

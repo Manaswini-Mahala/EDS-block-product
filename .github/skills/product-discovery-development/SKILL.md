@@ -34,6 +34,22 @@ Dependency rules:
   for workflows. Controllers/coordinators may use state, selectors and services.
 - State must not import contexts or blocks. API/storage adapters must not import the
   state singleton to mutate it. Pure selectors must not perform I/O or publication.
+- App State composes one [payment command factory](../../../scripts/state/internal/payment-commands.js)
+  with live state reads, payment-only publication and resolving source selection.
+  Keep its request/generation/projection bookkeeping private; consumers use the
+  unchanged facade. Internal commands must not import that singleton, own another
+  application snapshot or publisher, or absorb workflow recovery/cart reconciliation.
+- App State also composes one [checkout details/draft factory](../../../scripts/state/internal/checkout-details-commands.js).
+  Keep contact, independent address schemas, restoration guards, draft persistence and
+  expiry ownership together. Inject live state, details/draft-only publication and
+  resolving source selection; retain facade aliases and lazy storage/timer activity.
+  Do not move preferences, payment workflow or purchased-cart reconciliation into it.
+- One [preferences/coupon factory](../../../scripts/state/internal/checkout-preferences-commands.js)
+  owns shipping persistence, saved coupon intent and validation revision/request ownership.
+  Inject live state, checkout-only publication and **non-resolving** source selection.
+  App State registers its internal reconciliation callback exactly once through the
+  existing immediate subscription mechanism; do not export that callback publicly
+  or add subscriptions inside the factory.
 - New selectors accept explicit snapshots. Preserve the existing `selectProducts()`
   default-state compatibility API and existing pure helpers in service modules;
   neither exception permits new side effects in selectors.
@@ -260,9 +276,9 @@ Dependency rules:
 
 These are extension requirements, not implemented capabilities or a performance claim:
 
-- Keep the public state facade and single publisher. Cohesive private payment,
-  checkout-details/draft and preference/coupon command implementations may be extracted
-  after approval. They must not import the facade singleton, hold duplicate published
+- Keep the public state facade and single publisher. Payment, checkout-details/draft
+  and preference/coupon factories are composed internally. Internal commands must not
+  import the facade singleton, hold duplicate published
   state, subscribe independently as stores or change persistence/publication order.
   Draft restoration and schema/setter ownership should remain together initially.
   Existing application contexts live in `scripts/controllers/`; this organization
@@ -313,6 +329,14 @@ These are extension requirements, not implemented capabilities or a performance 
   Product Discovery; it is not a third independent coverage graph. Inspect transitive
   files before inclusion: App State, Discovery/Order contexts and Payment view are not
   currently covered, while Detail Context and Payment Service are. Do not weaken checks.
+- Checkout persistence, Coupon Service and Order Selectors are checked as actual
+  JavaScript implementations, without adjacent declaration substitutes. Keep reusable
+  result contracts in the existing service/order models and use guard-backed narrowing
+  at untrusted boundaries. Preserve the backend-pinned modules' operational behavior;
+  JSDoc imports must not become runtime dependencies.
+- Application-wide strict implementation coverage is a separate planned improvement
+  after Phase 3. Inventory uncovered modules and expand dependency closures in small
+  batches; do not imply that the current scoped check covers the whole application.
 - Use scoped lint and whitespace checks; run complete native/lint/type gates when
   requested or justified by impact, not automatically for every edit. Browser/manual
   checks need appropriate scope and distinguish fixtures, local EDS and published assets.

@@ -8,6 +8,9 @@ This is a vanilla Adobe Edge Delivery Services storefront with reusable blocks u
 
 - `blocks/`: reusable Header, Product Listing, PDP-related blocks, Shopping Cart, Checkout sections, Checkout Progress, Payment, Order Summary and Order Confirmation.
 - `scripts/state/app-state.js`: commerce, checkout, wishlist, saved-for-later, payment, draft and persisted collection state.
+- `scripts/state/internal/payment-commands.js`: one factory instance composed by App State owns payment commands and private request/generation/projection tracking. Consumers keep importing the public facade; the internal module receives live payment reads, payment-only publication and source resolution, never its own application state or Pub/Sub.
+- `scripts/state/internal/checkout-details-commands.js`: one factory instance keeps customer schema ownership, draft restoration, persistence and expiry together. It receives live state, details/draft-only publication and resolving source selection; public commands remain direct App State aliases, with no separate snapshot or Pub/Sub.
+- `scripts/state/internal/checkout-preferences-commands.js`: one factory instance owns shipping preferences and the complete coupon lifecycle, using live state, checkout-only publication and non-resolving source selection. App State registers its internal reconciliation callback once through the centralized subscription mechanism; consumers retain the same public facade.
 - `scripts/services/`: catalogue, product pricing, currency, checkout draft, payment transport and persisted-commerce services.
 - `scripts/selectors/`: cart, order, payment, product and pricing projections.
 - `scripts/controllers/order-context.js`: shared route, state, pricing, checkout, payment and confirmation orchestration.
@@ -88,6 +91,20 @@ The browser preview may use `node test/order-summary-preview.mjs 4191 --producti
 - Forms strict types: `npm run typecheck:forms` if the script is present
 - JavaScript lint: `npm run lint:js`
 - CSS lint: `npm run lint:css`
+
+The scoped strict checker includes the actual JavaScript implementations of
+[checkout persistence](scripts/services/checkout-persistence-service.js),
+[coupon validation](scripts/services/coupon-service.js) and
+[order calculations](scripts/selectors/order-selectors.js), not adjacent declaration
+substitutes. Their temporary declarations have been removed; reusable result contracts
+live in the existing [service](scripts/models/services.d.ts) and
+[order](scripts/models/order.d.ts) models. JSDoc references add no runtime dependencies
+or build step. Backend-pinned financial implementations retain their operational behavior.
+
+Application-wide strict implementation coverage is a separate planned improvement
+after Phase 3: inventory uncovered modules, expand through dependency closures in
+small batches, and verify resolved implementations without weakening existing checks.
+The current scoped checker does not claim full application coverage.
 
 ### Retained legacy payment test skips
 

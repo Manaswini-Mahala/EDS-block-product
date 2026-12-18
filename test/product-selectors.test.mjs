@@ -10,6 +10,9 @@ const serviceUrl = new URL('../scripts/services/product-service.js', import.meta
 const readerUrl = new URL('../scripts/config/product-source.js', import.meta.url);
 const moduleSources = new Map(await Promise.all(
   [selectorUrl, stateUrl, serviceUrl,
+    new URL('../scripts/state/internal/payment-commands.js', import.meta.url),
+    new URL('../scripts/state/internal/checkout-details-commands.js', import.meta.url),
+    new URL('../scripts/state/internal/checkout-preferences-commands.js', import.meta.url),
     new URL('../scripts/constants/payment-constants.js', import.meta.url),
     new URL('../scripts/constants/product-constants.js', import.meta.url),
     new URL('../scripts/constants/form-constants.js', import.meta.url),

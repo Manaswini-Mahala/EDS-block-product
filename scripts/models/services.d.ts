@@ -1,6 +1,7 @@
 import type { ExchangeRate, Money, CurrencyCode, ProductPricingSnapshot, PriceComparison, FormattedPriceComparison } from './currency';
 import type { CatalogueProduct, Product } from './product';
 import type { PersistedCommerce } from './commerce';
+import type { CheckoutPreferences } from './order';
 
 export interface ServiceFailure {
   readonly code: string;
@@ -46,6 +47,12 @@ export type CommerceReadResult =
   | { readonly status: 'empty' | CommercePersistenceFailure; readonly data: null };
 
 export type CommerceWriteResult = { readonly status: 'success' | CommercePersistenceFailure };
+
+export type CheckoutReadResult =
+  | { readonly status: 'success'; readonly data: CheckoutPreferences }
+  | { readonly status: 'empty' | CommercePersistenceFailure; readonly data: null };
+
+export type CheckoutWriteResult = CommerceWriteResult;
 
 export interface CommercePersistenceServiceContract {
   read(source: PersistedCommerce['source']): CommerceReadResult;

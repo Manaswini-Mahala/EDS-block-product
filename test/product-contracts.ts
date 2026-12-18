@@ -23,6 +23,14 @@ import type { PaymentService, PaymentState, PaymentStatus, PaymentSubmissionInpu
 import type { PaymentWorkflowOutcome, PaymentWorkflowOwner, PaymentRecoverySnapshot } from '../scripts/models/payment';
 import createPaymentWorkflow from '../scripts/checkout/payment-workflow.js';
 import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
+import createPaymentCommands from '../scripts/state/internal/payment-commands.js';
+import createCheckoutDetailsCommands from '../scripts/state/internal/checkout-details-commands.js';
+import createCheckoutPreferencesCommands from '../scripts/state/internal/checkout-preferences-commands.js';
+import createCheckoutPersistenceService from '../scripts/services/checkout-persistence-service.js';
+import createCouponService, { cartFingerprint } from '../scripts/services/coupon-service.js';
+import { calculateOrderTotals, calculateDisplayTotals, selectOrder } from '../scripts/selectors/order-selectors.js';
+import type { CheckoutReadResult, CheckoutWriteResult } from '../scripts/models/services';
+import type { CheckoutPreferences, CouponValidationResult, OrderCalculation, OrderTotals, OrderReadiness } from '../scripts/models/order';
 
 declare const workflowOutcome: PaymentWorkflowOutcome;
 declare const workflowOwner: PaymentWorkflowOwner;
@@ -44,6 +52,60 @@ if (recoverySnapshot.ticket) {
 void createPaymentWorkflow;
 void createPaymentRecoveryService;
 
+declare const commandState: ProductDiscoveryState;
+const paymentCommands = createPaymentCommands({
+  getState: () => commandState,
+  publishPayment: (payment) => ({ ...commandState, payment }),
+  resolveSourceSelection: () => ({ source: 'local', explicit: true }),
+});
+const checkedSubmission: Promise<import('../scripts/models/payment').PaymentSubmissionResult> =
+  paymentCommands.checkPaymentSubmission('submission');
+const completedPaymentOrder: Promise<import('../scripts/models/order').CompletedOrderSnapshot> =
+  paymentCommands.loadCompletedOrder('order');
+const loadedQr: Promise<string> = paymentCommands.loadUpiQr();
+const resetPaymentState: ProductDiscoveryState = paymentCommands.resetPayment();
+void checkedSubmission;
+void completedPaymentOrder;
+void loadedQr;
+void resetPaymentState;
+
+const detailsCommands = createCheckoutDetailsCommands({
+  getState: () => commandState,
+  publishDetails: (changes) => ({ ...commandState, ...changes }),
+  resolveSourceSelection: () => ({ source: 'local', explicit: true }),
+});
+const initializedDraft: ProductDiscoveryState = detailsCommands.initializeCheckoutDraft();
+const updatedContact: ProductDiscoveryState = detailsCommands.setContactDetails({ firstName: 'Example' });
+const updatedAddress: ProductDiscoveryState =
+  detailsCommands.setDeliveryAddressDetails({ addressLine1: 'Example' }, 'billing');
+const confirmedDelivery: FormValues | null = detailsCommands.getConfirmedDeliveryDetails('order');
+const confirmedContact: Readonly<{ fullName: string }> | null =
+  detailsCommands.getConfirmedContactDetails('order');
+const associatedDraft: boolean = detailsCommands.associateOrderDraft('order');
+void initializedDraft;
+void updatedContact;
+void updatedAddress;
+void confirmedDelivery;
+void confirmedContact;
+void associatedDraft;
+
+const preferencesCommands = createCheckoutPreferencesCommands({
+  getState: () => commandState,
+  publishCheckout: (checkout) => ({ ...commandState, checkout }),
+  getSourceSelection: () => ({ source: 'local', explicit: true }),
+});
+const initializedPreferences: ProductDiscoveryState =
+  preferencesCommands.initializeCheckoutPreferences();
+const selectedShipping: ProductDiscoveryState = preferencesCommands.setShippingMethod('express');
+const couponAttempt: Promise<ProductDiscoveryState> | null = preferencesCommands.applyCoupon('COUPON');
+const couponRevalidation: Promise<ProductDiscoveryState> | null = preferencesCommands.revalidateCoupon();
+const reconciledCoupon: void = preferencesCommands.reconcileCoupon(commandState);
+void initializedPreferences;
+void selectedShipping;
+void couponAttempt;
+void couponRevalidation;
+void reconciledCoupon;
+
 const paymentService: PaymentService = createPaymentService();
 const pendingPayment: PaymentStatus = 'processing';
 declare const paymentState: PaymentState;
@@ -54,6 +116,9 @@ const paymentInput: PaymentSubmissionInput = {
   payment: { method: 'card', outcome: 'success' },
 };
 paymentService.submitOrder(paymentInput, '11111111-1111-4111-8111-111111111111');
+const submittedPayment: Promise<import('../scripts/models/payment').PaymentSubmissionResult> =
+  paymentCommands.submitPayment(paymentInput, 'submission', { service: paymentService, canSubmit: () => true });
+void submittedPayment;
 paymentService.getSubmission('11111111-1111-4111-8111-111111111111');
 paymentService.getOrder('22222222-2222-4222-8222-222222222222');
 // @ts-expect-error UPI IDs must stay in the browser and are never transmitted.
@@ -117,6 +182,40 @@ declare const quote: ExchangeRate;
 declare const currencyService: CurrencyServiceContract;
 declare const normalizedService: NormalizedProductServiceContract;
 declare const productPricing: ProductPricingServiceContract;
+
+declare const checkoutPreferences: CheckoutPreferences;
+const checkoutPersistence = createCheckoutPersistenceService();
+const checkoutRead: CheckoutReadResult = checkoutPersistence.read('local');
+const checkoutWrite: CheckoutWriteResult =
+  checkoutPersistence.write('local', checkoutPreferences);
+if (checkoutRead.status === 'success') {
+  const restoredPreferences: CheckoutPreferences = checkoutRead.data;
+  void restoredPreferences;
+}
+const couponService = createCouponService({
+  loadConfiguration: () => ({ coupons: [] }),
+  request: (code, context) => code.length > 0 && context.hasItems,
+});
+const asynchronousCouponService = createCouponService({
+  loadConfiguration: async () => ({ coupons: [] }),
+  request: async (code, context) => code.length > 0 && context.hasItems,
+});
+const fingerprint: string = cartFingerprint(commandState, 'local');
+const couponValidation: Promise<CouponValidationResult> = couponService.validateCoupon('CODE', {
+  source: 'local', fingerprint, hasItems: true,
+});
+const orderCalculation: OrderCalculation = calculateOrderTotals(commandState);
+if (orderCalculation.status === 'ready') {
+  const displayTotals: OrderTotals =
+    calculateDisplayTotals([{ lineTotal: money }], orderCalculation.totals, quote, currencyService);
+  void displayTotals;
+}
+const orderReadiness: OrderReadiness =
+  selectOrder(commandState, null, commandState.checkout, currencyService);
+void checkoutWrite;
+void asynchronousCouponService;
+void couponValidation;
+void orderReadiness;
 
 const listingPrice: string | null = productPricing.formatPrice(normalizedProduct.id, 'en');
 const comparisonPrice: string | null = productPricing.formatPrice(normalizedProduct.id, 'en');

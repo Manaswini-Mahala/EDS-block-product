@@ -69,6 +69,16 @@ export interface ShippingMethod {
   readonly priceMinor: number;
 }
 
+export type OrderCalculation =
+  | { readonly status: 'invalid'; readonly reason: string; readonly totals: null }
+  | {
+    readonly status: 'ready';
+    readonly reason: null;
+    readonly itemCount: number;
+    readonly shipping: ShippingMethod;
+    readonly totals: OrderTotals;
+  };
+
 export interface CouponValidationContext {
   readonly source: ProductSource;
   readonly fingerprint: string;
