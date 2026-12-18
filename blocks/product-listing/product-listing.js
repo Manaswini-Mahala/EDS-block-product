@@ -9,18 +9,16 @@ import { createPriceFormatter, registerDiscovery } from '../../scripts/controlle
 import { buildCartUrl, buildProductUrl } from '../../scripts/utils/product-navigation.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 import createToastNotification from '../../scripts/utils/toast-notification.js';
+import {
+  PRODUCT_SORT_OPTIONS as sortOptions, PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
+  PRODUCT_IMAGE_UNAVAILABLE_TEXT, DISCOVERY_FILTER_REQUEST_EVENT, DISCOVERY_FILTER_STATUS_EVENT,
+  DISCOVERY_COMPARISON_REQUEST_EVENT,
+} from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 const MOBILE_BATCH_SIZE = 8;
 const ADDED_FEEDBACK_MS = 2000;
 const catalogueUrl = new URL('../../data/products.json', import.meta.url);
-const sortOptions = [
-  ['price-asc', 'Price: low to high'],
-  ['price-desc', 'Price: high to low'],
-  ['name-asc', 'Name: A to Z'],
-  ['name-desc', 'Name: Z to A'],
-  ['rating-desc', 'Highest rated'],
-];
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -75,7 +73,7 @@ function productRow(product, headingTag, onComparison, onAdd, eager = false) {
   const row = element('li', 'product-listing-item');
   row.dataset.productId = product.id;
   const media = element('div', 'product-listing-media');
-  const fallback = element('span', 'product-listing-image-fallback', 'Image unavailable');
+  const fallback = element('span', 'product-listing-image-fallback', PRODUCT_IMAGE_UNAVAILABLE_TEXT);
   media.append(fallback);
   if (product.image?.trim()) {
     const image = element('img');
@@ -100,7 +98,7 @@ function productRow(product, headingTag, onComparison, onAdd, eager = false) {
   name.append(link);
   content.append(name);
   const price = element('p', 'product-listing-price', Number.isFinite(product.price)
-    ? 'Loading price...' : 'Price unavailable');
+    ? PRODUCT_PRICE_LOADING_TEXT : PRODUCT_PRICE_UNAVAILABLE_TEXT);
   content.append(price);
   if (Number.isFinite(product.rating)) {
     const rating = element('p', 'product-listing-rating ds-rating');
@@ -163,9 +161,10 @@ export default function decorate(block) {
   const locale = block.ownerDocument.documentElement.lang || undefined;
   function updatePrices() {
     rows.forEach(({ price, product }, id) => {
-      price.textContent = !Number.isFinite(product.price) ? 'Price unavailable'
+      price.textContent = !Number.isFinite(product.price) ? PRODUCT_PRICE_UNAVAILABLE_TEXT
         : pricing?.formatPrice(id, locale)
-          ?? (pricing?.getSnapshot().status === 'error' ? 'Price unavailable' : 'Loading price...');
+          ?? (pricing?.getSnapshot().status === 'error'
+            ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
     });
   }
   block.style.setProperty('--listing-page-size', pageSize);
@@ -220,7 +219,7 @@ export default function decorate(block) {
   comparisonAction.hidden = true;
   comparisonAction.setAttribute('aria-haspopup', 'dialog');
   comparisonAction.addEventListener('click', () => {
-    pairedComparison?.dispatchEvent(new CustomEvent('discovery-comparison-request', {
+    pairedComparison?.dispatchEvent(new CustomEvent(DISCOVERY_COMPARISON_REQUEST_EVENT, {
       detail: { listing: block, trigger: comparisonAction },
     }));
   });
@@ -253,7 +252,7 @@ export default function decorate(block) {
   }
 
   function requestFilter(action) {
-    pairedFilter?.dispatchEvent(new CustomEvent('discovery-filter-request', {
+    pairedFilter?.dispatchEvent(new CustomEvent(DISCOVERY_FILTER_REQUEST_EVENT, {
       detail: { listing: block, trigger: filterAction, action },
     }));
   }
@@ -580,9 +579,9 @@ export default function decorate(block) {
       onContext: (context) => {
         pairedComparison = context.comparison;
         if (pairedFilter !== context.filter) {
-          pairedFilter?.removeEventListener('discovery-filter-status', filterStatus);
+          pairedFilter?.removeEventListener(DISCOVERY_FILTER_STATUS_EVENT, filterStatus);
           pairedFilter = context.filter;
-          pairedFilter?.addEventListener('discovery-filter-status', filterStatus);
+          pairedFilter?.addEventListener(DISCOVERY_FILTER_STATUS_EVENT, filterStatus);
         }
         responsiveActions();
         requestFilter('status');
@@ -597,7 +596,7 @@ export default function decorate(block) {
         toast.dispose();
         addedTimers.forEach((timer, button) => restoreAddButton(button));
         stopProgressiveLoading();
-        pairedFilter?.removeEventListener('discovery-filter-status', filterStatus);
+        pairedFilter?.removeEventListener(DISCOVERY_FILTER_STATUS_EVENT, filterStatus);
         pairedFilter = null;
         pairedComparison = null;
         responsiveActions();

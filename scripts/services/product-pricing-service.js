@@ -2,6 +2,7 @@ import currencyConfig from '../config/currency.js';
 import createProductCurrencyLoader from '../config/product-currency.js';
 import createCurrencyService from './currency-service.js';
 import { cartPriceKey, resolveCartProduct } from '../selectors/cart-selectors.js';
+import { MAX_TIMER_DELAY_MS } from '../constants/runtime-constants.js';
 
 /** @typedef {import('../models/currency').CurrencyCode} CurrencyCode */
 /** @typedef {import('../models/currency').ProductPricingSnapshot} ProductPricingSnapshot */
@@ -149,7 +150,7 @@ export default function createProductPricingService({
       timer = setTimeout(() => {
         configuration = null;
         update(store.getState(), true);
-      }, Math.min(deadline - now(), 2147483647));
+      }, Math.min(deadline - now(), MAX_TIMER_DELAY_MS));
       publish({
         status: 'ready',
         targetCurrency: authority.currency,

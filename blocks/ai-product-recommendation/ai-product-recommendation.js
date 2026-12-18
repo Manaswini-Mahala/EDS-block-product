@@ -1,7 +1,16 @@
 import { getState, initialize, subscribe } from '../../scripts/state/app-state.js';
 import { getDiscoveryPricing } from '../../scripts/controllers/product-discovery-context.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
+import {
+  PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
+} from '../../scripts/constants/product-constants.js';
 
+const RECOMMENDATION_LIMIT = 4;
+const RECOMMENDATION_SCORE_WEIGHTS = Object.freeze({
+  name: 5, tags: 4, category: 3, searchable: 1, rating: 0.1,
+});
+const RECOMMENDATION_TERM_LENGTH_THRESHOLD = 2;
+const RECOMMENDATION_SCORE_THRESHOLD = 0.5;
 const instances = new WeakMap();
 const currency = createCurrencyService();
 
@@ -13,13 +22,13 @@ function element(tag, className, text) {
 }
 
 // --- 1. RETRIEVAL: Score products against the user's natural-language query ---
-function retrieveProducts(products, query, topK = 4) {
+function retrieveProducts(products, query, topK = RECOMMENDATION_LIMIT) {
   const stopWords = new Set(['for', 'the', 'and', 'with', 'that', 'have', 'want', 'need', 'best', 'good', 'some', 'under']);
   const terms = query
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, '')
     .split(/\s+/)
-    .filter((w) => w.length > 2 && !stopWords.has(w));
+    .filter((w) => w.length > RECOMMENDATION_TERM_LENGTH_THRESHOLD && !stopWords.has(w));
 
   // Optional price filter detection (e.g., "under $20" or "below 50")
   const priceMatch = query.match(/(?:under|below|less than)\s*\$?(\d+)/i);
@@ -39,17 +48,21 @@ function retrieveProducts(products, query, topK = 4) {
 
       let score = 0;
       terms.forEach((term) => {
-        if (product.name.toLowerCase().includes(term)) score += 5;
-        if ((product.tags || []).some((t) => t.toLowerCase().includes(term))) score += 4;
-        if ((product.category || '').toLowerCase().includes(term)) score += 3;
-        if (searchableText.includes(term)) score += 1;
+        if (product.name.toLowerCase().includes(term)) score += RECOMMENDATION_SCORE_WEIGHTS.name;
+        if ((product.tags || []).some((t) => t.toLowerCase().includes(term))) {
+          score += RECOMMENDATION_SCORE_WEIGHTS.tags;
+        }
+        if ((product.category || '').toLowerCase().includes(term)) {
+          score += RECOMMENDATION_SCORE_WEIGHTS.category;
+        }
+        if (searchableText.includes(term)) score += RECOMMENDATION_SCORE_WEIGHTS.searchable;
       });
 
       // Boost higher-rated items slightly when tied
-      score += (product.rating || 0) * 0.1;
+      score += (product.rating || 0) * RECOMMENDATION_SCORE_WEIGHTS.rating;
       return { product, score };
     })
-    .filter((item) => item.score > 0.5)
+    .filter((item) => item.score > RECOMMENDATION_SCORE_THRESHOLD)
     .sort((a, b) => b.score - a.score)
     .slice(0, topK)
     .map((item) => item.product);
@@ -87,12 +100,12 @@ function renderRecommendations(container, query, matches, pricing) {
     const info = element('div', 'ai-product-recommendation-info');
     const title = element('h3', '', item.name);
     const amount = pricing.status === 'ready' ? pricing.amounts[item.id] : null;
-    let price = 'Loading price...';
+    let price = PRODUCT_PRICE_LOADING_TEXT;
     if (amount) {
       const locale = container.ownerDocument.documentElement.lang || undefined;
       price = currency.formatMoney(amount, locale);
     } else if (pricing.status === 'error' || !Number.isFinite(item.price)) {
-      price = 'Price unavailable';
+      price = PRODUCT_PRICE_UNAVAILABLE_TEXT;
     }
     const meta = element('p', 'ai-product-recommendation-meta', [
       price, ...(Number.isFinite(item.rating) ? [`★ ${item.rating}`] : []), item.category,

@@ -33,6 +33,10 @@ control before billing validation or submission. UPI ID uses the same timing; QR
 COD retain their existing readiness and supported simulation controls. Card acceptance
 still requires the exact approved fictional values shown above the form.
 
+The shared [payment constants](../../scripts/constants/payment-constants.js) own the
+fictional card data, UPI ID rules/messages and payment identity/QR size bounds.
+These are demonstration values, never real credentials or customer information.
+
 Independent billing completeness is separate from recovered-checkout verification.
 Choosing a different billing address shows its fields without a checkout error.
 A payment attempt with incomplete billing reveals the existing field errors and

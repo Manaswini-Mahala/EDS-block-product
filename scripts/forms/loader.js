@@ -2,6 +2,7 @@ import {
   fieldColumns, normalizeConfiguration, normalizeOptionSets, requiredFieldColumns,
 } from './schema.js';
 import { isRecord, isSafeId } from './validation.js';
+import { MAX_FORM_FIELDS } from '../constants/form-constants.js';
 import {
   createConfigurationReader, resolveConfigurationUrl, sheetRows,
 } from '../utils/configuration-loader.js';
@@ -99,7 +100,7 @@ export function normalizeConfigurationDocuments(fields, options, version = 1, pr
   }
   const optionSets = options === undefined ? undefined : normalizeOptionsDocument(options);
   if (isRecord(fields) && fields[':type'] === 'sheet') {
-    const rows = sheetRows(fields, fieldColumns, requiredFieldColumns, 64);
+    const rows = sheetRows(fields, fieldColumns, requiredFieldColumns, MAX_FORM_FIELDS);
     return normalize({
       version, fields: rows.map(normalizeSheetField), optionSets: optionSets ?? {},
     });

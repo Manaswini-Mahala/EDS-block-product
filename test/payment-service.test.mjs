@@ -227,6 +227,16 @@ test('QR response is validated through the unauthenticated local route', async (
   assert.equal(serviceFixture.calls[0].headers.Authorization, undefined);
 });
 
+test('QR data URL size accepts 44000 characters and rejects 44001 without relaxing PNG validation', async () => {
+  const prefix = 'data:image/png;base64,iVBORw0KGgo';
+  const accepted = fixture(() => response({ imageDataUrl: prefix.padEnd(44000, 'A') }));
+  assert.equal((await accepted.service.getUpiQr()).length, 44000);
+  const oversized = fixture(() => response({ imageDataUrl: prefix.padEnd(44001, 'A') }));
+  await assert.rejects(oversized.service.getUpiQr(), { code: 'INVALID_DATA' });
+  const invalid = fixture(() => response({ imageDataUrl: 'data:image/png;base64,invalid' }));
+  await assert.rejects(invalid.service.getUpiQr(), { code: 'INVALID_DATA' });
+});
+
 test('default profiles route every payment endpoint by exact origin and cannot be mutated', async () => {
   const imageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAAA';
   for (const origin of [

@@ -7,6 +7,7 @@ import test from 'node:test';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import createWorkflow from '../scripts/checkout/payment-workflow.js';
 import createRecovery from '../scripts/services/payment-recovery-service.js';
+import * as paymentConstants from '../scripts/constants/payment-constants.js';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -170,6 +171,7 @@ async function fixture({
   context.recoverOrSubmitPayment = workflow.recoverOrSubmitPayment;
   workflow.refreshRecovery();
   const dependencies = {
+    '../../scripts/constants/payment-constants.js': paymentConstants,
     '../../scripts/controllers/order-context.js': {
       default: () => context,
       resolveCommerceRoute: () => ({ source, status: 'selected', step: 'payment' }),
@@ -547,6 +549,31 @@ test('switching methods preserves independent review state and COD needs no card
   await setup.pay();
   assert.equal(setup.requests.length, 1);
   assert.deepEqual(setup.requests[0].payment, { method: 'cod', outcome: 'success' });
+});
+
+test('UPI ID boundaries and validation feedback remain exact across repeated edits', async () => {
+  const setup = await fixture();
+  setup.selectMethod('upi');
+  setup.selectOption('id');
+  const input = setup.block.querySelector('.payment-upi-id');
+  const error = setup.block.querySelector('.payment-upi-error');
+  assert.equal(input.maxLength, 97);
+  assert.equal(input.placeholder, 'demo@poc');
+  input.blur();
+  const maximum = `${'a'.repeat(64)}@${'b'.repeat(32)}`;
+  for (const value of ['ab@cd', maximum, 'A._-0@Bank123']) {
+    setup.fillUpi(value);
+    assert.equal(input.getAttribute('aria-invalid'), 'false', value);
+  }
+  for (const value of [
+    'a@cd', 'ab@c', `${'a'.repeat(65)}@bank`, `ab@${'b'.repeat(33)}`,
+    'ab@1bank', ' demo@poc', 'demo@poc\n', 'demo@@poc',
+  ]) {
+    setup.fillUpi(value);
+    assert.equal(input.getAttribute('aria-invalid'), 'true', JSON.stringify(value));
+    assert.equal(error.textContent, 'Enter a UPI ID in name@handle format, for example demo@poc.');
+  }
+  assert.equal(setup.requests.length, 0);
 });
 
 test('processing protects submission and disclosure changes preserve the uncertain recovery ID', async () => {

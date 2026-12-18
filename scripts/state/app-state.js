@@ -1,4 +1,5 @@
 import readProductSource from '../config/product-source.js';
+import { PRODUCT_SORT_VALUES as sortValues } from '../constants/product-constants.js';
 import currencyConfig from '../config/currency.js';
 import createCurrencyPreferenceService from '../services/currency-preference-service.js';
 import createCommercePersistenceService from '../services/commerce-persistence-service.js';
@@ -50,7 +51,6 @@ const filterKeys = [
   'searchQuery', 'selectedCategories', 'selectedBrands', 'selectedAvailability',
   'minPrice', 'maxPrice',
 ];
-const sortValues = ['price-asc', 'price-desc', 'name-asc', 'name-desc', 'rating-desc'];
 const subscribers = new Set();
 /** @type {Set<symbol>} */
 const contactOwners = new Set();

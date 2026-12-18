@@ -21,6 +21,9 @@ const checkoutImplementationUrl = new URL(`${checkoutUrl.href}?implementation`);
 const draftUrl = new URL('../scripts/services/checkout-draft-service.js', import.meta.url);
 const draftImplementationUrl = new URL(`${draftUrl.href}?implementation`);
 const dependencyUrls = [stateUrl, serviceUrl, resolverUrl,
+  new URL('../scripts/constants/payment-constants.js', import.meta.url),
+  new URL('../scripts/constants/product-constants.js', import.meta.url),
+  new URL('../scripts/constants/form-constants.js', import.meta.url),
   new URL('../scripts/services/payment-service.js', import.meta.url),
   new URL('../scripts/services/location-service.js', import.meta.url),
   new URL('../scripts/config/payment.js', import.meta.url),

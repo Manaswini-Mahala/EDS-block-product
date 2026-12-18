@@ -113,6 +113,12 @@ Never claim a check passed if it was not run.
 
 ## Configuration And External Integration
 
+- Reuse canonical constants and configuration before defining values. Put meaningful
+  shared fixed values and substantial fictional demonstration data in small domain
+  constants modules; keep configurable behavior in configuration and authored content
+  in DA.live. Keep simple implementation-specific literals local where clearer.
+  Preserve nested immutability; avoid unnecessary constants files or abstractions.
+  Never put actual credentials or sensitive customer data in frontend constants.
 - Make genuinely variable content, presentation choices, and supported behavior
   configurable through validated authoring/configuration. Derive values from data
   when appropriate; retain ordinary presentation constants locally. Do not turn

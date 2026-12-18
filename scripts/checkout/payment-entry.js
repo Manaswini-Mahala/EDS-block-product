@@ -10,6 +10,9 @@ import { draftFieldTypes } from '../config/checkout.js';
 import { validateContactDetails } from './contact.js';
 import { validateAddressDetails, loadAddressLocations } from './address.js';
 
+const MAX_CHECKOUT_DOCUMENT_BYTES = 262144;
+const CHECKOUT_DOCUMENT_TIMEOUT_MS = 10000;
+
 /** @param {Document} document @param {string | URL} url
  * @param {import('../models/product-discovery').ProductSource} source */
 export function readCheckoutDefinition(document, url, source) {
@@ -93,16 +96,17 @@ export default function createPaymentEntry({
   async function recover(current) {
     const requestController = new AbortController();
     controller = requestController;
-    const timer = setTimeout(() => requestController.abort(), 10000);
+    const timer = setTimeout(() => requestController.abort(), CHECKOUT_DOCUMENT_TIMEOUT_MS);
     const url = new URL(buildCommerceUrl('checkout', source), document.location.href);
     try {
       const response = await fetchImpl(url.href, {
         signal: controller.signal, credentials: 'omit', cache: 'no-store', redirect: 'error',
       });
       if (!response.ok || (response.url && response.url !== url.href)
-        || Number(response.headers.get('content-length')) > 262144) throw new Error('Checkout unavailable.');
+        || Number(response.headers.get('content-length')) > MAX_CHECKOUT_DOCUMENT_BYTES) throw new Error('Checkout unavailable.');
       const text = await response.text();
-      if (new TextEncoder().encode(text).length > 262144 || controller.signal.aborted) {
+      if (new TextEncoder().encode(text).length > MAX_CHECKOUT_DOCUMENT_BYTES
+        || controller.signal.aborted) {
         throw new Error('Checkout document unavailable.');
       }
       const parsed = new DOMParser().parseFromString(text, 'text/html');

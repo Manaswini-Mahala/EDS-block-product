@@ -9,7 +9,9 @@ import createPaymentEntry, { paymentDraftReady } from '../checkout/payment-entry
 import { PaymentServiceError } from '../services/payment-service.js';
 import createPaymentRecoveryService from '../services/payment-recovery-service.js';
 import createPaymentWorkflow from '../checkout/payment-workflow.js';
+import { MAX_TIMER_DELAY_MS } from '../constants/runtime-constants.js';
 
+const PAYMENT_READINESS_TIMEOUT_MS = 15000;
 const contexts = new WeakMap();
 const sectionSelectors = {
   contact: '.contact-information',
@@ -189,7 +191,7 @@ export function createOrderContext({
       if (!active) return;
       if (Date.now() >= deadline) state.revalidateCoupon();
       else syncCouponExpiry(state.getState());
-    }, Math.min(Math.max(0, deadline - Date.now()), 2147483647));
+    }, Math.min(Math.max(0, deadline - Date.now()), MAX_TIMER_DELAY_MS));
   }
   function update() {
     if (!active) return;
@@ -243,7 +245,7 @@ export function createOrderContext({
       cancel = () => finish(new PaymentServiceError('PAYMENT_DISABLED'));
       signal?.addEventListener('abort', cancel, { once: true });
       if (signal?.aborted) { cancel(); return; }
-      timer = setTimeout(() => finish(new Error('Verification timed out.')), 15000);
+      timer = setTimeout(() => finish(new Error('Verification timed out.')), PAYMENT_READINESS_TIMEOUT_MS);
       const changed = () => { if (!pending()) finish(); };
       offApp = state.subscribe(changed);
       if (done) { offApp(); return; }

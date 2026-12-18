@@ -151,6 +151,33 @@ const sheet = (data, columns = ['id', 'label', 'type', 'required', 'order']) => 
   ':type': 'sheet', total: data.length, offset: 0, limit: data.length, columns, data,
 });
 
+test('JSON and sheet configurations preserve the inclusive 64-field limit', () => {
+  const fields = Array.from({ length: 65 }, (_, index) => field({
+    id: `field-${index}`, order: index + 1,
+  }));
+  const rows = fields.map((entry) => ({
+    ...entry, required: 'true', order: String(entry.order),
+  }));
+  assert.equal(normalizeConfiguration(configuration(fields.slice(0, 64))).fields.length, 64);
+  assert.equal(normalizeConfigurationDocuments(sheet(rows.slice(0, 64))).fields.length, 64);
+  assert.throws(() => normalizeConfiguration(configuration(fields)));
+  assert.throws(() => normalizeConfigurationDocuments(sheet(rows)));
+});
+
+test('static and runtime generic options preserve the inclusive 200-option limit', () => {
+  const options = Array.from({ length: 201 }, (_, index) => ({
+    value: `option-${index}`, label: `Option ${index}`,
+  }));
+  const fields = [field({ type: 'select', optionsRef: 'topics' })];
+  const schema = normalizeConfiguration(configuration(fields, { topics: options.slice(0, 200) }));
+  assert.equal(schema.optionSets.topics.length, 200);
+  assert.equal(normalizeFieldRuntime(schema, {
+    subject: { options: options.slice(0, 200) },
+  }).subject.options.length, 200);
+  assert.throws(() => normalizeConfiguration(configuration(fields, { topics: options })));
+  assert.throws(() => normalizeFieldRuntime(schema, { subject: { options } }));
+});
+
 test('documented EDS sheet-shaped fixtures normalize to the local JSON contract (not DA verification)', () => {
   const row = {
     ...field(), required: 'true', order: '10', span: '6', visibleWhen: '', validator: 'digits', validatorParams: '{"minDigits":2,"maxDigits":4}',

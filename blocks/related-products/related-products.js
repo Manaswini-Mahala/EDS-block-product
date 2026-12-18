@@ -3,6 +3,9 @@ import { selectRelatedProducts } from '../../scripts/selectors/related-product-s
 import { getDiscoveryPricing } from '../../scripts/controllers/product-discovery-context.js';
 import { productDetailMessage, watchProductDetail } from '../../scripts/utils/product-detail-block.js';
 import { buildProductUrl } from '../../scripts/utils/product-navigation.js';
+import {
+  PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT, PRODUCT_IMAGE_UNAVAILABLE_TEXT,
+} from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -151,7 +154,7 @@ export default function decorate(block) {
     const node = element('li', 'related-products-card');
     node.dataset.productId = product.id;
     const media = element('div', 'related-products-media');
-    const fallback = element('span', 'related-products-image-fallback', 'Image unavailable');
+    const fallback = element('span', 'related-products-image-fallback', PRODUCT_IMAGE_UNAVAILABLE_TEXT);
     media.append(fallback);
     let image;
     if (product.image?.trim()) {
@@ -215,7 +218,8 @@ export default function decorate(block) {
       const formatted = pricing.formatPrice(product.id, locale);
       const unavailable = !Number.isFinite(product.price)
         || ['ready', 'error'].includes(snapshot.pricing.status);
-      const text = formatted ?? (unavailable ? 'Price unavailable' : 'Loading price...');
+      const text = formatted
+        ?? (unavailable ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
       if (price.textContent !== text) price.textContent = text;
     });
     const { quote, targetCurrency } = snapshot.pricing;

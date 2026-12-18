@@ -7,6 +7,9 @@ import createCurrencyService from '../../scripts/services/currency-service.js';
 import { shippingMethods } from '../../scripts/config/checkout.js';
 import { decorateIcons } from '../../scripts/aem.js';
 import { registerCheckoutSection } from '../../scripts/controllers/order-context.js';
+import {
+  PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
+} from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -124,7 +127,7 @@ export default function decorate(block) {
     options.forEach((view, id) => {
       const method = shippingMethods.find((entry) => entry.id === id);
       view.charge.textContent = method.priceMinor === 0 ? 'Free'
-        : prices?.get(id) ?? (failed ? 'Price unavailable' : 'Loading price...');
+        : prices?.get(id) ?? (failed ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
     });
     priceStatus.hidden = !!prices;
     priceStatus.textContent = failed ? 'Shipping prices are unavailable. Your selection is retained.'

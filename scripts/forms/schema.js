@@ -1,6 +1,7 @@
 import {
   isRecord, isSafeId, validateRule, validateValues, initializeValues,
 } from './validation.js';
+import { MAX_FORM_FIELDS, DEFAULT_FORM_OPTION_LIMIT } from '../constants/form-constants.js';
 
 /** @typedef {import('../models/forms').FormField} FormField */
 /** @typedef {import('../models/forms').FormSchema} FormSchema */
@@ -40,7 +41,7 @@ function exactKeys(value, allowed) {
 }
 
 /** @param {unknown} input @param {number} [maximum] @returns {OptionSets} */
-export function normalizeOptionSets(input, maximum = 200) {
+export function normalizeOptionSets(input, maximum = DEFAULT_FORM_OPTION_LIMIT) {
   if (!isRecord(input) || Object.keys(input).length > 32) throw new TypeError('Invalid option sets.');
   return Object.freeze(Object.fromEntries(Object.entries(input).map(([id, options]) => {
     if (!isSafeId(id) || !Array.isArray(options) || !options.length || options.length > maximum) {
@@ -143,7 +144,7 @@ export function normalizeConfiguration(input, optionProviders = {}) {
   if (!isRecord(input)) throw new TypeError('Invalid form configuration.');
   exactKeys(input, ['version', 'fields', 'optionSets']);
   if (input.version !== 1 || !Array.isArray(input.fields)
-    || !input.fields.length || input.fields.length > 64) throw new TypeError('Unsupported form schema.');
+    || !input.fields.length || input.fields.length > MAX_FORM_FIELDS) throw new TypeError('Unsupported form schema.');
   const authoredOptions = normalizeOptionSets(Object.hasOwn(input, 'optionSets') ? input.optionSets : {});
   const providers = normalizeOptionSets(optionProviders);
   const optionSets = normalizeOptionSets({ ...authoredOptions, ...providers });

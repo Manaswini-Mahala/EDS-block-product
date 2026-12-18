@@ -1,4 +1,5 @@
 import { addToCart, setWishlistSelected } from '../../scripts/state/app-state.js';
+import { UNKNOWN_STOCK_MESSAGE } from '../../scripts/constants/product-constants.js';
 import { selectAddCapacity, selectProductCartQuantity } from '../../scripts/selectors/cart-selectors.js';
 import {
   hasProductDemonstration, productDemonstrationDisclosure, productDetailMessage, watchProductDetail,
@@ -137,7 +138,7 @@ export default function decorate(block) {
     if (!product) return '';
     if (product.availability === false || product.stock === 0) return 'Out of stock.';
     if (remaining === 0) return 'No more can be added to your cart.';
-    if (product.stock === undefined) return 'Stock quantity not provided.';
+    if (product.stock === undefined) return UNKNOWN_STOCK_MESSAGE;
     return `${remaining} more available to add.`;
   }
 

@@ -12,6 +12,7 @@ This is a vanilla Adobe Edge Delivery Services storefront with reusable blocks u
 - `scripts/selectors/`: cart, order, payment, product and pricing projections.
 - `scripts/controllers/order-context.js`: shared route, state, pricing, checkout, payment and confirmation orchestration.
 - `scripts/checkout/`: checkout entry, validation and mounted billing/contact/address composition.
+- `scripts/constants/`: dependency-free payment, product, form and runtime fixed values; configurable behavior stays in `scripts/config/`, authored content in DA.live and simple implementation-specific values local.
 - `data/products.json`: Local catalogue presentation and stock data.
 - `data/product-enrichment.json`: approved enrichment that is API-first for DummyJSON and additive for missing presentation fields.
 

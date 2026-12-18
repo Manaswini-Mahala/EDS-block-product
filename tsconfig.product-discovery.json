@@ -12,6 +12,7 @@
     "types": []
   },
   "include": [
+    "scripts/constants/*.js",
     "scripts/config/product-discovery.js",
     "scripts/config/shipping-presentation.js",
     "scripts/checkout/validation.js",

@@ -8,6 +8,9 @@ import { buildProductUrl, cartSourceForPath } from '../../scripts/utils/product-
 import { getDiscoveryPricing, registerCommerceLifecycle } from '../../scripts/controllers/product-discovery-context.js';
 import createToastNotification from '../../scripts/utils/toast-notification.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
+import {
+  PRODUCT_PRICE_UNAVAILABLE_TEXT, PRODUCT_IMAGE_UNAVAILABLE_TEXT, UNKNOWN_STOCK_MESSAGE,
+} from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -94,7 +97,7 @@ export default function decorate(block) {
   const desktop = win.matchMedia(discoveryDesktopMedia);
 
   function money(amount) {
-    return amount ? currency.formatMoney(amount, locale) : 'Price unavailable';
+    return amount ? currency.formatMoney(amount, locale) : PRODUCT_PRICE_UNAVAILABLE_TEXT;
   }
 
   function run(action, notification, focusTarget) {
@@ -119,7 +122,7 @@ export default function decorate(block) {
     const row = element('li', 'item');
     row.dataset.productId = id;
     const media = element('div', 'media');
-    const fallback = element('span', 'image-fallback', 'Image unavailable');
+    const fallback = element('span', 'image-fallback', PRODUCT_IMAGE_UNAVAILABLE_TEXT);
     media.append(fallback);
     const details = element('div', 'details');
     const name = element('h3', 'name');
@@ -279,7 +282,7 @@ export default function decorate(block) {
     entry.unit.textContent = money(amount);
     entry.total.textContent = money(line.lineTotal);
     let issueText = saved ? '' : line.issues.join(' ');
-    if (saved && product?.stock === undefined) issueText = 'Stock quantity not provided.';
+    if (saved && product?.stock === undefined) issueText = UNKNOWN_STOCK_MESSAGE;
     if (saved && (!product || product.availability === false || product.stock === 0)) {
       issueText = 'Currently unavailable.';
     }

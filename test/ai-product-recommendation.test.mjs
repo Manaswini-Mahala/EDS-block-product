@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import { normalizeLocalCatalogue, normalizeDummyJSONCatalogue } from '../scripts/services/product-normalizer.js';
 import createCurrencyService from '../scripts/services/currency-service.js';
+import * as productConstants from '../scripts/constants/product-constants.js';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -60,6 +61,7 @@ async function fixture({
   Object.defineProperty(document, 'defaultView', { value: win });
   const publish = () => [...stateListeners].forEach((listener) => listener(app));
   const dependencies = {
+    '../../scripts/constants/product-constants.js': productConstants,
     '../../scripts/state/app-state.js': {
       getState: () => app,
       initialize: async () => {

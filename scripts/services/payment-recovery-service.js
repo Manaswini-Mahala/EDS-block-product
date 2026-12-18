@@ -1,8 +1,8 @@
+import { PAYMENT_UUID_V4_PATTERN as uuidPattern } from '../constants/payment-constants.js';
+
 /** @typedef {import('../models/payment').PaymentRecoverySnapshot} Snapshot */
 /** @typedef {import('../models/payment').PaymentRecoveryTicket} Ticket */
 /** @typedef {import('../models/payment').PaymentRecoveryStatus} Status */
-
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** @param {{source: import('../models/product-discovery').ProductSource,
  * getStorage?: () => Pick<Storage, 'getItem'|'setItem'|'removeItem'> | null | undefined}} options

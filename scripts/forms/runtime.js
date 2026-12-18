@@ -1,6 +1,7 @@
 import { normalizeOptionSets } from './schema.js';
 import { isRecord } from './validation.js';
 import { locationOptionLimit } from '../services/location-service.js';
+import { DEFAULT_FORM_OPTION_LIMIT } from '../constants/form-constants.js';
 
 /** @param {import('../models/forms').FormSchema} schema
  * @param {unknown} input @returns {import('../models/forms').FormRuntime} */
@@ -24,7 +25,8 @@ export default function normalizeFieldRuntime(schema, input = {}) {
       result.options = entry.options.length
         ? normalizeOptionSets(
           { runtime: entry.options },
-          field.type === 'select' && ['state', 'city'].includes(field.id) ? locationOptionLimit : 200,
+          field.type === 'select' && ['state', 'city'].includes(field.id)
+            ? locationOptionLimit : DEFAULT_FORM_OPTION_LIMIT,
         ).runtime
         : Object.freeze([]);
     }

@@ -22,6 +22,8 @@ import {
 } from '../scripts/utils/product-navigation.js';
 import { PaymentServiceError } from '../scripts/services/payment-service.js';
 import createPaymentWorkflow from '../scripts/checkout/payment-workflow.js';
+import * as paymentConstants from '../scripts/constants/payment-constants.js';
+import * as runtimeConstants from '../scripts/constants/runtime-constants.js';
 import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
 import { seedLocationOptions } from './fixtures/location-options.js';
 
@@ -188,6 +190,7 @@ async function fixture({
   };
   let entryStatus = 'idle';
   const dependencies = {
+    '../constants/runtime-constants.js': runtimeConstants,
     '../state/app-state.js': state,
     '../config/product-source.js': { default: () => ({ count: 1, value: source }) },
     '../services/currency-service.js': { default: createCurrencyService },
@@ -352,6 +355,7 @@ async function mountPayment(context) {
       default: () => context,
       resolveCommerceRoute: () => context.getSnapshot().route,
     },
+    '../../scripts/constants/payment-constants.js': paymentConstants,
     '../../scripts/utils/product-navigation.js': {
       buildCommerceUrl, buildOrderConfirmationUrl,
     },

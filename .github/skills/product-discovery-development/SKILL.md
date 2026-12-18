@@ -44,6 +44,17 @@ Dependency rules:
 - Keep generic form modules free of commerce state and checkout orchestration.
   Follow existing naming rather than renaming every Context to Controller.
 
+## Constants And Configuration Ownership
+
+- Reuse canonical definitions in `scripts/constants/` and `scripts/config/` before
+  adding values. The dependency-free payment, product, form and runtime constants
+  own meaningful shared fixed values and substantial fictional demonstration data.
+  Preserve nested immutability and keep operational logic in its existing owner.
+- Keep configurable behavior in configuration and authored content in DA.live.
+  Retain simple implementation-specific literals locally where clearer; do not
+  create unnecessary constants files or consolidate unrelated concepts.
+  Never put actual credentials or sensitive customer data in frontend constants.
+
 ## State Facade, Pub/Sub And Persistence
 
 - `getState()` returns the frozen snapshot; `subscribe(listener)` immediately supplies

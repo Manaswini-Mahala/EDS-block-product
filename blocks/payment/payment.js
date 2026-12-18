@@ -2,16 +2,14 @@ import getOrderContext, { resolveCommerceRoute } from '../../scripts/controllers
 import { buildCommerceUrl, buildOrderConfirmationUrl } from '../../scripts/utils/product-navigation.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import { getState } from '../../scripts/state/app-state.js';
+import {
+  FICTIONAL_CARD_DETAILS as fictionalCard, FICTIONAL_CARD_INSTRUCTIONS,
+  DEMO_UPI_ID_PATTERN as upiPattern, DEMO_UPI_ID_MAX_LENGTH,
+  DEMO_UPI_ID_PLACEHOLDER, DEMO_UPI_ID_ERROR,
+} from '../../scripts/constants/payment-constants.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
-const upiPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,31}$/;
-const fictionalCard = {
-  number: ['4242424242424242', 'Enter the approved fictional card number 4242 4242 4242 4242.'],
-  name: ['TEST USER', 'Enter the approved fictional cardholder name TEST USER.'],
-  expiry: ['12/30', 'Enter the approved fictional expiry date 12/30.'],
-  cvv: ['123', 'Enter the approved fictional CVV 123.'],
-};
 let sequence = 0;
 
 export default function decorate(block) {
@@ -151,8 +149,8 @@ export default function decorate(block) {
   const idPanel = element('div', 'upi-id-panel');
   const idLabel = element('label', 'upi-id-label', 'UPI ID');
   const upiId = element('input', 'upi-id');
-  upiId.id = `upi-id-${sequence}`; upiId.type = 'text'; upiId.maxLength = 97;
-  upiId.autocomplete = 'off'; upiId.spellcheck = false; upiId.placeholder = 'demo@poc';
+  upiId.id = `upi-id-${sequence}`; upiId.type = 'text'; upiId.maxLength = DEMO_UPI_ID_MAX_LENGTH;
+  upiId.autocomplete = 'off'; upiId.spellcheck = false; upiId.placeholder = DEMO_UPI_ID_PLACEHOLDER;
   idLabel.htmlFor = upiId.id;
   const idError = element('p', 'upi-error');
   idError.id = `upi-error-${sequence}`;
@@ -238,7 +236,7 @@ export default function decorate(block) {
       )).map(([name]) => [name, fictionalCard[name][1]]));
     }
     return method === 'upi' && upiOption === 'id' && !upiPattern.test(upiId.value)
-      ? { upiId: 'Enter a UPI ID in name@handle format, for example demo@poc.' } : {};
+      ? { upiId: DEMO_UPI_ID_ERROR } : {};
   }
   function renderFieldError(name, input, error, errors) {
     const text = reviewedFields.has(name) ? errors[name] ?? '' : '';
@@ -343,7 +341,7 @@ export default function decorate(block) {
       card: 'Card payment', upi: 'UPI', cod: 'Cash on Delivery',
     }[method];
     if (method === 'card') {
-      panelCopy.textContent = 'Use the approved fictional card: 4242 4242 4242 4242, TEST USER, 12/30 and 123.';
+      panelCopy.textContent = FICTIONAL_CARD_INSTRUCTIONS;
     } else if (method === 'upi') {
       panelCopy.textContent = 'Choose a UPI ID or a fictional, non-payable QR code.';
     } else {

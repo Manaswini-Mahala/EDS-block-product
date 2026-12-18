@@ -12,6 +12,7 @@ import { selectOrder } from '../scripts/selectors/order-selectors.js';
 import checkoutConfig from '../scripts/config/checkout.js';
 import { cartIdentity } from '../scripts/selectors/cart-selectors.js';
 import { discoveryDesktopMedia } from '../scripts/config/product-discovery.js';
+import * as productConstants from '../scripts/constants/product-constants.js';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -122,6 +123,7 @@ async function fixture(step) {
     },
   };
   const dependencies = {
+    '../../scripts/constants/product-constants.js': productConstants,
     '../../scripts/state/app-state.js': { applyCoupon, removeCoupon, getState: () => app },
     '../../scripts/controllers/order-context.js': {
       default: () => context,
