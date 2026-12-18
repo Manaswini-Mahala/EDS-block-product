@@ -1,4 +1,4 @@
-import { getProductDetailContext, registerCommerceLifecycle } from '../../scripts/utils/product-discovery-context.js';
+import { getProductDetailContext, registerCommerceLifecycle } from '../../scripts/controllers/product-discovery-context.js';
 import { buildCartUrl, cartSourceForPath } from '../../scripts/utils/product-navigation.js';
 import { decorateIcons, getMetadata } from '../../scripts/aem.js';
 import { loadFragment } from '../fragment/fragment.js';
@@ -7,6 +7,7 @@ import {
   getState, subscribe, initialize, getProductSourceSelection, resolveProductSourceSelection,
 } from '../../scripts/state/app-state.js';
 
+const CART_BADGE_DISPLAY_LIMIT = 99n;
 const instances = new WeakMap();
 let sequence = 0;
 
@@ -176,7 +177,7 @@ async function buildHeader(block) {
     const total = snapshot.cart.reduce((sum, entry) => sum + win.BigInt(entry.quantity), 0n);
     const quantity = total.toString();
     const label = `Shopping cart, ${quantity} ${total === 1n ? 'item' : 'items'}`;
-    badge.textContent = total > 99n ? '99+' : quantity;
+    badge.textContent = total > CART_BADGE_DISPLAY_LIMIT ? '99+' : quantity;
     badge.hidden = false;
     cart.setAttribute('aria-label', label);
     if (lastQuantity !== undefined && lastQuantity !== quantity) announcement.textContent = label;

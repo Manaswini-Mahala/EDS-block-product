@@ -190,7 +190,7 @@ export default async function runPDPJourney(browser, {
   async function snapshot() {
     return page.evaluate(async () => {
       const store = await import(new URL('/scripts/state/app-state.js', window.location.href).href);
-      const ownerURL = new URL('/scripts/utils/product-discovery-context.js', window.location.href);
+      const ownerURL = new URL('/scripts/controllers/product-discovery-context.js', window.location.href);
       const owner = await import(ownerURL.href);
       const detail = owner.getProductDetailContext().getSnapshot();
       return {
@@ -231,7 +231,7 @@ export default async function runPDPJourney(browser, {
     );
     if (status === 'ready') {
       await page.waitForFunction(async () => {
-        const owner = await import(new URL('/scripts/utils/product-discovery-context.js', window.location.href).href);
+        const owner = await import(new URL('/scripts/controllers/product-discovery-context.js', window.location.href).href);
         return owner.getDiscoveryPricing().getSnapshot().status === 'ready';
       });
     }

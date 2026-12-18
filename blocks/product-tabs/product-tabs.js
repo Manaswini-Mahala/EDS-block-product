@@ -4,6 +4,9 @@ import {
 } from '../../scripts/utils/product-detail-block.js';
 import createReviewStorage from '../../scripts/services/product-review-storage.js';
 import { registerReviewTarget, refreshProductReviews } from '../../scripts/utils/product-review-navigation.js';
+import {
+  REVIEW_NAME_MAX_LENGTH, REVIEW_TEXT_MAX_LENGTH, REVIEW_MAX_RATING,
+} from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -90,10 +93,10 @@ export default function decorate(block) {
   function rating(value, label = 'Rating', showNumber = true) {
     const group = element('div', 'product-tabs-rating');
     group.setAttribute('role', 'img');
-    group.setAttribute('aria-label', `${label}: ${value} out of 5`);
+    group.setAttribute('aria-label', `${label}: ${value} out of ${REVIEW_MAX_RATING}`);
     const stars = element('span', 'product-tabs-rating-stars');
     stars.setAttribute('aria-hidden', 'true');
-    for (let index = 0; index < 5; index += 1) {
+    for (let index = 0; index < REVIEW_MAX_RATING; index += 1) {
       const outline = element('span', 'product-tabs-star');
       const fill = element('span', 'product-tabs-star-fill');
       fill.style.width = `${Math.max(0, Math.min(1, value - index)) * 100}%`;
@@ -133,7 +136,7 @@ export default function decorate(block) {
     field.name = name;
     field.id = `product-tabs-${sequence}-review-${name}`;
     field.required = true;
-    field.maxLength = name === 'name' ? 100 : 5000;
+    field.maxLength = name === 'name' ? REVIEW_NAME_MAX_LENGTH : REVIEW_TEXT_MAX_LENGTH;
     field.placeholder = name === 'name' ? 'Enter your name' : 'Share your experience with this product';
     const caption = element('label', 'ds-label ds-visually-hidden', label);
     caption.htmlFor = field.id;
@@ -144,7 +147,7 @@ export default function decorate(block) {
   });
   const ratingField = element('fieldset', 'product-tabs-rating-field');
   const ratingOptions = element('div', 'product-tabs-rating-options');
-  const radios = Array.from({ length: 5 }, (_, index) => {
+  const radios = Array.from({ length: REVIEW_MAX_RATING }, (_, index) => {
     const option = element('label', 'product-tabs-rating-option');
     const radio = element('input');
     radio.type = 'radio';

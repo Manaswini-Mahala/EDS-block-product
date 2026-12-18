@@ -1,8 +1,8 @@
 /* eslint-env node, es2021 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import createProductDetailContext from '../scripts/utils/product-detail-context.js';
-import { getDiscoveryPricing, getProductDetailContext } from '../scripts/utils/product-discovery-context.js';
+import createProductDetailContext from '../scripts/controllers/product-detail-context.js';
+import { getDiscoveryPricing, getProductDetailContext } from '../scripts/controllers/product-discovery-context.js';
 import * as appState from '../scripts/state/app-state.js';
 import createProductPricingService from '../scripts/services/product-pricing-service.js';
 import createCurrencyService from '../scripts/services/currency-service.js';

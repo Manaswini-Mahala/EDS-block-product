@@ -6,7 +6,7 @@ import { locationPayload } from './fixtures/location-options.js';
 import { validateCheckoutDetails } from '../scripts/checkout/validation.js';
 import { validateAddressDetails } from '../scripts/checkout/address.js';
 import createPaymentEntry from '../scripts/checkout/payment-entry.js';
-import { createOrderContext } from '../scripts/utils/order-context.js';
+import { createOrderContext } from '../scripts/controllers/order-context.js';
 import createCurrencyService from '../scripts/services/currency-service.js';
 import { readCommerceRoute } from '../scripts/utils/product-navigation.js';
 

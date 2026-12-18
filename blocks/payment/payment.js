@@ -1,18 +1,15 @@
-import getOrderContext, { resolveCommerceRoute } from '../../scripts/utils/order-context.js';
+import getOrderContext, { resolveCommerceRoute } from '../../scripts/controllers/order-context.js';
 import { buildCommerceUrl, buildOrderConfirmationUrl } from '../../scripts/utils/product-navigation.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
-import { clearPurchasedCartOnce, getState } from '../../scripts/state/app-state.js';
+import { getState } from '../../scripts/state/app-state.js';
+import {
+  FICTIONAL_CARD_DETAILS as fictionalCard, FICTIONAL_CARD_INSTRUCTIONS,
+  DEMO_UPI_ID_PATTERN as upiPattern, DEMO_UPI_ID_MAX_LENGTH,
+  DEMO_UPI_ID_PLACEHOLDER, DEMO_UPI_ID_ERROR,
+} from '../../scripts/constants/payment-constants.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
-const upiPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,31}$/;
-const fictionalCard = {
-  number: ['4242424242424242', 'Enter the approved fictional card number 4242 4242 4242 4242.'],
-  name: ['TEST USER', 'Enter the approved fictional cardholder name TEST USER.'],
-  expiry: ['12/30', 'Enter the approved fictional expiry date 12/30.'],
-  cvv: ['123', 'Enter the approved fictional CVV 123.'],
-};
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 let sequence = 0;
 
 export default function decorate(block) {
@@ -152,8 +149,8 @@ export default function decorate(block) {
   const idPanel = element('div', 'upi-id-panel');
   const idLabel = element('label', 'upi-id-label', 'UPI ID');
   const upiId = element('input', 'upi-id');
-  upiId.id = `upi-id-${sequence}`; upiId.type = 'text'; upiId.maxLength = 97;
-  upiId.autocomplete = 'off'; upiId.spellcheck = false; upiId.placeholder = 'demo@poc';
+  upiId.id = `upi-id-${sequence}`; upiId.type = 'text'; upiId.maxLength = DEMO_UPI_ID_MAX_LENGTH;
+  upiId.autocomplete = 'off'; upiId.spellcheck = false; upiId.placeholder = DEMO_UPI_ID_PLACEHOLDER;
   idLabel.htmlFor = upiId.id;
   const idError = element('p', 'upi-error');
   idError.id = `upi-error-${sequence}`;
@@ -217,6 +214,7 @@ export default function decorate(block) {
   block.replaceChildren(content);
 
   let connected = false;
+  let generation = 0;
   let off;
   let observer;
   let busy = false;
@@ -227,10 +225,8 @@ export default function decorate(block) {
   const reviewedFields = new Set();
   let qrLoading = false;
   let qrFailed = false;
-  let pendingSubmissionId = null;
   let render;
   let hide;
-  const pendingKey = `product-discovery.payment-submission.v1.${route.source}`;
 
   function paymentFieldErrors() {
     if (method === 'card') {
@@ -240,7 +236,7 @@ export default function decorate(block) {
       )).map(([name]) => [name, fictionalCard[name][1]]));
     }
     return method === 'upi' && upiOption === 'id' && !upiPattern.test(upiId.value)
-      ? { upiId: 'Enter a UPI ID in name@handle format, for example demo@poc.' } : {};
+      ? { upiId: DEMO_UPI_ID_ERROR } : {};
   }
   function renderFieldError(name, input, error, errors) {
     const text = reviewedFields.has(name) ? errors[name] ?? '' : '';
@@ -256,24 +252,12 @@ export default function decorate(block) {
     render(context.getSnapshot());
     const first = Object.keys(errors)[0];
     if (!first) return true;
+    if (busy) { busy = false; render(context.getSnapshot()); }
     inputs[first].focus();
     return false;
   }
-  function readPendingSubmission() {
-    if (pendingSubmissionId && uuidPattern.test(pendingSubmissionId)) return pendingSubmissionId;
-    try {
-      const stored = win.localStorage.getItem(pendingKey);
-      if (stored && uuidPattern.test(stored)) pendingSubmissionId = stored;
-    } catch { /* session storage is optional for in-page retries */ }
-    return pendingSubmissionId;
-  }
-  function savePendingSubmission(id) {
-    pendingSubmissionId = id;
-    try { win.localStorage.setItem(pendingKey, id); } catch { /* retain in memory */ }
-  }
-  function clearPendingSubmission() {
-    pendingSubmissionId = null;
-    try { win.localStorage.removeItem(pendingKey); } catch { /* ignore unavailable storage */ }
+  function isCurrent(current) {
+    return connected && current === generation && block.isConnected && block.contains(content);
   }
   function paymentError(error) {
     const messages = {
@@ -285,6 +269,10 @@ export default function decorate(block) {
       UPI_INR_REQUIRED: 'UPI simulation is available for INR only.',
       INVALID_DATA: 'Payment details could not be verified. Check them and try again.',
       PAYMENT_DISABLED: 'Payment is unavailable on this page.',
+      PAYMENT_BUSY: 'Another payment operation is active. Check its result before trying another option.',
+      RECOVERY_INVALID: 'The saved payment reference could not be verified. No new payment was submitted.',
+      RECOVERY_REPLACED: 'A newer payment reference is saved. Click Pay again to check it.',
+      RECOVERY_RETAINED: 'The saved payment reference could not be cleared. Check its status again before retrying.',
     };
     return messages[error?.code] ?? (error?.uncertain
       ? 'The result could not be confirmed. Your details are saved; click Pay again to check the submission.'
@@ -296,37 +284,47 @@ export default function decorate(block) {
       && Object.keys(snapshot.paymentEntry.details.errors.billing).length > 0;
   }
   async function run(action) {
-    if (busy || !connected) return;
+    const current = generation;
+    if (busy || !isCurrent(current)) return;
     busy = true; message = ''; messageTone = 'info'; render(context.getSnapshot());
     try {
-      await action();
+      await action(current);
     } catch (error) {
+      if (!isCurrent(current)) return;
       message = error?.code === 'CHECKOUT_INVALID' && billingNeedsValidation(context.getSnapshot())
         ? '' : paymentError(error);
       messageTone = error?.uncertain || error?.code === 'ORDER_CHANGED' ? 'warning' : 'error';
     } finally {
-      busy = false;
-      if (connected) render(context.getSnapshot());
+      if (isCurrent(current)) {
+        busy = false;
+        render(context.getSnapshot());
+      }
     }
   }
-  function success(result) {
+  function success(result, current) {
+    if (!isCurrent(current) || result.recovery === 'superseded') return;
     const { order } = result;
     if (!order) throw new Error('Order snapshot unavailable.');
-    clearPendingSubmission();
+    message = result.cart === 'pending' || result.recovery === 'retained'
+      ? 'Your order is confirmed. Saved-cart or recovery cleanup is pending; do not pay again.'
+      : 'Your order is confirmed.';
+    messageTone = result.cart === 'pending' ? 'warning' : 'info';
     if (method === 'upi') { upiId.value = ''; reviewedFields.delete('upiId'); }
     if (method === 'card') {
       Object.values(cardInputs).forEach((input) => { input.value = ''; });
       Object.keys(cardInputs).forEach((name) => reviewedFields.delete(name));
     }
-    clearPurchasedCartOnce(order.orderId, order.lines);
-    win.location.assign(buildOrderConfirmationUrl(route.source, order.orderId));
+    if (isCurrent(current)) {
+      win.location.assign(buildOrderConfirmationUrl(route.source, order.orderId));
+    }
   }
   render = (snapshot) => {
-    if (!connected || !block.isConnected) return;
+    if (!isCurrent(generation)) return;
     const { appState, paymentEntry, payment } = snapshot;
     const validRoute = authoringValid && route.status === 'selected' && route.step === 'payment';
     const ready = validRoute && paymentEntry?.ready;
     const billingEditing = validRoute && billingNeedsValidation(snapshot);
+    const recovering = validRoute && !!snapshot.paymentRecovery?.ticket;
     const section = block.closest('.section');
     const billingBlocks = section?.querySelectorAll('.delivery-address[data-address-type="billing"]');
     const billingWrapper = billingBlocks?.length === 1 ? billingBlocks[0].parentElement : null;
@@ -343,7 +341,7 @@ export default function decorate(block) {
       card: 'Card payment', upi: 'UPI', cod: 'Cash on Delivery',
     }[method];
     if (method === 'card') {
-      panelCopy.textContent = 'Use the approved fictional card: 4242 4242 4242 4242, TEST USER, 12/30 and 123.';
+      panelCopy.textContent = FICTIONAL_CARD_INSTRUCTIONS;
     } else if (method === 'upi') {
       panelCopy.textContent = 'Choose a UPI ID or a fictional, non-payable QR code.';
     } else {
@@ -371,28 +369,31 @@ export default function decorate(block) {
     else qrStatus.textContent = 'QR is available for INR only.';
     retryQr.hidden = !qrFailed; retryQr.disabled = busy;
     if (busy) pay.textContent = 'Processing...';
+    else if (recovering) pay.textContent = 'Check Payment';
     else if (method === 'cod') pay.textContent = 'Place Order';
     else pay.textContent = `Pay ${formatted}`;
-    pay.disabled = busy || !(ready || billingEditing)
-      || !appState.cart.length || !snapshot.order?.canProceed
-      || (method === 'upi' && (amount?.currency !== 'INR'
-        || (upiOption === 'qr' && (!upiQr || qrFailed))));
+    const newPaymentReady = (ready || billingEditing) && appState.cart.length
+      && snapshot.order?.canProceed && (method !== 'upi' || (amount?.currency === 'INR'
+        && (upiOption !== 'qr' || (upiQr && !qrFailed))));
+    pay.disabled = busy || !validRoute || !(recovering || newPaymentReady);
     let feedback = message;
     let tone = message ? messageTone : 'info';
     if (!validRoute) {
       feedback = 'Payment requires valid authoring and matching catalogue source metadata.';
       tone = 'error';
-    } else if (!snapshot.order?.cart.lines.length) {
+    } else if (busy) {
+      feedback = 'Processing simulated payment...';
+      tone = 'processing';
+    } else if (!feedback && recovering) {
+      feedback = 'A previous submission is saved. Check Payment before starting another payment.';
+    } else if (!feedback && !snapshot.order?.cart.lines.length) {
       feedback = 'Your cart is empty. Return to Cart to add products.';
       tone = 'warning';
-    } else if (!ready && !billingEditing) {
+    } else if (!feedback && !ready && !billingEditing) {
       feedback ||= paymentEntry?.status === 'loading'
         ? 'Checking your saved checkout details...'
         : 'Checkout details could not be verified. Return to Checkout to review or save your details.';
       tone = paymentEntry?.status === 'loading' ? 'processing' : 'error';
-    } else if (busy) {
-      feedback = 'Processing simulated payment...';
-      tone = 'processing';
     } else if (!feedback && payment?.status === 'failed') {
       feedback = 'The simulated payment failed. Your cart and details are saved; you can retry.';
       tone = 'error';
@@ -434,68 +435,49 @@ export default function decorate(block) {
   };
 
   async function loadQr() {
-    if (busy || context.getSnapshot().order?.display?.total.currency !== 'INR'
+    const current = generation;
+    if (!isCurrent(current) || busy || context.getSnapshot().order?.display?.total.currency !== 'INR'
       || (getState().payment.upiQr && !qrFailed)) return;
     qrLoading = true; qrFailed = false; render(context.getSnapshot());
     try {
       await context.loadUpiQr();
     } catch {
-      qrFailed = true;
+      if (isCurrent(current)) qrFailed = true;
     } finally {
-      qrLoading = false;
-      render(context.getSnapshot());
+      if (isCurrent(current)) {
+        qrLoading = false;
+        render(context.getSnapshot());
+      }
     }
   }
 
   radios.forEach((radio) => radio.addEventListener('change', () => {
+    if (!isCurrent(generation)) return;
     method = radio.value; message = ''; messageTone = 'info'; render(context.getSnapshot());
     if (method === 'upi' && upiOption === 'qr') loadQr();
   }));
   Object.entries({ ...cardInputs, upiId }).forEach(([name, input]) => {
     input.addEventListener('input', () => {
-      if (connected && !input.disabled) render(context.getSnapshot());
+      if (isCurrent(generation) && !input.disabled) render(context.getSnapshot());
     });
     input.addEventListener('blur', () => {
-      if (!connected || input.disabled) return;
+      if (!isCurrent(generation) || input.disabled) return;
       reviewedFields.add(name);
       render(context.getSnapshot());
     });
   });
   retryQr.addEventListener('click', loadQr);
-  qrImage.addEventListener('error', () => { qrFailed = true; render(context.getSnapshot()); });
+  qrImage.addEventListener('error', () => {
+    if (!isCurrent(generation)) return;
+    qrFailed = true; render(context.getSnapshot());
+  });
   optionInputs.forEach((input) => input.addEventListener('change', () => {
+    if (!isCurrent(generation)) return;
     upiOption = input.value; render(context.getSnapshot()); if (upiOption === 'qr') loadQr();
   }));
   pay.addEventListener('click', () => {
-    if (pay.disabled) return;
-    if (!validatePaymentFields()) return;
-    if (billingNeedsValidation(context.getSnapshot())) {
-      context.validatePaymentBilling();
-      return;
-    }
-    run(async () => {
-      let id = readPendingSubmission();
-      if (id) {
-        let existing;
-        try { existing = await context.checkPaymentSubmission(id); } catch (error) {
-          if (error.code !== 'NOT_FOUND') throw error;
-        }
-        if (existing?.status === 'successful') { success(existing); return; }
-        if (existing?.status === 'processing') {
-          message = 'The previous simulated submission is still processing. Click Pay again to check later.';
-          messageTone = 'processing';
-          return;
-        }
-        if (existing?.status === 'unknown') {
-          clearPendingSubmission();
-          message = 'The previous simulated result could not be confirmed. Click Pay again to start a new simulation.';
-          messageTone = 'warning';
-          return;
-        }
-        if (existing?.status === 'failed' || existing?.status === 'timed_out') clearPendingSubmission();
-      }
-      id = readPendingSubmission() ?? win.crypto.randomUUID();
-      savePendingSubmission(id);
+    if (!isCurrent(generation) || pay.disabled) return;
+    run(async (current) => {
       let payment;
       if (method === 'cod') {
         payment = { method: 'cod', outcome: contactCheck.querySelector('input:checked').value === 'pass' ? 'success' : 'failure' };
@@ -504,41 +486,60 @@ export default function decorate(block) {
       } else {
         payment = { method: 'card', outcome: outcome.querySelector('input:checked').value };
       }
-      const result = await context.submitPayment(payment, id);
-      if (result.status === 'order_changed') {
-        clearPendingSubmission();
-        message = 'Your payable total changed. Review the updated total, then click Pay again.';
+      const result = await context.recoverOrSubmitPayment(payment, {
+        isCurrent: () => isCurrent(current),
+        authorizeSubmission: () => {
+          if (!isCurrent(current) || !validatePaymentFields()) return false;
+          const value = context.getSnapshot();
+          if (billingNeedsValidation(value)) return context.validatePaymentBilling();
+          return !!value.paymentEntry?.ready && !!value.appState.cart.length
+            && !!value.order?.canProceed && (method !== 'upi'
+              || (value.order.display?.total.currency === 'INR'
+                && (upiOption !== 'qr' || (!!value.appState.payment.upiQr && !qrFailed))));
+        },
+      });
+      if (!isCurrent(current) || result.kind === 'retired') return;
+      if (result.kind === 'review_required') {
+        message = result.code === 'RECOVERED_UNKNOWN'
+          ? 'The previous simulated result could not be confirmed. Click Pay again to start a new simulation.'
+          : 'Your payable total changed. Review the updated total, then click Pay again.';
         messageTone = 'warning';
-      } else if (result.status === 'successful') success(result);
-      else if (result.status === 'failed' || result.status === 'timed_out') {
-        messageTone = result.status === 'timed_out' ? 'warning' : 'error';
-        clearPendingSubmission();
-        if (result.status === 'timed_out') {
+      } else if (result.kind === 'successful') success(result, current);
+      else if (result.kind === 'failed' || result.kind === 'timed_out') {
+        messageTone = result.kind === 'timed_out' ? 'warning' : 'error';
+        if (result.kind === 'timed_out') {
           message = 'The simulated payment timed out. Your cart and details are saved; you can retry.';
         } else if (method === 'cod') {
           message = 'The simulated contact check failed. Your cart and details are saved; retry Place Order.';
         } else {
           message = 'The simulated payment failed. Your cart and details are saved; you can retry.';
         }
-      } else if (result.status === 'unknown') {
+      } else if (result.kind === 'unknown') {
         message = 'The submission result is uncertain. Click Pay to check its status before retrying.';
         messageTone = 'warning';
-      } else {
+      } else if (result.kind === 'processing') {
         message = 'The simulated submission is processing. Click Pay again to check its status.';
         messageTone = 'processing';
+      } else if (result.code) {
+        message = paymentError(result);
+        messageTone = 'error';
       }
     });
   });
 
   function disconnect() {
     if (!connected) return;
-    connected = false; off?.(); observer?.disconnect();
+    connected = false;
+    generation += 1;
+    busy = false; qrLoading = false;
+    off?.(); observer?.disconnect();
     content.append(actionArea);
     win.removeEventListener('pagehide', hide);
   }
   hide = (event) => { if (!event.persisted) disconnect(); };
   function connect() {
     if (connected) return;
+    generation += 1;
     connected = true;
     off = context.subscribe(render);
     observer = new win.MutationObserver(() => {

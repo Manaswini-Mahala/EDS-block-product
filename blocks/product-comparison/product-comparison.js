@@ -1,9 +1,13 @@
 import {
   clearComparison, getState, initialize, setComparisonSelected, subscribe,
 } from '../../scripts/state/app-state.js';
-import { registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
+import { registerDiscovery } from '../../scripts/controllers/product-discovery-context.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 import createDiscoveryDialog from '../../scripts/utils/product-discovery-dialog.js';
+import {
+  PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT, PRODUCT_IMAGE_UNAVAILABLE_TEXT,
+  DISCOVERY_COMPARISON_REQUEST_EVENT,
+} from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 const catalogueUrl = new URL('../../data/products.json', import.meta.url);
@@ -138,7 +142,8 @@ export default function decorate(block) {
   let unsubscribePricing;
   const locale = block.ownerDocument.documentElement.lang || undefined;
   const formatter = (id) => pricing?.formatPrice(id, locale)
-    ?? (pricing?.getSnapshot().status === 'error' ? 'Price unavailable' : 'Loading price...');
+    ?? (pricing?.getSnapshot().status === 'error'
+      ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
   let warning = '';
   let lastProducts;
   let lastIds;
@@ -216,7 +221,7 @@ export default function decorate(block) {
     const node = element('div', 'product-comparison-identity');
     node.dataset.productId = product.id;
     const media = element('div', 'product-comparison-media');
-    const fallback = element('span', 'product-comparison-image-fallback', 'Image unavailable');
+    const fallback = element('span', 'product-comparison-image-fallback', PRODUCT_IMAGE_UNAVAILABLE_TEXT);
     media.append(fallback);
     if (product.image?.trim()) {
       const image = element('img');
@@ -362,7 +367,7 @@ export default function decorate(block) {
         : listing?.querySelector('.product-listing-comparison-action:not([hidden])')
           || listing?.querySelector('.product-listing-products')),
     });
-    block.addEventListener('discovery-comparison-request', requestComparison);
+    block.addEventListener(DISCOVERY_COMPARISON_REQUEST_EVENT, requestComparison);
     desktop.addEventListener('change', responsiveComparison);
     disposeContext = registerDiscovery(block, {
       role: 'comparison',
@@ -394,7 +399,7 @@ export default function decorate(block) {
         primary = false;
         mobileDialog.dispose();
         resizeObserver?.disconnect();
-        block.removeEventListener('discovery-comparison-request', requestComparison);
+        block.removeEventListener(DISCOVERY_COMPARISON_REQUEST_EVENT, requestComparison);
         desktop.removeEventListener('change', responsiveComparison);
         unsubscribe?.();
         unsubscribe = null;

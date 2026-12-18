@@ -1,11 +1,12 @@
 import * as store from '../../scripts/state/app-state.js';
-import getOrderContext, { resolveCommerceRoute, registerCheckoutSection } from '../../scripts/utils/order-context.js';
+import getOrderContext, { resolveCommerceRoute, registerCheckoutSection } from '../../scripts/controllers/order-context.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import checkoutConfig from '../../scripts/config/checkout.js';
 import { buildCartUrl } from '../../scripts/utils/product-navigation.js';
 import { cartIdentity } from '../../scripts/selectors/cart-selectors.js';
 import createToastNotification from '../../scripts/utils/toast-notification.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
+import { PRODUCT_IMAGE_UNAVAILABLE_TEXT } from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -56,7 +57,7 @@ export default function decorate(block) {
       if (!view) {
         const row = element('li', 'product');
         const media = element('div', 'product-media');
-        const fallback = element('span', 'image-fallback', 'Image unavailable');
+        const fallback = element('span', 'image-fallback', PRODUCT_IMAGE_UNAVAILABLE_TEXT);
         media.append(fallback);
         const details = element('div', 'product-details');
         const name = element('strong', 'product-name');

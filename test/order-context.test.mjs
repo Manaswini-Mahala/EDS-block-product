@@ -1,13 +1,46 @@
 /* eslint-env node */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createOrderContext } from '../scripts/utils/order-context.js';
+import { createOrderContext } from '../scripts/controllers/order-context.js';
 import {
   readCommerceRoute, buildCommerceUrl, buildOrderConfirmationUrl,
 } from '../scripts/utils/product-navigation.js';
 import { getState } from '../scripts/state/app-state.js';
 import { selectProgressSteps } from '../blocks/checkout-progress/checkout-progress.js';
 import createCurrencyService from '../scripts/services/currency-service.js';
+import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
+
+test('Confirmation context keeps valid order completion independent of optional recovery lookup', async () => {
+  const submissionId = '11111111-1111-4111-8111-111111111111';
+  const orderId = 'completed-order';
+  const markers = new Map([['product-discovery.payment-submission.v1.local', submissionId]]);
+  const order = { orderId, source: 'local', lines: [{ productId: 'P001', quantity: 1 }] };
+  const lookups = [];
+  let reconciliations = 0;
+  const context = createOrderContext({
+    route: readCommerceRoute(buildOrderConfirmationUrl('local', orderId), { count: 1, value: 'local' }),
+    paymentRecovery: createPaymentRecoveryService({ source: 'local', getStorage: () => ({
+      getItem: (key) => markers.get(key) ?? null,
+      setItem: (key, value) => markers.set(key, value),
+      removeItem: (key) => markers.delete(key),
+    }) }),
+    state: {
+      initializeCheckoutDraft() {},
+      loadCompletedOrder: async () => order,
+      checkPaymentSubmission: async (id) => { lookups.push(id); throw new Error('Offline'); },
+      clearPurchasedCartOnce: () => { reconciliations += 1; return true; },
+    },
+  });
+  assert.equal(await context.getCompletedOrder(orderId), order);
+  const completed = await context.reconcileCompletedOrder(order, () => true);
+  assert.equal(completed.cart, 'reconciled');
+  assert.equal(completed.recovery, 'retained');
+  assert.deepEqual(lookups, [submissionId]);
+  assert.equal(reconciliations, 1);
+  await assert.rejects(context.reconcileCompletedOrder({ ...order, orderId: 'other-order' }, () => true),
+    { code: 'INVALID_DATA' });
+  assert.equal(reconciliations, 1);
+});
 
 async function cartContext(source = 'local') {
   const currencyService = createCurrencyService();

@@ -141,7 +141,7 @@ export default async function runShippingJourney(browser, { origin = 'http://loc
         for (const id of ['standard', 'express', 'same-day']) {
           await page.locator(`.shipping-method-radio[value="${id}"]`).check();
           const consistent = await page.evaluate(async (methodId) => {
-            const { getDiscoveryPricing } = await import(new URL('/scripts/utils/product-discovery-context.js', window.location.href).href);
+            const { getDiscoveryPricing } = await import(new URL('/scripts/controllers/product-discovery-context.js', window.location.href).href);
             const { default: createCurrencyService } = await import(new URL('/scripts/services/currency-service.js', window.location.href).href);
             const { selectOrder } = await import(new URL('/scripts/selectors/order-selectors.js', window.location.href).href);
             const state = await import(new URL('/scripts/state/app-state.js', window.location.href).href);
@@ -265,7 +265,7 @@ export default async function runShippingJourney(browser, { origin = 'http://loc
       rateFailure = true;
       await page.clock.setSystemTime(new Date(Date.now() + 86400001));
       await page.evaluate(async () => {
-        const { getDiscoveryPricing } = await import(new URL('/scripts/utils/product-discovery-context.js', window.location.href).href);
+        const { getDiscoveryPricing } = await import(new URL('/scripts/controllers/product-discovery-context.js', window.location.href).href);
         getDiscoveryPricing(document).getSnapshot();
       });
       await page.waitForSelector('.shipping-method-retry-pricing:not([hidden])');

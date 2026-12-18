@@ -1,6 +1,9 @@
 import { draftFieldTypes, draftLifetimeMs } from '../config/checkout.js';
 import { isRecord } from '../forms/validation.js';
 
+const MAX_DRAFT_FIELD_LENGTH = 4096;
+const MAX_CHECKOUT_DRAFT_BYTES = 65536;
+
 /** @typedef {import('../models/order').CheckoutDraft} CheckoutDraft */
 /** @typedef {import('../models/order').CheckoutDraftBranch} DraftBranch */
 
@@ -29,7 +32,7 @@ function readBranch(value, allowed) {
     const entry = values[id];
     if (!Object.hasOwn(allowed, id) || allowed[id] !== type
       || (type === 'checkbox' ? typeof entry !== 'boolean'
-        : typeof entry !== 'string' || entry.length > 4096)) throw new TypeError('Invalid draft.');
+        : typeof entry !== 'string' || entry.length > MAX_DRAFT_FIELD_LENGTH)) throw new TypeError('Invalid draft.');
     types[id] = /** @type {import('../models/forms').FieldType} */ (type);
     entries[id] = /** @type {string|boolean} */ (entry);
   });
@@ -104,7 +107,7 @@ export default function createCheckoutDraftService({
     if (raw === null) return { status: 'empty', data: null };
     let data;
     try {
-      if (new TextEncoder().encode(raw).length > 65536) throw new TypeError('Invalid draft.');
+      if (new TextEncoder().encode(raw).length > MAX_CHECKOUT_DRAFT_BYTES) throw new TypeError('Invalid draft.');
       data = validate(JSON.parse(raw), source, now(), version);
     } catch {
       const removal = clear(source);
@@ -123,7 +126,7 @@ export default function createCheckoutDraftService({
       const data = validate(value, source, now());
       if (!validSource(source) || data.expiresAt <= now()) return { status: 'expired' };
       serialized = JSON.stringify(data);
-      if (new TextEncoder().encode(serialized).length > 65536) return { status: 'invalid-data' };
+      if (new TextEncoder().encode(serialized).length > MAX_CHECKOUT_DRAFT_BYTES) return { status: 'invalid-data' };
     } catch { return { status: 'invalid-data' }; }
     try {
       const storage = getStorage();

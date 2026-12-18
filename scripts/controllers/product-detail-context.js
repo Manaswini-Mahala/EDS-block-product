@@ -1,4 +1,4 @@
-import { readProductRoute } from './product-navigation.js';
+import { readProductRoute } from '../utils/product-navigation.js';
 import { resolveProductVariant } from '../selectors/product-variant-selectors.js';
 
 /** @typedef {import('../models/product-detail').ProductDetailSnapshot} ProductDetailSnapshot */

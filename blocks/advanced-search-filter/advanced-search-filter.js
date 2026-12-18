@@ -1,8 +1,11 @@
 import {
   applyFilters, clearFilters, getState, initialize, subscribe,
 } from '../../scripts/state/app-state.js';
-import { registerDiscovery } from '../../scripts/utils/product-discovery-context.js';
-import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
+import { registerDiscovery } from '../../scripts/controllers/product-discovery-context.js';
+import productDiscoveryConfig, { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
+import {
+  DISCOVERY_FILTER_REQUEST_EVENT, DISCOVERY_FILTER_STATUS_EVENT,
+} from '../../scripts/constants/product-constants.js';
 import createDiscoveryDialog from '../../scripts/utils/product-discovery-dialog.js';
 import { selectAvailability } from '../../scripts/selectors/product-selectors.js';
 
@@ -440,14 +443,14 @@ export default function decorate(block) {
   }
 
   function reportPresentation(count = chipKeys.length) {
-    block.dispatchEvent(new CustomEvent('discovery-filter-status', {
+    block.dispatchEvent(new CustomEvent(DISCOVERY_FILTER_STATUS_EVENT, {
       detail: {
         count, available: !controls.disabled, dialogId: dialog.id,
       },
     }));
   }
 
-  block.addEventListener('discovery-filter-request', (event) => {
+  block.addEventListener(DISCOVERY_FILTER_REQUEST_EVENT, (event) => {
     if (!pairedListing || event.detail?.listing !== pairedListing) return;
     if (event.detail.action === 'open') openPanel(event.detail.trigger);
     else reportPresentation();
@@ -679,7 +682,7 @@ export default function decorate(block) {
       } finally {
         writingSearch = false;
       }
-    }, 300);
+    }, productDiscoveryConfig.searchDebounceMs);
   });
   Object.values(priceInputs).forEach((input) => input.addEventListener('input', () => {
     const criteria = {};

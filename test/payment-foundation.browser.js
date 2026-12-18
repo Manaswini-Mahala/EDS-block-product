@@ -1,7 +1,7 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax */
 import * as store from '../scripts/state/app-state.js';
-import getOrderContext from '../scripts/utils/order-context.js';
-import { getDiscoveryPricing } from '../scripts/utils/product-discovery-context.js';
+import getOrderContext from '../scripts/controllers/order-context.js';
+import { getDiscoveryPricing } from '../scripts/controllers/product-discovery-context.js';
 import createPaymentService from '../scripts/services/payment-service.js';
 import decorateContact from '../blocks/contact-information/contact-information.js';
 import decorateAddress from '../blocks/delivery-address/delivery-address.js';

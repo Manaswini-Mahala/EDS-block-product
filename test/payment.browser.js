@@ -1,5 +1,5 @@
 import * as store from '../scripts/state/app-state.js';
-import getOrderContext from '../scripts/utils/order-context.js';
+import getOrderContext from '../scripts/controllers/order-context.js';
 import loadConfiguration from '../scripts/forms/loader.js';
 import { dialCountryOptions } from '../scripts/config/countries.js';
 import { addressOptionProviders } from '../scripts/config/address-geography.js';

@@ -25,6 +25,15 @@ test('invalid submissions and storage failures never report persistence success'
     { ...review, extra: true }, { ...review, name: 'x'.repeat(101) }].forEach((invalid) => {
     assert.equal(validReview(invalid), false);
   });
+
+  test('review validation preserves inclusive text and rating boundaries', () => {
+    const review = { name: 'x'.repeat(100), text: 'x'.repeat(5000), rating: 5 };
+    assert.equal(validReview(review), true);
+    assert.equal(validReview({ ...review, rating: 1 }), true);
+    assert.equal(validReview({ ...review, name: `${review.name}x` }), false);
+    assert.equal(validReview({ ...review, text: `${review.text}x` }), false);
+    assert.equal(validReview({ ...review, rating: 6 }), false);
+  });
   ['{', '{}', JSON.stringify({
     version: 1,
     source: 'local',

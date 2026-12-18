@@ -43,14 +43,19 @@ export function isCouponDefinition(value) {
     && (!Object.hasOwn(value, 'expiresAt') || validExpiry(value.expiresAt));
 }
 
+/** @param {unknown} value */
 export function validateCouponConfiguration(value) {
-  if (!value || Array.isArray(value) || typeof value !== 'object'
-    || Object.keys(value).length !== 2 || !Object.hasOwn(value, 'version')
-    || !Object.hasOwn(value, 'coupons') || value.version !== 1 || !Array.isArray(value.coupons)) {
+  if (!value || Array.isArray(value) || typeof value !== 'object') {
+    throw new ProductServiceError('INVALID_DATA', 'Coupon configuration is invalid.');
+  }
+  const configuration = /** @type {Record<string, unknown>} */ (value);
+  if (Object.keys(configuration).length !== 2 || !Object.hasOwn(configuration, 'version')
+    || !Object.hasOwn(configuration, 'coupons') || configuration.version !== 1
+    || !Array.isArray(configuration.coupons)) {
     throw new ProductServiceError('INVALID_DATA', 'Coupon configuration is invalid.');
   }
   const codes = new Set();
-  const definitions = Array.from(value.coupons, (definition) => {
+  const definitions = Array.from(configuration.coupons, (definition) => {
     if (!isCouponDefinition(definition) || codes.has(definition.code)) {
       throw new ProductServiceError('INVALID_DATA', 'Coupon definitions are invalid or duplicated.');
     }
@@ -60,7 +65,9 @@ export function validateCouponConfiguration(value) {
   return deepFreeze({ version: 1, coupons: definitions });
 }
 
+/** @param {{fetchImpl?: typeof fetch}} [options] */
 export function createCouponConfigurationLoader({ fetchImpl = (...args) => fetch(...args) } = {}) {
+  /** @type {Promise<ReturnType<typeof validateCouponConfiguration>> | null} */
   let request = null;
   async function read() {
     const controller = new AbortController();

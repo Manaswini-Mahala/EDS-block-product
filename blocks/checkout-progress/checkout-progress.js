@@ -1,5 +1,5 @@
 import { commerceSteps } from '../../scripts/utils/product-navigation.js';
-import getOrderContext, { resolveCommerceRoute } from '../../scripts/utils/order-context.js';
+import getOrderContext, { resolveCommerceRoute } from '../../scripts/controllers/order-context.js';
 
 const instances = new WeakMap();
 

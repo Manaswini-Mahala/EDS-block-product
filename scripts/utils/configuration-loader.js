@@ -1,3 +1,5 @@
+const MAX_CONFIGURATION_DOCUMENT_BYTES = 262144;
+
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -73,9 +75,9 @@ export function createConfigurationReader({
         if (!response.ok || (response.url && resolveConfigurationUrl(response.url, url) !== url)) {
           throw new Error('Configuration is unavailable.');
         }
-        if (Number(response.headers.get('content-length')) > 262144) throw new TypeError('Configuration is too large.');
+        if (Number(response.headers.get('content-length')) > MAX_CONFIGURATION_DOCUMENT_BYTES) throw new TypeError('Configuration is too large.');
         const body = await response.text();
-        if (new TextEncoder().encode(body).byteLength > 262144) {
+        if (new TextEncoder().encode(body).byteLength > MAX_CONFIGURATION_DOCUMENT_BYTES) {
           throw new TypeError('Configuration is too large.');
         }
         return JSON.parse(body);

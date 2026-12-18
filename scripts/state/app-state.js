@@ -1,4 +1,5 @@
 import readProductSource from '../config/product-source.js';
+import { PRODUCT_SORT_VALUES as sortValues } from '../constants/product-constants.js';
 import currencyConfig from '../config/currency.js';
 import createCurrencyPreferenceService from '../services/currency-preference-service.js';
 import createCommercePersistenceService from '../services/commerce-persistence-service.js';
@@ -50,7 +51,6 @@ const filterKeys = [
   'searchQuery', 'selectedCategories', 'selectedBrands', 'selectedAvailability',
   'minPrice', 'maxPrice',
 ];
-const sortValues = ['price-asc', 'price-desc', 'name-asc', 'name-desc', 'rating-desc'];
 const subscribers = new Set();
 /** @type {Set<symbol>} */
 const contactOwners = new Set();
@@ -80,6 +80,8 @@ let couponRevision = 0;
 let couponRequest = null;
 let paymentService;
 const paymentRequests = new Map();
+let paymentGeneration = 0;
+let paymentProjection = null;
 let state = Object.freeze({
   products: emptyValues,
   status: 'idle',
@@ -329,47 +331,109 @@ function applySubmission(result) {
   return result;
 }
 
+function validatePaymentSubmission(result, submissionId, source, uncertain, expectedOrderId) {
+  if (result?.submissionId !== submissionId
+    || (expectedOrderId !== undefined && result.orderId !== expectedOrderId)
+    || (result.status === 'successful' && (!result.order
+      || result.orderId !== result.order.orderId || result.order.source !== source))) {
+    throw new PaymentServiceError('INVALID_DATA', uncertain);
+  }
+  return result;
+}
+
+function trackPaymentRequest(identity, start, apply, {
+  onStart, onError, projectsOrder = true,
+} = {}) {
+  const generation = paymentGeneration;
+  const owner = {};
+  if (projectsOrder) paymentProjection = owner;
+  let request;
+  const ownsPublication = () => generation === paymentGeneration
+    && paymentRequests.get(identity) === request
+    && (!projectsOrder || paymentProjection === owner);
+  let resolveRequest;
+  let rejectRequest;
+  const response = new Promise((resolve, reject) => {
+    resolveRequest = resolve;
+    rejectRequest = reject;
+  });
+  request = response.then((result) => {
+    if (ownsPublication()) apply(result);
+    return result;
+  }, (error) => {
+    if (ownsPublication()) onError?.(error);
+    throw error;
+  }).finally(() => {
+    if (paymentRequests.get(identity) === request) paymentRequests.delete(identity);
+  });
+  paymentRequests.set(identity, request);
+  try {
+    onStart?.();
+    resolveRequest(start());
+  } catch (error) {
+    rejectRequest(error);
+  }
+  return request;
+}
+
 export function submitPayment(input, submissionId, {
   service,
   signal,
+  canSubmit,
 } = {}) {
   const selection = productServiceResolver.resolveSourceSelection();
   if (!selection.explicit) return Promise.reject(new PaymentServiceError('PAYMENT_DISABLED'));
+  if (input.source !== selection.source) return Promise.reject(new PaymentServiceError('SOURCE_MISMATCH'));
   const identity = `submit:${submissionId}`;
   if (paymentRequests.has(identity)) return paymentRequests.get(identity);
-  paymentClient(service);
-  publishPayment({
-    status: 'processing',
-    method: input.payment.method,
-    submissionId,
-    orderId: null,
-    order: null,
-    errorCode: null,
-  });
-  const request = paymentService.submitOrder(input, submissionId, { signal })
-    .then(applySubmission)
-    .catch((error) => {
-      publishPayment({
+  const client = paymentClient(service);
+  const generation = paymentGeneration;
+  const request = trackPaymentRequest(
+    identity,
+    () => {
+      if (canSubmit && (generation !== paymentGeneration || !canSubmit())) {
+        throw new PaymentServiceError('PAYMENT_DISABLED');
+      }
+      return client.submitOrder(input, submissionId, { signal }).then((result) => (
+        validatePaymentSubmission(result, submissionId, selection.source, true)
+      ));
+    },
+    applySubmission,
+    {
+      onStart: () => publishPayment({
+        status: 'processing',
+        method: input.payment.method,
+        submissionId,
+        orderId: null,
+        order: null,
+        errorCode: null,
+      }),
+      onError: (error) => publishPayment({
         status: error.uncertain ? 'unknown' : 'failed',
         submissionId,
         errorCode: error.code ?? 'PAYMENT_UNAVAILABLE',
-      });
-      throw error;
-    }).finally(() => paymentRequests.delete(identity));
-  paymentRequests.set(identity, request);
+      }),
+    },
+  );
   return request;
 }
 
 export function checkPaymentSubmission(submissionId, {
   service,
   signal,
+  expectedOrderId,
 } = {}) {
   const identity = `submission:${submissionId}`;
   if (paymentRequests.has(identity)) return paymentRequests.get(identity);
-  const request = paymentClient(service).getSubmission(submissionId, { signal })
-    .then(applySubmission);
-  paymentRequests.set(identity, request.finally(() => paymentRequests.delete(identity)));
-  return paymentRequests.get(identity);
+  const client = paymentClient(service);
+  const { source } = productServiceResolver.resolveSourceSelection();
+  return trackPaymentRequest(
+    identity,
+    () => client.getSubmission(submissionId, { signal }).then((result) => (
+      validatePaymentSubmission(result, submissionId, source, false, expectedOrderId)
+    )),
+    applySubmission,
+  );
 }
 
 export function loadCompletedOrder(orderId, {
@@ -378,7 +442,14 @@ export function loadCompletedOrder(orderId, {
 } = {}) {
   const identity = `order:${orderId}`;
   if (paymentRequests.has(identity)) return paymentRequests.get(identity);
-  const request = paymentClient(service).getOrder(orderId, { signal }).then((order) => {
+  const client = paymentClient(service);
+  const { source } = productServiceResolver.resolveSourceSelection();
+  return trackPaymentRequest(identity, () => client.getOrder(orderId, { signal }).then((order) => {
+    if (order?.orderId !== orderId || order.source !== source) {
+      throw new PaymentServiceError('INVALID_DATA');
+    }
+    return order;
+  }), (order) => {
     publishPayment({
       status: 'successful',
       method: order.paymentMethod,
@@ -387,10 +458,7 @@ export function loadCompletedOrder(orderId, {
       submissionId: null,
       errorCode: null,
     });
-    return order;
   });
-  paymentRequests.set(identity, request.finally(() => paymentRequests.delete(identity)));
-  return paymentRequests.get(identity);
 }
 
 export function loadUpiQr({
@@ -399,16 +467,18 @@ export function loadUpiQr({
 } = {}) {
   const identity = 'upi-qr';
   if (paymentRequests.has(identity)) return paymentRequests.get(identity);
-  const request = paymentClient(service).getUpiQr({ signal })
-    .then((upiQr) => {
-      publishPayment({ upiQr });
-      return upiQr;
-    });
-  paymentRequests.set(identity, request.finally(() => paymentRequests.delete(identity)));
-  return paymentRequests.get(identity);
+  const client = paymentClient(service);
+  return trackPaymentRequest(
+    identity,
+    () => client.getUpiQr({ signal }),
+    (upiQr) => publishPayment({ upiQr }),
+    { projectsOrder: false },
+  );
 }
 
 export function resetPayment() {
+  paymentGeneration += 1;
+  paymentProjection = null;
   paymentRequests.clear();
   return publish({
     payment: Object.freeze({
@@ -460,14 +530,16 @@ function draftBranch(branch, schema) {
   }
   return result;
 }
-function saveCustomerDraft() {
+function saveCustomerDraft(associatedOrderId) {
   if (!draftSource || draftSuppressed) return;
   expireDraft();
+  if (associatedOrderId !== undefined && draftCreatedAt === null) return;
+  const orderId = associatedOrderId === undefined ? draftOrderId : associatedOrderId;
   if (draftCreatedAt === null) draftCreatedAt = Date.now();
   const value = {
     version: 3,
     source: draftSource,
-    checkoutId: draftOrderId,
+    checkoutId: orderId,
     createdAt: draftCreatedAt,
     expiresAt: draftCreatedAt + draftLifetimeMs,
     contact: draftBranch('contact', contactSchema),
@@ -476,9 +548,10 @@ function saveCustomerDraft() {
     billingSameAsDelivery: state.checkoutDetails.billingSameAsDelivery,
   };
   const serialized = JSON.stringify(value);
-  if (serialized === lastDraft) return;
+  if (serialized === lastDraft) { draftOrderId = orderId; return; }
   const result = draftPersistence.write(draftSource, value);
   if (result.status === 'success') {
+    draftOrderId = orderId;
     lastDraft = serialized;
     draftClearPending = false;
   }
@@ -532,9 +605,8 @@ export function associateOrderDraft(orderId) {
   expireDraft();
   if (draftCreatedAt === null) return false;
   if (draftOrderId === orderId) return true;
-  draftOrderId = orderId;
-  saveCustomerDraft();
-  return state.checkoutDraft.writeStatus === 'success' || state.checkoutDraft.writeStatus === 'idle';
+  saveCustomerDraft(orderId);
+  return draftOrderId === orderId && state.checkoutDraft.writeStatus === 'success';
 }
 
 export function getConfirmedDeliveryDetails(orderId) {
@@ -611,6 +683,7 @@ export function setContactDetails(patch) {
   const previous = state.checkoutDetails.contact;
   const values = initializeValues(contactSchema, { ...previous, ...patch });
   if (Object.keys(values).every((id) => values[id] === previous[id])) return state;
+  if (!draftSuppressed) draftOrderId = null;
   publish({ checkoutDetails: Object.freeze({ ...state.checkoutDetails, contact: values }) });
   if (!draftSuppressed) { editedBranches.add('contact'); saveCustomerDraft(); }
   return state;
@@ -671,6 +744,7 @@ export function setDeliveryAddressDetails(patch, type = 'delivery') {
   const previous = state.checkoutDetails[branch];
   const values = applyAddressPatch(schema, previous, patch, !draftSuppressed);
   if (Object.keys(values).every((id) => values[id] === previous[id])) return state;
+  if (!draftSuppressed) draftOrderId = null;
   publish({
     checkoutDetails: Object.freeze({ ...state.checkoutDetails, [branch]: values }),
   });
@@ -686,6 +760,7 @@ export function resetDeliveryAddressDetails(type = 'delivery') {
 export function setBillingSameAsDelivery(value) {
   if (typeof value !== 'boolean') throw new TypeError('Billing preference must be boolean.');
   if (value === state.checkoutDetails.billingSameAsDelivery) return state;
+  if (!draftSuppressed) draftOrderId = null;
   publish({
     checkoutDetails: Object.freeze({ ...state.checkoutDetails, billingSameAsDelivery: value }),
   });
@@ -733,6 +808,7 @@ restoreDraftBranch = (branch, schema) => {
 
 export function clearCheckoutDetails() {
   if (!draftSource) return state;
+  draftOrderId = null;
   draftSuppressed = true;
   try {
     resetContactDetails(); resetDeliveryAddressDetails(); resetDeliveryAddressDetails('billing');

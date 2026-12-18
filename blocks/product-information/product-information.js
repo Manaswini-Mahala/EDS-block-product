@@ -1,11 +1,14 @@
 import {
   getDiscoveryPricing, getProductDetailContext,
-} from '../../scripts/utils/product-discovery-context.js';
+} from '../../scripts/controllers/product-discovery-context.js';
 import {
   hasProductDemonstration, productDemonstrationDisclosure, productDetailMessage,
   productSpecificationLabel, watchProductDetail,
 } from '../../scripts/utils/product-detail-block.js';
 import { openProductReview } from '../../scripts/utils/product-review-navigation.js';
+import {
+  PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
+} from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -297,7 +300,7 @@ export default function decorate(block) {
     const formatted = pricing.formatAmount(product.price, locale);
     const priceText = formatted ?? (!Number.isFinite(product.price)
       || snapshot.pricing.status === 'error' || snapshot.pricing.status === 'ready'
-      ? 'Price unavailable' : 'Loading price...');
+      ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
     if (price.textContent !== priceText) price.textContent = priceText;
     const { quote } = snapshot.pricing;
     const priceComparison = typeof product.originalPrice === 'number'

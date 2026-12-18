@@ -5,7 +5,7 @@ import test from 'node:test';
 import { normalizeLocalCatalogue, normalizeDummyJSONCatalogue } from '../scripts/services/product-normalizer.js';
 import { productVariantError, resolveProductVariant } from '../scripts/selectors/product-variant-selectors.js';
 import { selectProducts } from '../scripts/selectors/product-selectors.js';
-import createProductDetailContext from '../scripts/utils/product-detail-context.js';
+import createProductDetailContext from '../scripts/controllers/product-detail-context.js';
 import createProductPricingService from '../scripts/services/product-pricing-service.js';
 import { cartPriceKey, selectCart } from '../scripts/selectors/cart-selectors.js';
 import { calculateOrderTotals } from '../scripts/selectors/order-selectors.js';

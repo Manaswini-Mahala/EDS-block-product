@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { SourceTextModule } from 'node:vm';
-import createProductDetailContext from '../scripts/utils/product-detail-context.js';
+import createProductDetailContext from '../scripts/controllers/product-detail-context.js';
+import createPaymentWorkflow from '../scripts/checkout/payment-workflow.js';
+import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
 
 const stateUrl = new URL('../scripts/state/app-state.js', import.meta.url);
 const serviceUrl = new URL('../scripts/services/product-service.js', import.meta.url);
@@ -19,6 +21,9 @@ const checkoutImplementationUrl = new URL(`${checkoutUrl.href}?implementation`);
 const draftUrl = new URL('../scripts/services/checkout-draft-service.js', import.meta.url);
 const draftImplementationUrl = new URL(`${draftUrl.href}?implementation`);
 const dependencyUrls = [stateUrl, serviceUrl, resolverUrl,
+  new URL('../scripts/constants/payment-constants.js', import.meta.url),
+  new URL('../scripts/constants/product-constants.js', import.meta.url),
+  new URL('../scripts/constants/form-constants.js', import.meta.url),
   new URL('../scripts/services/payment-service.js', import.meta.url),
   new URL('../scripts/services/location-service.js', import.meta.url),
   new URL('../scripts/config/payment.js', import.meta.url),
@@ -270,6 +275,7 @@ test('current payment submission coalesces duplicate activation and publishes th
         submissionId: '11111111-1111-4111-8111-111111111111',
         status: 'successful',
         orderId: '22222222-2222-4222-8222-222222222222',
+        order: { source: 'local', orderId: '22222222-2222-4222-8222-222222222222' },
         updatedAt: 1,
       };
     },
@@ -309,6 +315,252 @@ test('uncertain current payment submissions remain identifiable without blocking
   await assert.rejects(store.submitPayment(input, '33333333-3333-4333-8333-333333333333', { service }));
   assert.equal(store.getState().payment.status, 'unknown');
   assert.equal(store.getState().payment.submissionId, '33333333-3333-4333-8333-333333333333');
+});
+
+const lifecyclePaymentInput = {
+  source: 'local',
+  items: [{ productId: 'P001', quantity: 1 }],
+  shippingMethodId: 'standard',
+  couponCode: null,
+  expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
+  payment: { method: 'card', outcome: 'success' },
+};
+
+for (const operation of ['submit', 'submission', 'order']) {
+  for (const mismatch of ['source', 'order', 'submission']) {
+    if (operation === 'order' && mismatch === 'submission') continue;
+    test(`${operation} rejects inconsistent ${mismatch} before successful state publication`, async (context) => {
+      const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+      const id = '11111111-1111-4111-8111-111111111111';
+      const order = { source: mismatch === 'source' ? 'dummyjson' : 'local',
+        orderId: mismatch === 'order' ? 'wrong-order' : id };
+      const result = { status: 'successful', orderId: id, order,
+        submissionId: mismatch === 'submission' ? 'wrong-submission' : id };
+      const service = {
+        submitOrder: async () => result,
+        getSubmission: async () => result,
+        getOrder: async () => order,
+      };
+      const observed = [];
+      context.after(store.subscribe((value) => observed.push(value.payment.status)));
+      const request = operation === 'submit'
+        ? store.submitPayment(lifecyclePaymentInput, id, { service })
+        : operation === 'submission' ? store.checkPaymentSubmission(id, { service })
+          : store.loadCompletedOrder(id, { service });
+      await assert.rejects(request, (error) => error.code === 'INVALID_DATA');
+      assert.equal(observed.includes('successful'), false);
+      assert.equal(store.getState().payment.order, null);
+      if (operation === 'submit') assert.equal(store.getState().payment.status, 'unknown');
+    });
+  }
+}
+
+test('workflow admission is checked after processing publication immediately before transport', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  let current = true;
+  const service = { submitOrder: () => assert.fail('Retired view dispatched a POST') };
+  context.after(store.subscribe((value) => {
+    if (value.payment.status === 'processing') current = false;
+  }));
+  await assert.rejects(store.submitPayment(lifecyclePaymentInput,
+    '11111111-1111-4111-8111-111111111111', { service, canSubmit: () => current }),
+  (error) => error.code === 'PAYMENT_DISABLED');
+});
+
+test('optional confirmation lookup cannot replace its verified order with another order or failure', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  const id = '11111111-1111-4111-8111-111111111111';
+  let response;
+  const service = {
+    getOrder: async () => ({ source: 'local', orderId: 'verified-order', paymentMethod: 'cod' }),
+    getSubmission: async () => response,
+  };
+  await store.loadCompletedOrder('verified-order', { service });
+  const verified = store.getState();
+  for (const status of ['successful', 'failed']) {
+    response = { status, submissionId: id, orderId: status === 'successful' ? 'other-order' : null,
+      ...(status === 'successful' ? { order: { source: 'local', orderId: 'other-order' } } : {}) };
+    await assert.rejects(store.checkPaymentSubmission(id, { service, expectedOrderId: 'verified-order' }),
+      { code: 'INVALID_DATA' });
+    assert.equal(store.getState(), verified);
+  }
+});
+
+test('payment ownership is registered before reentrant processing publication', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  const pending = Promise.withResolvers();
+  const id = '11111111-1111-4111-8111-111111111111';
+  let calls = 0;
+  const service = { submitOrder: () => { calls += 1; return pending.promise; } };
+  let nested;
+  context.after(store.subscribe((snapshot) => {
+    if (snapshot.payment.status === 'processing') {
+      nested = store.submitPayment(lifecyclePaymentInput, id, { service });
+    }
+  }));
+  const request = store.submitPayment(lifecyclePaymentInput, id, { service });
+  assert.equal(nested, request);
+  const result = { submissionId: id, status: 'failed', orderId: null };
+  pending.resolve(result);
+  assert.equal(await request, result);
+  assert.equal(calls, 1);
+  assert.ok(Object.isFrozen(store.getState().payment));
+});
+
+test('payment reset during publication protects same-key replacement and its finalizer', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  const old = Promise.withResolvers();
+  const current = Promise.withResolvers();
+  const id = '11111111-1111-4111-8111-111111111111';
+  let calls = 0;
+  const replacementInput = { ...lifecyclePaymentInput, payment: { method: 'cod', outcome: 'success' } };
+  const service = {
+    submitOrder: (input) => { calls += 1; return input.payment.method === 'card' ? old.promise : current.promise; },
+  };
+  let replacement;
+  let replacing = false;
+  context.after(store.subscribe((snapshot) => {
+    if (snapshot.payment.status !== 'processing' || replacing) return;
+    replacing = true;
+    store.resetPayment();
+    replacement = store.submitPayment(replacementInput, id, { service });
+  }));
+  context.after(store.subscribe((snapshot) => assert.equal(snapshot, store.getState())));
+  const retired = store.submitPayment(lifecyclePaymentInput, id, { service });
+  const processing = store.getState();
+  const oldResult = { submissionId: id, status: 'successful', orderId: 'old-order',
+    order: { source: 'local', orderId: 'old-order' } };
+  old.resolve(oldResult);
+  assert.equal(await retired, oldResult);
+  assert.equal(store.getState(), processing);
+  assert.equal(store.submitPayment(replacementInput, id, { service }), replacement);
+  const currentResult = { submissionId: id, status: 'successful', orderId: 'current-order',
+    order: { source: 'local', orderId: 'current-order' } };
+  current.resolve(currentResult);
+  assert.equal(await replacement, currentResult);
+  assert.equal(store.getState().payment.orderId, 'current-order');
+  assert.equal(calls, 2);
+});
+
+test('payment transport starts before returning so immediate abort retains uncertainty semantics', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  const pending = Promise.withResolvers();
+  const controller = new AbortController();
+  const error = Object.assign(new Error('Transport aborted'), { uncertain: true, code: 'REQUEST_TIMEOUT' });
+  let started = false;
+  const service = {
+    submitOrder: (input, id, { signal }) => {
+      started = true;
+      assert.equal(store.getState().payment.status, 'processing');
+      signal.addEventListener('abort', () => pending.reject(error), { once: true });
+      return pending.promise;
+    },
+  };
+  const id = '11111111-1111-4111-8111-111111111111';
+  const request = store.submitPayment(lifecyclePaymentInput, id, {
+    service, signal: controller.signal,
+  });
+  assert.equal(started, true);
+  controller.abort();
+  await assert.rejects(request, (actual) => actual === error);
+  assert.equal(store.getState().payment.status, 'unknown');
+  assert.equal(store.getState().payment.submissionId, id);
+});
+
+for (const operation of ['submit', 'submit-error', 'submission', 'order', 'qr']) {
+  test(`payment reset retires ${operation} publication but preserves the caller outcome`, async (context) => {
+    const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+    const pending = Promise.withResolvers();
+    const id = '11111111-1111-4111-8111-111111111111';
+    let qrCalls = 0;
+    const service = {
+      submitOrder: () => pending.promise,
+      getSubmission: () => pending.promise,
+      getOrder: () => pending.promise,
+      getUpiQr: () => { qrCalls += 1; return qrCalls === 1 ? Promise.resolve('cached-qr') : pending.promise; },
+    };
+    await store.loadUpiQr({ service });
+    let request;
+    if (operation.startsWith('submit')) request = store.submitPayment(lifecyclePaymentInput, id, { service });
+    else if (operation === 'submission') request = store.checkPaymentSubmission(id, { service });
+    else if (operation === 'order') request = store.loadCompletedOrder(id, { service });
+    else request = store.loadUpiQr({ service });
+    const reset = store.resetPayment();
+    if (operation === 'submit-error') {
+      const error = Object.assign(new Error('Uncertain transport'), { uncertain: true, code: 'REQUEST_TIMEOUT' });
+      pending.reject(error);
+      await assert.rejects(request, (actual) => actual === error);
+    } else {
+      const result = operation === 'qr' ? 'retired-qr'
+        : { submissionId: id, status: 'successful', orderId: id, paymentMethod: 'cod',
+          source: 'local', order: { orderId: id, source: 'local' } };
+      pending.resolve(result);
+      assert.equal(await request, result);
+    }
+    assert.equal(store.getState(), reset);
+    assert.equal(reset.payment.upiQr, 'cached-qr');
+  });
+}
+
+test('payment projection ownership spans different operation keys without blocking shared QR data', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  const submission = Promise.withResolvers();
+  const recovery = Promise.withResolvers();
+  const order = Promise.withResolvers();
+  const qr = Promise.withResolvers();
+  const service = {
+    submitOrder: () => submission.promise,
+    getSubmission: () => recovery.promise,
+    getOrder: () => order.promise,
+    getUpiQr: () => qr.promise,
+  };
+  const firstId = '11111111-1111-4111-8111-111111111111';
+  const secondId = '22222222-2222-4222-8222-222222222222';
+  const orderId = '33333333-3333-4333-8333-333333333333';
+  const sending = store.submitPayment(lifecyclePaymentInput, firstId, { service });
+  const checking = store.checkPaymentSubmission(secondId, { service });
+  const loading = store.loadCompletedOrder(orderId, { service });
+  const loadingQr = store.loadUpiQr({ service });
+  const completed = { orderId, source: 'local', paymentMethod: 'cod' };
+  order.resolve(completed);
+  assert.equal(await loading, completed);
+  qr.resolve('current-qr');
+  assert.equal(await loadingQr, 'current-qr');
+  const current = store.getState();
+  const recovered = { submissionId: secondId, status: 'successful', orderId: 'older-order',
+    order: { source: 'local', orderId: 'older-order' } };
+  recovery.resolve(recovered);
+  assert.equal(await checking, recovered);
+  assert.equal(store.getState(), current);
+  const error = Object.assign(new Error('Response lost'), { uncertain: true, code: 'PAYMENT_UNAVAILABLE' });
+  submission.reject(error);
+  await assert.rejects(sending, (actual) => actual === error);
+  assert.equal(store.getState(), current);
+  assert.equal(current.payment.order, completed);
+  assert.equal(current.payment.upiQr, 'current-qr');
+});
+
+test('payment projection keeps the newer submission when an older distinct ID succeeds', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  const old = Promise.withResolvers();
+  const current = Promise.withResolvers();
+  const firstId = '11111111-1111-4111-8111-111111111111';
+  const secondId = '22222222-2222-4222-8222-222222222222';
+  const service = { submitOrder: (input, id) => (id === firstId ? old.promise : current.promise) };
+  const first = store.submitPayment(lifecyclePaymentInput, firstId, { service });
+  const second = store.submitPayment(lifecyclePaymentInput, secondId, { service });
+  const processing = store.getState();
+  const oldResult = { submissionId: firstId, status: 'successful', orderId: 'old-order',
+    order: { source: 'local', orderId: 'old-order' } };
+  old.resolve(oldResult);
+  assert.equal(await first, oldResult);
+  assert.equal(store.getState(), processing);
+  const result = { submissionId: secondId, status: 'successful', orderId: 'current-order',
+    order: { source: 'local', orderId: 'current-order' } };
+  current.resolve(result);
+  assert.equal(await second, result);
+  assert.equal(store.getState().payment.submissionId, secondId);
+  assert.equal(store.getState().payment.orderId, 'current-order');
 });
 
 test.skip('legacy payment recovery projection is superseded by current submissions', async (context) => {
@@ -729,6 +981,11 @@ test('Billing state shares address rules, preserves independent values and assoc
   assert.throws(() => store.setDeliveryAddressDetails({ city: 'IN-KA-BLR' }, 'billing'));
   assert.equal(store.getState().checkoutDetails.billingAddress, independent);
   const key = 'product-discovery.checkout-draft.v3.local';
+  const { checkoutDraft, checkoutDetails } = store.getState();
+  store.setSort('name-desc');
+  await store.loadUpiQr({ service: { getUpiQr: async () => 'cached-qr' } });
+  assert.equal(store.getState().checkoutDraft, checkoutDraft);
+  assert.equal(store.getState().checkoutDetails, checkoutDetails);
   assert.equal(store.associateOrderDraft('order_123'), true);
   assert.equal(store.getConfirmedContactDetails('order_123').fullName, 'Private Preview Person');
   assert.equal(store.getConfirmedContactDetails('other-order'), null);
@@ -739,6 +996,10 @@ test('Billing state shares address rules, preserves independent values and assoc
   assert.equal(JSON.parse(saved).checkoutId, 'order_123');
   store.setBillingSameAsDelivery(false);
   assert.equal(JSON.parse(draft.values.get(key)).expiresAt, JSON.parse(saved).expiresAt);
+  assert.equal(store.getConfirmedContactDetails('order_123'), null);
+  assert.equal(store.getConfirmedDeliveryDetails('order_123'), null);
+  assert.equal(JSON.parse(draft.values.get(key)).checkoutId, null);
+  assert.equal(store.associateOrderDraft('order_456'), true);
   const restored = await createStore(
     context,
     undefined,
@@ -752,17 +1013,88 @@ test('Billing state shares address rules, preserves independent values and assoc
   assert.deepEqual(restored.store.getState().checkoutDetails.billingAddress, independent);
   assert.equal(restored.store.getState().checkoutDetails.billingSameAsDelivery, false);
   assert.equal(restored.store.getState().checkoutDraft.expiresAt, JSON.parse(saved).expiresAt);
-  assert.equal(restored.store.getConfirmedDeliveryDetails('order_123').addressLine1, 'Delivery');
+  assert.equal(restored.store.getConfirmedDeliveryDetails('order_456').addressLine1, 'Delivery');
   assert.equal(
-    restored.store.getConfirmedContactDetails('order_123').fullName,
+    restored.store.getConfirmedContactDetails('order_456').fullName,
     'Private Preview Person',
   );
   assert.equal(restored.store.getConfirmedContactDetails('other-order'), null);
+  assert.equal(restored.store.getConfirmedContactDetails('order_123'), null);
   assert.equal(restored.store.getConfirmedDeliveryDetails('other-order'), null);
   assert.equal(restored.draft.calls.writes, 0);
   restored.store.clearCheckoutDetails();
   assert.equal(restored.store.getState().checkoutDetails.billingSameAsDelivery, true);
   assert.equal(restored.store.getState().checkoutDetails.billingAddress.addressLine1, '');
+});
+
+test('customer edits invalidate order ownership before publication, including failed writes and retry', async (context) => {
+  const { normalizeConfigurationDocuments } = await import('../scripts/forms/loader.js');
+  const { addressOptionProviders } = await import('../scripts/config/address-geography.js');
+  const { dialCountryOptions } = await import('../scripts/config/countries.js');
+  const addressRaw = JSON.parse(await readFile(new URL('./fixtures/forms-da-address.json', import.meta.url)));
+  const contactRaw = JSON.parse(await readFile(new URL('./fixtures/forms-da-contact.json', import.meta.url)));
+  const { store, draft } = await createStore(context, undefined, { count: 1, value: 'local' });
+  store.initializeCheckoutDraft();
+  store.initializeContactDetails(
+    normalizeConfigurationDocuments(contactRaw, undefined, 1, dialCountryOptions), Symbol('contact'),
+  );
+  const address = normalizeConfigurationDocuments(addressRaw, undefined, 1, addressOptionProviders);
+  store.initializeDeliveryAddressDetails(address, Symbol('delivery'));
+  store.initializeDeliveryAddressDetails(address, Symbol('billing'), 'billing');
+  store.setContactDetails({ firstName: 'Original', lastName: 'Example' });
+  const key = 'product-discovery.checkout-draft.v3.local';
+  const edits = [
+    () => store.setContactDetails({ firstName: 'Changed' }),
+    () => store.setDeliveryAddressDetails({ addressLine1: 'Changed delivery' }),
+    () => store.setDeliveryAddressDetails({ addressLine1: 'Changed billing' }, 'billing'),
+    () => store.setBillingSameAsDelivery(false),
+    () => store.clearCheckoutDetails(),
+  ];
+  for (const edit of edits) {
+    if (!store.getState().checkoutDraft.expiresAt) store.setContactDetails({ firstName: 'Again' });
+    assert.equal(store.associateOrderDraft('original-order'), true);
+    const before = store.getState();
+    const persisted = draft.values.get(key);
+    store.setContactDetails({ ...before.checkoutDetails.contact });
+    store.setDeliveryAddressDetails({ ...before.checkoutDetails.deliveryAddress });
+    store.setBillingSameAsDelivery(before.checkoutDetails.billingSameAsDelivery);
+    store.setSort('name-desc');
+    assert.notEqual(store.getConfirmedContactDetails('original-order'), null);
+    const observed = [];
+    const off = store.subscribe((value) => {
+      if (value.checkoutDetails === before.checkoutDetails) return;
+      observed.push([
+        store.getConfirmedContactDetails('original-order'),
+        store.getConfirmedDeliveryDetails('original-order'),
+      ]);
+    });
+    draft.setFailure('write');
+    edit();
+    off();
+    assert.ok(observed.length > 0);
+    assert.ok(observed.every(([contact, delivery]) => contact === null && delivery === null));
+    assert.equal(store.getConfirmedContactDetails('original-order'), null);
+    assert.equal(draft.values.get(key), persisted, 'failed writes must not persist new details under the old order');
+    draft.setFailure('');
+    store.retryCheckoutDraft();
+    if (draft.values.has(key)) assert.equal(JSON.parse(draft.values.get(key)).checkoutId, null);
+  }
+  store.setContactDetails({ firstName: 'Retry' });
+  assert.equal(store.associateOrderDraft('saved-order'), true);
+  draft.setFailure('write');
+  const observedAssociations = [];
+  const offAssociation = store.subscribe(() => {
+    observedAssociations.push(store.getConfirmedContactDetails('unsaved-order'));
+  });
+  assert.equal(store.associateOrderDraft('unsaved-order'), false);
+  offAssociation();
+  assert.ok(observedAssociations.length > 1);
+  assert.ok(observedAssociations.every((value) => value === null));
+  assert.equal(store.getConfirmedContactDetails('unsaved-order'), null);
+  assert.notEqual(store.getConfirmedContactDetails('saved-order'), null);
+  assert.equal(JSON.parse(draft.values.get(key)).checkoutId, 'saved-order');
+  draft.setFailure('');
+  assert.equal(store.associateOrderDraft('unsaved-order'), true);
 });
 
 test('Address and Contact preserve siblings, ownership and atomic geographic transitions', async (context) => {
@@ -1461,6 +1793,63 @@ test('completed order subtracts only purchased quantities once and preserves wis
   }
 });
 
+test('workflow retains successful recovery through real cart-write and journal-finalization failures', async (context) => {
+  const journal = new Map();
+  let finalizationDenied = false;
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { sessionStorage: {
+    getItem: (key) => journal.get(key) ?? null,
+    setItem: (key, value) => {
+      if (finalizationDenied && JSON.parse(value).orders.repair_order?.completed) throw new Error('Denied');
+      journal.set(key, value);
+    },
+  } } });
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else delete globalThis.window;
+  });
+  const { store, commerce } = await createStore(context, undefined, { count: 1, value: 'local' });
+  await store.initialize();
+  store.addToCart('P001', 3);
+  const markers = new Map();
+  const markerKey = 'product-discovery.payment-submission.v1.local';
+  const recovery = createPaymentRecoveryService({ source: 'local', getStorage: () => ({
+    getItem: (key) => markers.get(key) ?? null,
+    setItem: (key, value) => markers.set(key, value),
+    removeItem: (key) => markers.delete(key),
+  }) });
+  const id = '11111111-1111-4111-8111-111111111111';
+  recovery.remember(id);
+  const order = { orderId: 'repair_order', source: 'local', lines: [{ productId: 'P001', quantity: 1 }] };
+  const workflow = createPaymentWorkflow({
+    source: 'local', recovery,
+    createSubmissionId: () => assert.fail('Must recover'),
+    submitPayment: () => assert.fail('Completed order must not be paid again'),
+    checkPaymentSubmission: async () => ({ submissionId: id, status: 'successful', orderId: order.orderId, order }),
+    clearPurchasedCartOnce: store.clearPurchasedCartOnce,
+  });
+  const owner = { isCurrent: () => true, authorizeSubmission: () => assert.fail('Must recover') };
+  commerce.setFailure('setItem');
+  const failedWrite = await workflow.recoverOrSubmitPayment({ method: 'cod', outcome: 'success' }, owner);
+  assert.equal(failedWrite.kind, 'successful');
+  assert.equal(failedWrite.cart, 'pending');
+  assert.equal(store.getState().cart[0].quantity, 3);
+  assert.equal(markers.get(markerKey), id);
+  commerce.setFailure('');
+  finalizationDenied = true;
+  const failedJournal = await workflow.recoverOrSubmitPayment({ method: 'cod', outcome: 'success' }, owner);
+  assert.equal(failedJournal.kind, 'successful');
+  assert.equal(failedJournal.cart, 'pending');
+  assert.equal(store.getState().cart[0].quantity, 2);
+  assert.equal(markers.get(markerKey), id);
+  finalizationDenied = false;
+  const completed = await workflow.recoverOrSubmitPayment({ method: 'cod', outcome: 'success' }, owner);
+  assert.equal(completed.cart, 'reconciled');
+  assert.equal(markers.has(markerKey), false);
+  store.addToCart('P001', 1);
+  await workflow.reconcileCompletedOrder(order, () => true);
+  assert.equal(store.getState().cart[0].quantity, 3);
+});
 test('coupon minimum revalidates quantities and variants and removes an ineligible application', async (context) => {
   const products = JSON.parse(await readFile(new URL('../data/products.json', import.meta.url), 'utf8'));
   const product = { ...products[0], stock: 4 };

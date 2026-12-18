@@ -98,6 +98,49 @@ test('COD uses the same order contract and validates its unpaid acceptance respo
   assert.equal(JSON.parse(serviceFixture.calls[0].body).payment.method, 'cod');
 });
 
+test('coupon boundaries are preserved in submissions, recovery and order retrieval', async () => {
+  for (const couponCode of [null, 'A', 'SAVE_10-OFF', ...[40, 41, 64].map((length) => 'A'.repeat(length))]) {
+    const snapshot = { ...order(), couponCode };
+    const serviceFixture = fixture((url) => new URL(url).pathname === `/v1/orders/${orderId}`
+      ? response(snapshot) : response({ ...result(), order: snapshot }));
+    const accepted = await serviceFixture.service.submitOrder({ ...input(), couponCode }, submissionId);
+    assert.equal(JSON.parse(serviceFixture.calls[0].body).couponCode, couponCode);
+    assert.equal(accepted.order.couponCode, couponCode);
+    assert.equal((await serviceFixture.service.getSubmission(submissionId)).order.couponCode, couponCode);
+    assert.equal((await serviceFixture.service.getOrder(orderId)).couponCode, couponCode);
+  }
+});
+
+test('malformed coupon inputs are rejected before sending a payment request', async () => {
+  const serviceFixture = fixture();
+  for (const couponCode of [
+    'A'.repeat(65), '', 'tech10', ' TECH10 ', 'TECH 10', 'TECH10!', 10, {}, [], undefined,
+  ]) {
+    await assert.rejects(
+      serviceFixture.service.submitOrder({ ...input(), couponCode }, submissionId),
+      { code: 'INVALID_DATA', uncertain: false },
+    );
+  }
+  assert.equal(serviceFixture.calls.length, 0);
+});
+
+test('malformed completed-order coupons retain submission and lookup error semantics', async () => {
+  for (const couponCode of ['A'.repeat(65), '', 'tech10', ' TECH10 ', 10, {}, [], undefined]) {
+    const snapshot = { ...order(), couponCode };
+    const serviceFixture = fixture((url) => new URL(url).pathname === `/v1/orders/${orderId}`
+      ? response(snapshot) : response({ ...result(), order: snapshot }));
+    await assert.rejects(serviceFixture.service.submitOrder(input(), submissionId), {
+      code: 'INVALID_DATA', uncertain: true,
+    });
+    await assert.rejects(serviceFixture.service.getSubmission(submissionId), {
+      code: 'INVALID_DATA', uncertain: false,
+    });
+    await assert.rejects(serviceFixture.service.getOrder(orderId), {
+      code: 'INVALID_DATA', uncertain: false,
+    });
+  }
+});
+
 test('variant submissions and immutable order metadata retain distinct configurations', async () => {
   const variantId = 'p001-ram-16gb';
   const snapshot = order();
@@ -182,6 +225,16 @@ test('QR response is validated through the unauthenticated local route', async (
   assert.equal(await serviceFixture.service.getUpiQr(), imageDataUrl);
   assert.equal(new URL(serviceFixture.calls[0].url).pathname, '/v1/upi/qr');
   assert.equal(serviceFixture.calls[0].headers.Authorization, undefined);
+});
+
+test('QR data URL size accepts 44000 characters and rejects 44001 without relaxing PNG validation', async () => {
+  const prefix = 'data:image/png;base64,iVBORw0KGgo';
+  const accepted = fixture(() => response({ imageDataUrl: prefix.padEnd(44000, 'A') }));
+  assert.equal((await accepted.service.getUpiQr()).length, 44000);
+  const oversized = fixture(() => response({ imageDataUrl: prefix.padEnd(44001, 'A') }));
+  await assert.rejects(oversized.service.getUpiQr(), { code: 'INVALID_DATA' });
+  const invalid = fixture(() => response({ imageDataUrl: 'data:image/png;base64,invalid' }));
+  await assert.rejects(invalid.service.getUpiQr(), { code: 'INVALID_DATA' });
 });
 
 test('default profiles route every payment endpoint by exact origin and cannot be mutated', async () => {

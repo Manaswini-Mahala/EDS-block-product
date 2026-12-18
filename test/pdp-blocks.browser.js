@@ -179,7 +179,7 @@ async function setup(options = {}) {
     disconnect() { control.disconnects += 1; super.disconnect(); }
   };
   const store = await import('../scripts/state/app-state.js');
-  const owner = await import('../scripts/utils/product-discovery-context.js');
+  const owner = await import('../scripts/controllers/product-discovery-context.js');
   control.setHomepageCurrency = (currency) => {
     control.currency = currency;
     owner.getDiscoveryPricing().refresh();
@@ -2287,8 +2287,9 @@ async function run() {
         === 'Supplied delivery <img src=x>|Supplied warranty|Supplied return policy');
       assert(!policies.hidden && !policies.querySelector('img'));
       const notice = fixture.actions.querySelector('.product-actions-policy-notice');
-      assert(!notice.hidden && notice.textContent.includes('Demonstration provider'));
-      assert(notice.textContent.includes('not a verified store promise'));
+      assert(!notice.hidden && notice.dataset.productDisclosure === 'demonstration');
+      assert(notice.textContent === 'Demonstration configurations and supplementary details are not manufacturer-verified. '
+        + 'Confirm specifications and policies with the seller.');
       fixture.store.addToCart(id, 1);
       fixture.store.setWishlistSelected(id, true);
       fixture.store.setCurrency('GBP');
@@ -2412,12 +2413,12 @@ async function run() {
       controls.add.click();
       controls.wishlist.click();
       assert(fixture.storage.values.get(otherKey) === before);
-      assert(fixture.storage.writes.every(([key]) => key === `product-discovery.commerce.v2.${source}`));
-      const payload = JSON.parse(fixture.storage.values.get(`product-discovery.commerce.v2.${source}`));
+      assert(fixture.storage.writes.every(([key]) => key === `product-discovery.commerce.v3.${source}`));
+      const payload = JSON.parse(fixture.storage.values.get(`product-discovery.commerce.v3.${source}`));
       assert(payload.cart[0].productId === '1' && payload.cart[0].quantity === 2);
       assert(payload.wishlistIds.length === 0);
       assert(Object.keys(payload.cart[0]).join(',') === 'productId,quantity,referenceUnitPriceMinor');
-      assert(payload.version === 2 && payload.savedForLaterIds.length === 0);
+      assert(payload.version === 3 && payload.savedForLater.length === 0);
     });
 
     for (const [route, status] of [
@@ -2591,7 +2592,7 @@ async function run() {
     assert(controls.wishlist.textContent === 'Add to wishlist');
     for (const button of [controls.add, controls.wishlist]) {
       const style = win.getComputedStyle(button);
-      assert(style.fontSize === '14px' && style.fontWeight === '600');
+      assert(style.fontSize === '14px' && style.fontWeight === '500');
       assert(style.paddingTop === '8px' && style.paddingRight === '16px');
       assert(style.borderTopWidth === '1px' && style.borderRadius === '6px');
       assert(style.gap === '8px' && button.getBoundingClientRect().height >= 48);

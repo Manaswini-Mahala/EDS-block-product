@@ -9,7 +9,8 @@ import { normalizeLocalCatalogue, normalizeDummyJSONCatalogue } from '../scripts
 import { selectAvailability, selectProducts } from '../scripts/selectors/product-selectors.js';
 import { selectAddCapacity } from '../scripts/selectors/cart-selectors.js';
 import { buildCartUrl, buildProductUrl } from '../scripts/utils/product-navigation.js';
-import { discoveryDesktopMedia } from '../scripts/config/product-discovery.js';
+import productDiscoveryConfig, { discoveryDesktopMedia } from '../scripts/config/product-discovery.js';
+import * as productConstants from '../scripts/constants/product-constants.js';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -233,12 +234,13 @@ async function fixture({
     },
   };
   const dependencies = {
+    '../../scripts/constants/product-constants.js': productConstants,
     '../../scripts/state/app-state.js': state,
     '../../scripts/selectors/cart-selectors.js': { selectAddCapacity },
     '../../scripts/selectors/product-selectors.js': { selectAvailability, selectProducts },
-    '../../scripts/utils/product-discovery-context.js': discovery,
+    '../../scripts/controllers/product-discovery-context.js': discovery,
     '../../scripts/utils/product-navigation.js': { buildCartUrl, buildProductUrl },
-    '../../scripts/config/product-discovery.js': { discoveryDesktopMedia },
+    '../../scripts/config/product-discovery.js': { default: productDiscoveryConfig, discoveryDesktopMedia },
   };
   const context = createContext({
     document,
@@ -364,6 +366,19 @@ const activeObserver = (setup, block = setup.block) => setup.observers.find((obs
       const setup = await fixture({ source, width });
       const progressive = width <= 1064;
       assert.equal(cards(setup.block).length, progressive ? 8 : 6);
+      if (!progressive) {
+        const sort = setup.block.querySelector('select');
+        assert.equal(sort.value, 'price-asc');
+        assert.deepEqual([...sort.querySelectorAll('option')].map((option) => [
+          option.value, option.textContent,
+        ]), [
+          ['price-asc', 'Price: low to high'],
+          ['price-desc', 'Price: high to low'],
+          ['name-asc', 'Name: A to Z'],
+          ['name-desc', 'Name: Z to A'],
+          ['rating-desc', 'Highest rated'],
+        ]);
+      }
       assert.equal(setup.block.querySelector('.product-listing-pagination').hidden, progressive);
       assert.equal(Boolean(activeObserver(setup)), progressive);
       setup.dispose();

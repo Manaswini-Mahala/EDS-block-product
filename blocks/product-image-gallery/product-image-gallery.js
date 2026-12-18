@@ -1,4 +1,5 @@
 import { productDetailMessage, watchProductDetail } from '../../scripts/utils/product-detail-block.js';
+import { PRODUCT_IMAGE_UNAVAILABLE_TEXT } from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -121,7 +122,7 @@ export default function decorate(block) {
       message.hidden = true;
     }, { signal });
     image.addEventListener('error', () => {
-      message.textContent = 'Image unavailable';
+      message.textContent = PRODUCT_IMAGE_UNAVAILABLE_TEXT;
     }, { signal });
     viewerStage.replaceChildren(image, message);
     returnFocus = expand;
@@ -138,7 +139,7 @@ export default function decorate(block) {
     const loaded = mainImage.naturalWidth > 0;
     mainImage.hidden = !loaded;
     fallback.hidden = loaded;
-    if (!loaded) fallback.textContent = 'Image unavailable';
+    if (!loaded) fallback.textContent = PRODUCT_IMAGE_UNAVAILABLE_TEXT;
     expand.disabled = !loaded;
     content.setAttribute('aria-busy', 'false');
   }
@@ -199,7 +200,7 @@ export default function decorate(block) {
     content.setAttribute('aria-busy', 'false');
     if (!images.length) {
       const emptyStage = element('div', 'product-image-gallery-stage');
-      emptyStage.append(element('p', 'product-image-gallery-placeholder', 'Image unavailable'));
+      emptyStage.append(element('p', 'product-image-gallery-placeholder', PRODUCT_IMAGE_UNAVAILABLE_TEXT));
       content.append(emptyStage);
       return;
     }

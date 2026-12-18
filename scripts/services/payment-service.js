@@ -1,5 +1,9 @@
+import { isCouponCode } from '../config/coupons.js';
 import { resolvePaymentConfig } from '../config/payment.js';
 import { cartIdentity } from '../selectors/cart-selectors.js';
+import {
+  PAYMENT_UUID_V4_PATTERN as uuid, MAX_UPI_QR_DATA_URL_LENGTH,
+} from '../constants/payment-constants.js';
 
 /* eslint-disable no-await-in-loop */
 
@@ -9,7 +13,6 @@ import { cartIdentity } from '../selectors/cart-selectors.js';
 /** @typedef {{method?: 'GET'|'POST', body?: unknown, submissionId?: string,
  * signal?: AbortSignal}} SendOptions */
 
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 /** @param {unknown} value */
 const source = (value) => value === 'local' || value === 'dummyjson';
 /** @param {unknown} value */
@@ -65,8 +68,7 @@ function validOrder(value) {
     || !Array.isArray(value.lines) || !value.lines.length
     || !validTotals(value.canonicalTotals) || !validTotals(value.displayedTotals)
     || !['standard', 'express', 'same-day'].includes(value.shippingMethodId)
-    || (value.couponCode !== null && (typeof value.couponCode !== 'string'
-      || !/^[A-Z0-9_-]{1,40}$/.test(value.couponCode)))
+    || (value.couponCode !== null && !isCouponCode(value.couponCode))
     || !['card', 'upi', 'cod'].includes(value.paymentMethod)
     || value.outcome !== (value.paymentMethod === 'cod' ? 'accepted' : 'simulated')) return false;
   return value.lines.every((line) => exact(line, ['productId', 'name', 'image', 'quantity', 'unitPrice', 'lineTotal',
@@ -103,8 +105,8 @@ function validateInput(input, submissionId) {
     || !exact(input, ['source', 'items', 'shippingMethodId', 'couponCode', 'expectedMoney', 'payment'])
     || !source(input.source) || !Array.isArray(input.items) || !input.items.length
     || !['standard', 'express', 'same-day'].includes(input.shippingMethodId)
-    || (input.couponCode !== null && (typeof input.couponCode !== 'string'
-      || !/^[A-Z0-9_-]{1,40}$/.test(input.couponCode))) || !validMoney(input.expectedMoney)) {
+    || (input.couponCode !== null && !isCouponCode(input.couponCode))
+    || !validMoney(input.expectedMoney)) {
     throw new PaymentServiceError('INVALID_DATA');
   }
   const validItems = input.items.every((item) => exact(item, ['productId', 'quantity',
@@ -269,7 +271,7 @@ export default function createPaymentService({
   async function getUpiQr(options = {}) {
     const result = await send('/v1/upi/qr', options.signal ? { signal: options.signal } : {});
     if (!exact(result, ['imageDataUrl']) || typeof result.imageDataUrl !== 'string'
-      || result.imageDataUrl.length > 44000
+      || result.imageDataUrl.length > MAX_UPI_QR_DATA_URL_LENGTH
       || !/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(result.imageDataUrl)) {
       throw new PaymentServiceError('INVALID_DATA');
     }

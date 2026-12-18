@@ -92,25 +92,68 @@ Never claim a check passed if it was not run.
 - Authoring-library registration and runtime decoration are separate concerns. Verify
   the project's authoring system before adding metadata or library entries.
 
-## Implementation And Integration
+## Responsibility Boundaries And Reuse
 
-- Follow the repository's language, module, utility, and style conventions. Keep
-  block-specific rendering local, with small helpers where they reduce complexity.
+- Use MVC-inspired boundaries where useful: views render and collect input; models
+  and pure selectors express data/rules; services own external I/O; existing contexts
+  or controllers coordinate workflows. These are responsibilities, not mandatory files.
+  Do not add a controller, global state, or domain infrastructure to a simple block.
+- Reuse existing components, services, selectors, and cohesive utilities before adding
+  logic. Extract shared behavior when a real caller or responsibility justifies it,
+  not to create forwarding wrappers, generic base classes, or a framework.
+- Keep dependencies directed toward reusable contracts and lower-level functions.
+  Services and domain rules must not import consuming blocks. Pure selectors must
+  not fetch, persist, or mutate shared state. Respect repository import boundaries.
+- Coordinate independent components through established APIs/events rather than
+  reaching into another block's DOM. Keep local UI state local; shared ownership and
+  any cross-component layout coordinator must be explicit.
+- Follow existing language and style conventions. Use meaningful domain names, small
+  readable functions, and comments only for non-obvious intent. Document public and
+  authoring contracts once; do not repeat implementations or maintain historical logs.
+
+## Configuration And External Integration
+
+- Reuse canonical constants and configuration before defining values. Put meaningful
+  shared fixed values and substantial fictional demonstration data in small domain
+  constants modules; keep configurable behavior in configuration and authored content
+  in DA.live. Keep simple implementation-specific literals local where clearer.
+  Preserve nested immutability; avoid unnecessary constants files or abstractions.
+  Never put actual credentials or sensitive customer data in frontend constants.
+- Make genuinely variable content, presentation choices, and supported behavior
+  configurable through validated authoring/configuration. Derive values from data
+  when appropriate; retain ordinary presentation constants locally. Do not turn
+  every literal into configuration or accept executable expressions.
+- Put provider-specific URLs, payload mapping, and response validation behind an
+  adapter/service. Components consume the application's validated contract, not raw
+  provider fields. Preserve optional-data semantics and reject invalid required data.
+- Inject replaceable I/O, clocks, or lifecycle dependencies where tests or actual
+  integration choices need them. Prefer function/factory parameters; no dependency
+  injection container or abstraction for every helper.
 - Prefer `createElement`, `textContent`, and moving existing nodes. Never inject
   untrusted HTML through string interpolation; validate remote content and URLs.
-- Inspect existing services, state, selectors, utilities, data models, and relevant
-  block behavior only as needed. Reuse appropriate stable APIs; do not duplicate
-  business logic or invent a particular shared architecture.
-- Coordinate through established APIs/events rather than mutating another block's
-  DOM. Respect repository cross-block import boundaries. Keep purely local UI state local.
-- Do not create shared abstractions prematurely or change shared contracts merely
-  for convenience. If a genuine requirement demands it, explain affected consumers,
-  obtain necessary scope approval, and include regression tests for existing blocks.
+- Preserve existing validation, persistence, security, and recovery contracts.
+  Explain affected consumers and obtain scope approval before changing shared APIs.
 - Avoid dependencies, frameworks, globals, and core-loader changes unless justified
   and approved. Never expose credentials in browser code.
 - Where applicable, handle loading, success, empty, and error states independently;
   preserve useful content on failure, catch async failures, and provide recovery
-  appropriate to the feature. Static blocks need not fetch data or manufacture states.
+  appropriate to the feature. Do not silently substitute stale or fabricated data.
+  Static blocks need not fetch data or manufacture states.
+
+## Asynchronous Ownership And Performance
+
+- Associate async work with its originating instance/activation. After awaits, check
+  ownership before publishing, rendering, focusing, navigating, or starting more work.
+  Retired completions and finalizers must not overwrite newer state or request handles.
+- Dispose subscriptions, observers, timers, listeners, and temporary waiters when their
+  owner retires. Cancelled waits must settle safely. A consumer disconnect must not
+  cancel shared work still required by others; coalesce equivalent active requests.
+- Use bounded requests, validated response sizes, and explicit retry/freshness policies
+  appropriate to the integration. Bound retained caches and rendered collections when
+  data can grow; distinguish visible pagination from bounded acquisition/computation.
+- Reuse reference guards or indexes where they remove demonstrated repeated work.
+  Measure representative workloads before adding workers, virtualization, or caching
+  infrastructure. Report observed performance separately from architectural readiness.
 
 ## Responsive Design And Accessibility
 
@@ -140,8 +183,13 @@ Never claim a check passed if it was not run.
   missing/broken media, failure/recovery, safe DOM handling, and interactions as applicable.
 - Cover integration through real existing APIs, multiple instances, repeated decoration,
   and cleanup where relevant. Mock external boundaries rather than duplicating business logic.
+- Type changed shared boundaries with existing JSDoc/contracts and strict checkers.
+  Inspect transitive coverage before expanding it; do not weaken compiler settings,
+  add broad casts, or suppress errors to make a check pass.
 - Run affected tests and relevant existing regressions, especially for shared changes.
-  Run targeted ESLint and Stylelint when configured, using repository-supported commands.
+  Run applicable strict checks and targeted ESLint/Stylelint using repository commands.
+  Escalate to full suites only when requested or justified by impact. Documentation-only
+  changes need no runtime checks unless documentation validation is configured.
 - Verify actual rendered authoring in the local EDS environment when available; a
   synthetic fixture alone does not prove published authoring or asset delivery works.
 - Check desktop/tablet/mobile layouts, overflow, keyboard/focus behavior, accessible

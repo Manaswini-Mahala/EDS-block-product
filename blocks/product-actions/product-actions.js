@@ -1,5 +1,6 @@
 import { addToCart, setWishlistSelected } from '../../scripts/state/app-state.js';
-import { selectProductCartQuantity } from '../../scripts/selectors/cart-selectors.js';
+import { UNKNOWN_STOCK_MESSAGE } from '../../scripts/constants/product-constants.js';
+import { selectAddCapacity, selectProductCartQuantity } from '../../scripts/selectors/cart-selectors.js';
 import {
   hasProductDemonstration, productDemonstrationDisclosure, productDetailMessage, watchProductDetail,
 } from '../../scripts/utils/product-detail-block.js';
@@ -137,7 +138,7 @@ export default function decorate(block) {
     if (!product) return '';
     if (product.availability === false || product.stock === 0) return 'Out of stock.';
     if (remaining === 0) return 'No more can be added to your cart.';
-    if (product.stock === undefined) return 'Stock quantity not provided.';
+    if (product.stock === undefined) return UNKNOWN_STOCK_MESSAGE;
     return `${remaining} more available to add.`;
   }
 
@@ -151,11 +152,7 @@ export default function decorate(block) {
     const option = group?.options.find((value) => value.id === variantId);
     variantNotice.textContent = option ? `Selected ${group.label}: ${option.label}` : '';
     variantNotice.hidden = !option;
-    remaining = !product || product.availability === false ? 0
-      : Math.max(0, Math.min(
-        product.stock ?? Number.MAX_SAFE_INTEGER,
-        Number.MAX_SAFE_INTEGER,
-      ) - inCart);
+    remaining = product ? selectAddCapacity(snapshot.appState, product) : 0;
     quantity.disabled = !ready || remaining === 0;
     input.max = String(Math.max(1, remaining));
     const invalid = quantityError();
