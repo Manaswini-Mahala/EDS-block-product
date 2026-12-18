@@ -334,9 +334,24 @@ These are extension requirements, not implemented capabilities or a performance 
   result contracts in the existing service/order models and use guard-backed narrowing
   at untrusted boundaries. Preserve the backend-pinned modules' operational behavior;
   JSDoc imports must not become runtime dependencies.
-- Application-wide strict implementation coverage is a separate planned improvement
-  after Phase 3. Inventory uncovered modules and expand dependency closures in small
-  batches; do not imply that the current scoped check covers the whole application.
+- Keep shared domain/API declarations in the currency, product, commerce, order and
+  API models, without transitive DOM, form or application-state dependencies.
+  Checkout/UI lifecycle contracts belong in checkout, product-discovery and payment.
+  Reuse narrow selector capabilities and coupon eligibility; fingerprint ownership
+  remains frontend-specific. Backend contract fixtures are not implementation coverage.
+  Validate real producers against frontend validators and distinguish candidate
+  contract revisions from the immutable deployed runtime pin.
+- Run `npm run typecheck` for the existing strict profiles and coverage safeguards.
+  The [checker](../../../test/typecheck.mjs) discovers owned runtime modules under
+  `blocks/`, `scripts/` and `components/`, including new files, and rejects lost
+  baseline implementation coverage, declaration shadows, production suppressions
+  and weakened options. Add reviewed paths to the [baseline](../../../test/typecheck-baseline.json)
+  when expanding passing coverage; do not regenerate it to hide losses.
+- `npm run typecheck:assess` separately assesses every owned implementation using
+  unchanged compiler options. It currently fails and is not part of passing CI.
+  Report scoped coverage separately from assessment participation; expand coverage
+  incrementally rather than suppressing diagnostics. Only vendored EDS may receive
+  an explicitly scoped vendor declaration boundary; never shield owned JavaScript.
 - Use scoped lint and whitespace checks; run complete native/lint/type gates when
   requested or justified by impact, not automatically for every edit. Browser/manual
   checks need appropriate scope and distinguish fixtures, local EDS and published assets.

@@ -7,8 +7,8 @@ import {
 
 /* eslint-disable no-await-in-loop */
 
-/** @typedef {import('../models/payment').PaymentSubmissionInput} PaymentSubmissionInput */
-/** @typedef {import('../models/payment').PaymentSubmissionResult} PaymentSubmissionResult */
+/** @typedef {import('../models/api').PaymentSubmissionInput} PaymentSubmissionInput */
+/** @typedef {import('../models/api').PaymentSubmissionResult} PaymentSubmissionResult */
 /** @typedef {import('../models/payment').PaymentRequestOptions} PaymentRequestOptions */
 /** @typedef {{method?: 'GET'|'POST', body?: unknown, submissionId?: string,
  * signal?: AbortSignal}} SendOptions */

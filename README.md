@@ -88,7 +88,9 @@ The browser preview may use `node test/order-summary-preview.mjs 4191 --producti
 
 - Frontend native suite: `node --experimental-vm-modules --test test/*.test.mjs`
 - Product-discovery strict types: `npm run typecheck:product-discovery`
-- Forms strict types: `npm run typecheck:forms` if the script is present
+- Forms strict types: `npm run typecheck:forms`
+- All existing strict profiles and coverage safeguards: `npm run typecheck`
+- Full-application migration assessment: `npm run typecheck:assess` (currently fails)
 - JavaScript lint: `npm run lint:js`
 - CSS lint: `npm run lint:css`
 
@@ -101,10 +103,57 @@ live in the existing [service](scripts/models/services.d.ts) and
 [order](scripts/models/order.d.ts) models. JSDoc references add no runtime dependencies
 or build step. Backend-pinned financial implementations retain their operational behavior.
 
-Application-wide strict implementation coverage is a separate planned improvement
-after Phase 3: inventory uncovered modules, expand through dependency closures in
-small batches, and verify resolved implementations without weakening existing checks.
-The current scoped checker does not claim full application coverage.
+Portable domain contracts live in the [currency](scripts/models/currency.d.ts),
+[product](scripts/models/product.d.ts), [commerce](scripts/models/commerce.d.ts) and
+[order](scripts/models/order.d.ts) models. The [API model](scripts/models/api.d.ts)
+owns payment submission requests/results, API errors and QR responses. Successful
+submissions require a completed order; other statuses forbid one. Completed lines
+require an image value and paired variant label/SKU metadata, including default variants.
+[Checkout](scripts/models/checkout.d.ts), [Product Discovery](scripts/models/product-discovery.d.ts)
+and [Payment](scripts/models/payment.d.ts) retain frontend forms, state and lifecycle
+contracts. Portable models must not transitively import those frontend models or DOM types.
+Coupon eligibility excludes frontend fingerprint ownership; shared selectors accept
+only merchandise, pricing and persistence capabilities they actually read.
+
+The sibling backend's `npm run typecheck:contracts` checks these same candidate
+declarations with Node 24 types and no DOM library. It is a contract-fixture gate,
+not backend implementation coverage. Active producer JSDoc references these contracts;
+producer/validator regression tests separately exercise backend results through the
+frontend payment client. The immutable deployed runtime pin is unchanged. For independent
+CI, explicitly check out the intended frontend contract revision alongside the backend;
+do not silently use `main` or assume the older runtime pin contains these declarations.
+Future API changes need producer/consumer tests against both candidate and pinned
+consumers; matching declarations alone do not prove deployed wire compatibility.
+The full assessment currently reports 1,462 diagnostics (1,359 owned, 103 vendored),
+one more than before this contract split. The stronger successful-payment result
+exposes an existing null-only inference for App State's initial payment order ID in
+[Order Context](scripts/controllers/order-context.js#L623). Explicit snapshot typing
+is deferred; no runtime guard or state behavior was changed to hide that diagnostic.
+
+The [development checker](test/typecheck.mjs) discovers runtime JavaScript recursively
+under `blocks/`, `scripts/` and future `components/`, including untracked local files.
+Only vendored `scripts/aem.js` is excluded from the runtime inventory. The passing
+aggregate checks all three unchanged configurations sequentially, reports actual
+transitive coverage and uncovered files, and protects the implementation identities
+in the [coverage baseline](test/typecheck-baseline.json). It rejects declaration
+shadowing, production compiler suppressions and weakened checking options. Negative
+contract-test assertions and legitimate model declarations remain allowed.
+
+Coverage means enrollment in the existing scoped strict profiles, not participation
+in the full assessment or simply having no diagnostics. New uncovered files are
+reported, not automatically enrolled or rejected. When deliberately expanding passing
+coverage, add the reviewed implementation paths to the baseline; never regenerate it
+to conceal losses. `npm run typecheck:assess` uses the existing compiler options in
+memory to check every discovered implementation and reports diagnostics by file,
+layer and code, with vendor diagnostics separate. It exits nonzero while errors
+remain and is intentionally excluded from the passing aggregate and CI. Neither
+command emits files, changes application behavior or adds a build step.
+
+Application-wide remediation remains incremental. Do not mask owned implementations
+with declarations. Any future vendor typing boundary must describe only the exact
+vendored EDS API accurately. Backend TypeScript/Node 24 development tooling and its
+environment boundary remain separately scoped; no backend tooling or pin changes
+are introduced here.
 
 ### Retained legacy payment test skips
 

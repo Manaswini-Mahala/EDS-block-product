@@ -61,9 +61,9 @@ export function selectAddCapacity(snapshot, product) {
     : Math.max(0, (product.stock ?? Number.MAX_SAFE_INTEGER) - quantity);
 }
 
-/** @param {Pick<import('../models/product-discovery').ProductDiscoveryState,
- * 'products' | 'cart' | 'savedForLater' | 'catalogueRefresh'>} snapshot
- * @param {import('../models/currency').ProductPricingSnapshot | null | undefined} pricing */
+/** @template {import('../models/currency').CartPricingInput | null | undefined} Pricing
+ * @param {import('../models/commerce').CartSelectionInput} snapshot
+ * @param {Pricing} pricing */
 export function selectCart(snapshot, pricing) {
   const products = new Map(snapshot.products.map((product) => [product.id, product]));
   const productQuantities = new Map(snapshot.products.map((product) => [

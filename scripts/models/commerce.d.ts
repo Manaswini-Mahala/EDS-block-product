@@ -1,3 +1,5 @@
+import type { Product, ProductSource } from './product';
+
 export interface CartEntry {
   readonly productId: string;
   readonly variantId?: string;
@@ -18,5 +20,16 @@ export interface CommerceState {
 
 export interface PersistedCommerce extends CommerceState {
   readonly version: 3;
-  readonly source: 'local' | 'dummyjson';
+  readonly source: ProductSource;
+}
+
+export type CartItem = Pick<CartEntry, 'productId' | 'variantId' | 'quantity'>;
+export interface MerchandiseInput {
+  readonly products: readonly Product[];
+  readonly cart: readonly CartItem[];
+}
+export interface CartSelectionInput extends MerchandiseInput {
+  readonly cart: readonly CartEntry[];
+  readonly savedForLater: readonly SavedForLaterEntry[];
+  readonly catalogueRefresh?: { readonly status: string };
 }

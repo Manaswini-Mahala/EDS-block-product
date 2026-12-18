@@ -13,7 +13,7 @@ import { resolveProductVariant } from '../selectors/product-variant-selectors.js
  * () => import('../models/product-discovery').ProductSourceSelection | null,
  * resolveProductSourceSelection:
  * () => import('../models/product-discovery').ProductSourceSelection | null }} options.store
- * @param {import('../models/services').ProductPricingServiceContract} options.pricing
+ * @param {import('../models/product-discovery').ProductPricingServiceContract} options.pricing
  * @param {() => import('../config/product-source').ProductSourceMetadata} options.readSource
  * @param {unknown} [options.url]
  * @returns {import('../models/product-detail').ProductDetailContext}

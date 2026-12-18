@@ -2,9 +2,10 @@ import productDiscoveryConfig from '../scripts/config/product-discovery.js';
 import currencyConfig, { supportedCurrencies } from '../scripts/config/currency.js';
 import * as productService from '../scripts/services/product-service.js';
 import type { CatalogueProduct, Product, DummyJSONProduct, DummyJSONResponse } from '../scripts/models/product';
-import type { Currency, CurrencyCode, CurrencyDefinition, ExchangeRate, Money, PricingSnapshot } from '../scripts/models/currency';
+import type { Currency, CurrencyCode, CurrencyDefinition, ExchangeRate, Money } from '../scripts/models/currency';
+import type { PricingSnapshot, ProductPricingServiceContract } from '../scripts/models/product-discovery';
 import type { ProductDiscoveryConfig, ProductDiscoveryState, ProductSourceSelection } from '../scripts/models/product-discovery';
-import type { ProductServiceContract, NormalizedProductServiceContract, CurrencyServiceContract, ProductPricingServiceContract } from '../scripts/models/services';
+import type { ProductServiceContract, NormalizedProductServiceContract, CurrencyServiceContract } from '../scripts/models/services';
 import type { CartEntry, CommerceState, PersistedCommerce } from '../scripts/models/commerce';
 import type { ProductRouteSelection, ProductDetailSnapshot, ProductDetailContext } from '../scripts/models/product-detail';
 import { buildProductUrl, readProductRoute } from '../scripts/utils/product-navigation.js';
@@ -12,11 +13,11 @@ import createCommercePersistenceService from '../scripts/services/commerce-persi
 import createProductDetailContext from '../scripts/controllers/product-detail-context.js';
 import type { CommercePersistenceServiceContract, CommerceReadResult, CommerceWriteResult } from '../scripts/models/services';
 import type { FormValues } from '../scripts/models/forms';
-import type { ShippingPresentation } from '../scripts/models/order';
+import type { ShippingPresentation } from '../scripts/models/checkout';
 import { validateShippingPresentation } from '../scripts/config/shipping-presentation.js';
 import validateCheckout from '../scripts/checkout/validation.js';
-import type { CheckoutValidationInput, CheckoutValidationResult } from '../scripts/models/order';
-import type { CheckoutDraft } from '../scripts/models/order';
+import type { CheckoutValidationInput, CheckoutValidationResult } from '../scripts/models/checkout';
+import type { CheckoutDraft, OrderReadiness } from '../scripts/models/checkout';
 import createCheckoutDraftService from '../scripts/services/checkout-draft-service.js';
 import createPaymentService from '../scripts/services/payment-service.js';
 import type { PaymentService, PaymentState, PaymentStatus, PaymentSubmissionInput } from '../scripts/models/payment';
@@ -30,7 +31,40 @@ import createCheckoutPersistenceService from '../scripts/services/checkout-persi
 import createCouponService, { cartFingerprint } from '../scripts/services/coupon-service.js';
 import { calculateOrderTotals, calculateDisplayTotals, selectOrder } from '../scripts/selectors/order-selectors.js';
 import type { CheckoutReadResult, CheckoutWriteResult } from '../scripts/models/services';
-import type { CheckoutPreferences, CouponValidationResult, OrderCalculation, OrderTotals, OrderReadiness } from '../scripts/models/order';
+import type { CheckoutPreferences, CouponValidationResult, OrderCalculation, OrderTotals } from '../scripts/models/order';
+import type { PaymentSubmissionResult, ApiErrorResponse, UpiQrResponse } from '../scripts/models/api';
+import type { CompletedOrderLine } from '../scripts/models/order';
+import { selectCart } from '../scripts/selectors/cart-selectors.js';
+
+selectCart({
+  products: [], cart: [], savedForLater: [], catalogueRefresh: { status: 'ready' },
+}, { status: 'ready', amounts: {}, quote: null });
+calculateOrderTotals({ products: [], cart: [] });
+cartFingerprint({ products: [], cart: [] }, 'local');
+createCouponService().validateCoupon('COUPON', { source: 'local', hasItems: true });
+
+declare const submissionResult: PaymentSubmissionResult;
+if (submissionResult.status === 'successful') {
+  const orderId: string = submissionResult.orderId;
+  const completedOrder = submissionResult.order.lines;
+  void [orderId, completedOrder];
+} else {
+  const noOrderId: null = submissionResult.orderId;
+  void noOrderId;
+}
+// @ts-expect-error Success requires an order.
+const missingCompletedOrder: PaymentSubmissionResult = {
+  submissionId: 'fixture', status: 'successful', orderId: 'fixture', updatedAt: 0,
+};
+declare const completedLine: CompletedOrderLine;
+const defaultVariantLine: CompletedOrderLine = {
+  ...completedLine, variantLabel: 'Default', sku: 'DEFAULT',
+};
+// @ts-expect-error Variant metadata is paired, including for the default variant.
+const incompleteVariantLine: CompletedOrderLine = { ...completedLine, variantLabel: 'Default', sku: undefined };
+const errorResponse: ApiErrorResponse = { code: 'FUTURE_VALIDATED_CODE' };
+const qrResponse: UpiQrResponse = { imageDataUrl: 'data:image/png;base64,fixture' };
+void [missingCompletedOrder, defaultVariantLine, incompleteVariantLine, errorResponse, qrResponse];
 
 declare const workflowOutcome: PaymentWorkflowOutcome;
 declare const workflowOwner: PaymentWorkflowOwner;

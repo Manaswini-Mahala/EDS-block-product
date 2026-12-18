@@ -14,8 +14,8 @@ import {
 /** @typedef {import('../../models/product-discovery').ProductSource} ProductSource */
 /** @typedef {import('../../models/forms').FormSchema} FormSchema */
 /** @typedef {import('../../models/forms').FormValues} FormValues */
-/** @typedef {import('../../models/order').CheckoutDraft} CheckoutDraft */
-/** @typedef {import('../../models/order').CheckoutDraftBranch} DraftBranch */
+/** @typedef {import('../../models/checkout').CheckoutDraft} CheckoutDraft */
+/** @typedef {import('../../models/checkout').CheckoutDraftBranch} DraftBranch */
 /** @typedef {'contact' | 'deliveryAddress' | 'billingAddress'} DetailBranch */
 /** @typedef {Pick<AppState, 'checkoutDetails' | 'checkoutDraft'>} DetailsState */
 /** @typedef {{

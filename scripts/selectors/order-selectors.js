@@ -4,7 +4,6 @@ import { isCouponDefinition } from '../config/coupons.js';
 import { canonicalPriceMinor, resolveCartProduct, selectCart } from './cart-selectors.js';
 import { validateCouponEligibility } from '../services/coupon-service.js';
 
-/** @typedef {import('../models/product-discovery').ProductDiscoveryState} AppState */
 /** @typedef {import('../models/currency').Money} Money */
 /** @typedef {import('../models/services').CurrencyServiceContract} CurrencyService */
 
@@ -14,7 +13,7 @@ const money = (minorUnits) => Object.freeze({ currency: 'USD', fractionDigits: 2
 /** @param {bigint} amount @param {number} basisPoints */
 const halfUp = (amount, basisPoints) => (amount * BigInt(basisPoints) + 5000n) / 10000n;
 
-/** @param {Pick<AppState, 'products' | 'cart'>} snapshot
+/** @param {import('../models/commerce').MerchandiseInput} snapshot
  * @param {import('../models/order').CouponDefinition | null} [coupon]
  * @param {string} [shippingMethodId] @param {number} [now]
  * @returns {import('../models/order').OrderCalculation} */
@@ -98,9 +97,9 @@ export function calculateDisplayTotals(lines, totals, quote, currencyService) {
   });
 }
 
-/** @param {Parameters<typeof selectCart>[0] & Pick<AppState, 'commercePersistence'>} snapshot
- * @param {import('../models/currency').ProductPricingSnapshot | null | undefined} pricing
- * @param {import('../models/order').CheckoutState} preferences
+/** @param {import('../models/order').OrderSelectionInput} snapshot
+ * @param {import('../models/currency').OrderPricingInput | null | undefined} pricing
+ * @param {import('../models/order').OrderSelectionPreferences} preferences
  * @param {Pick<CurrencyService, 'convertMoney'>} currencyService */
 export function selectOrder(snapshot, pricing, preferences, currencyService) {
   const cart = selectCart(snapshot, pricing);

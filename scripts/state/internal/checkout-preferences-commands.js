@@ -8,7 +8,7 @@ import { calculateOrderTotals } from '../../selectors/order-selectors.js';
 
 /** @typedef {import('../../models/product-discovery').ProductDiscoveryState} AppState */
 /** @typedef {import('../../models/product-discovery').ProductSourceSelection} SourceSelection */
-/** @typedef {import('../../models/order').CheckoutState} CheckoutState */
+/** @typedef {import('../../models/checkout').CheckoutState} CheckoutState */
 
 /** @param {{
  * getState: () => AppState,

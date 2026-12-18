@@ -1,7 +1,7 @@
 import { shippingMethods } from './checkout.js';
 import { createConfigurationReader, resolveConfigurationUrl, sheetRows } from '../utils/configuration-loader.js';
 
-/** @typedef {import('../models/order').ShippingPresentation} ShippingPresentation */
+/** @typedef {import('../models/checkout').ShippingPresentation} ShippingPresentation */
 const columns = ['id', 'label', 'description', 'icon'];
 const icons = ['truck', 'zap', 'clock'];
 

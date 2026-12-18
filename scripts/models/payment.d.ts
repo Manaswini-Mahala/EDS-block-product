@@ -1,39 +1,9 @@
-import type { Money } from './currency';
-import type { CompletedOrderSnapshot, ShippingMethodId } from './order';
-import type { ProductSource } from './product-discovery';
+import type { CompletedOrderSnapshot } from './order';
+import type { ProductSource } from './product';
+import type { PaymentMethod, PaymentSubmissionInput, PaymentSubmissionResult } from './api';
 
-export type PaymentStatus = 'idle' | 'processing' | 'successful' | 'failed' | 'timed_out' | 'unknown';
-export type PaymentMethod = 'card' | 'upi' | 'cod';
-export type PaymentOutcome = 'success' | 'failure' | 'timeout';
-
-export interface PaymentSubmissionInput {
-  readonly source: ProductSource;
-  readonly items: readonly {
-    readonly productId: string; readonly variantId?: string; readonly quantity: number;
-  }[];
-  readonly shippingMethodId: ShippingMethodId;
-  readonly couponCode: string | null;
-  readonly expectedMoney: Money;
-  readonly payment: {
-    readonly method: 'card';
-    readonly outcome: PaymentOutcome;
-  } | {
-    readonly method: 'upi';
-    readonly option: 'qr' | 'id';
-    readonly outcome: PaymentOutcome;
-  } | {
-    readonly method: 'cod';
-    readonly outcome: 'success' | 'failure';
-  };
-}
-
-export interface PaymentSubmissionResult {
-  readonly submissionId: string;
-  readonly status: Exclude<PaymentStatus, 'idle'>;
-  readonly orderId: string | null;
-  readonly updatedAt: number;
-  readonly order?: CompletedOrderSnapshot;
-}
+export type { PaymentMethod, PaymentOutcome, PaymentSubmissionInput, PaymentSubmissionResult } from './api';
+export type PaymentStatus = 'idle' | PaymentSubmissionResult['status'];
 
 export interface PaymentState {
   readonly upiQr: string | null;

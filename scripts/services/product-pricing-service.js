@@ -5,7 +5,9 @@ import { cartPriceKey, resolveCartProduct } from '../selectors/cart-selectors.js
 import { MAX_TIMER_DELAY_MS } from '../constants/runtime-constants.js';
 
 /** @typedef {import('../models/currency').CurrencyCode} CurrencyCode */
-/** @typedef {import('../models/currency').ProductPricingSnapshot} ProductPricingSnapshot */
+/**
+ * @typedef {import('../models/product-discovery').ProductPricingSnapshot} ProductPricingSnapshot
+ */
 /** @typedef {import('../models/product-discovery').ProductDiscoveryState} ProductDiscoveryState */
 
 const emptyAmounts = Object.freeze({});
@@ -19,7 +21,7 @@ const emptyAmounts = Object.freeze({});
  * currency: CurrencyCode, expiresAt: number, reusable?: boolean}>>} [options.loadCurrency]
  * @param {Document} [options.lifecycle]
  * @param {() => number} [options.now]
- * @returns {import('../models/services').ProductPricingServiceContract}
+ * @returns {import('../models/product-discovery').ProductPricingServiceContract}
  */
 export default function createProductPricingService({
   store, currencyService = createCurrencyService(), loadCurrency = createProductCurrencyLoader(),
@@ -254,7 +256,7 @@ export default function createProductPricingService({
 
   /** @param {number} amount @param {number | undefined} originalPrice
     * @param {string} [locale]
-    * @returns {import('../models/currency').FormattedPriceComparison | null} */
+    * @returns {import('../models/product-discovery').FormattedPriceComparison | null} */
   function formatComparisonAmounts(amount, originalPrice, locale) {
     const current = getSnapshot();
     if (current.status !== 'ready'
@@ -281,7 +283,7 @@ export default function createProductPricingService({
   }
 
   /** @param {string} id @param {string} [locale]
-   * @returns {import('../models/currency').FormattedPriceComparison | null} */
+   * @returns {import('../models/product-discovery').FormattedPriceComparison | null} */
   function formatComparison(id, locale) {
     const current = getSnapshot();
     if (current.status !== 'ready'

@@ -4,8 +4,8 @@ import { isRecord } from '../forms/validation.js';
 const MAX_DRAFT_FIELD_LENGTH = 4096;
 const MAX_CHECKOUT_DRAFT_BYTES = 65536;
 
-/** @typedef {import('../models/order').CheckoutDraft} CheckoutDraft */
-/** @typedef {import('../models/order').CheckoutDraftBranch} DraftBranch */
+/** @typedef {import('../models/checkout').CheckoutDraft} CheckoutDraft */
+/** @typedef {import('../models/checkout').CheckoutDraftBranch} DraftBranch */
 
 /** @param {string} source */
 const keyFor = (source, version = 3) => `product-discovery.checkout-draft.v${version}.${source}`;

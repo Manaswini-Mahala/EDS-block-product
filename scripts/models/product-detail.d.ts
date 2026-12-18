@@ -1,6 +1,5 @@
 import type { Product } from './product';
-import type { ProductDiscoveryState, ProductSource } from './product-discovery';
-import type { ProductPricingSnapshot } from './currency';
+import type { ProductDiscoveryState, ProductSource, ProductPricingSnapshot } from './product-discovery';
 import type { ServiceFailure } from './services';
 
 export type ProductRouteSelection =

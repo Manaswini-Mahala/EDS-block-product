@@ -1,5 +1,7 @@
 import type { CurrencyCode } from './currency';
 
+export type ProductSource = 'local' | 'dummyjson';
+
 export interface ProductReview {
   readonly rating: number;
   readonly comment: string;

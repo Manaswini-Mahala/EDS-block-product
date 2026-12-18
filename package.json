@@ -5,6 +5,9 @@
   "description": "Starter project for Adobe Helix",
   "scripts": {
     "typecheck:product-discovery": "tsc -p tsconfig.product-discovery.json",
+    "typecheck:forms": "tsc -p tsconfig.forms.json",
+    "typecheck": "node --max-old-space-size=1024 test/typecheck.mjs",
+    "typecheck:assess": "node --max-old-space-size=1024 test/typecheck.mjs assess",
     "lint:js": "eslint .",
     "lint:css": "stylelint \"blocks/**/*.css\" \"styles/*.css\"",
     "lint": "npm run lint:js && npm run lint:css",
