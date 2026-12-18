@@ -7,7 +7,11 @@ import * as appState from '../scripts/state/app-state.js';
 import createProductPricingService from '../scripts/services/product-pricing-service.js';
 import createCurrencyService from '../scripts/services/currency-service.js';
 import { buildProductUrl } from '../scripts/utils/product-navigation.js';
-import { productSpecificationLabel, watchProductDetail } from '../scripts/utils/product-detail-block.js';
+import {
+  productDetailMessage, productSpecificationLabel, watchProductDetail,
+} from '../scripts/utils/product-detail-block.js';
+import { normalizeLocalCatalogue } from '../scripts/services/product-normalizer.js';
+import pdpVariantFixture from './pdp-variant-fixture.js';
 
 const product = Object.freeze({
   id: '001', name: 'First', sourceCurrency: 'USD', price: 10,
@@ -83,9 +87,9 @@ test('specification labels preserve acronyms without changing source keys', () =
   assert.equal(productSpecificationLabel('USB-C ports'), 'USB-C Ports');
 });
 
-function setup(context, url = '/product?productId=001&source=local', status = 'ready') {
+function setup(context, url = '/product?productId=001&source=local', status = 'ready', initialProducts = products) {
   let state = Object.freeze({
-    products,
+    products: initialProducts,
     status,
     error: null,
     searchQuery: '',
@@ -154,6 +158,177 @@ function setup(context, url = '/product?productId=001&source=local', status = 'r
     },
   };
 }
+
+function variantProducts(raw = pdpVariantFixture('001')) {
+  return normalizeLocalCatalogue([raw], 'https://store.test/data/products.json');
+}
+
+test('generic defaults and immutable projections reuse effective products across unrelated publications', (context) => {
+  const catalogue = variantProducts();
+  const { detail, update, updatePricing } = setup(context, undefined, 'ready', catalogue);
+  const observed = [];
+  const off = detail.subscribe((snapshot) => observed.push(snapshot));
+  const initial = detail.getSnapshot();
+  assert.equal(initial.status, 'ready');
+  assert.deepEqual(initial.variantSelections, { color: 'red', size: 'small' });
+  assert.equal(initial.selectedSkuId, 'red-small');
+  assert.equal(initial.variantStatus, 'resolved');
+  assert.equal(initial.canPurchase, false);
+  assert.equal(initial.defaultVariantSelected, true);
+  assert.equal(Object.isFrozen(initial.variantSelections), true);
+  assert.equal(Object.isFrozen(initial.variantOptions.color), true);
+  assert.equal(initial.variantGroups, catalogue[0].variants.groups);
+  updatePricing({ revision: 1 });
+  assert.equal(detail.getSnapshot().product, initial.product);
+  assert.equal(detail.getSnapshot().variantOptions, initial.variantOptions);
+  update({ cart: [] });
+  assert.equal(detail.getSnapshot().product, initial.product);
+  const count = observed.length;
+  assert.equal(detail.selectVariant('color', 'red'), detail.getSnapshot());
+  assert.equal(observed.length, count);
+  off();
+});
+
+test('disconnected choices clear conflicts without replacement and update all effective SKU fields', (context) => {
+  const { detail } = setup(context, undefined, 'ready', variantProducts());
+  const initial = detail.getSnapshot();
+  assert.equal(initial.variantOptions.color.find((option) => option.id === 'blue').compatible, false);
+  const partial = detail.selectVariant('color', 'blue');
+  assert.equal(partial.status, 'configuration-required');
+  assert.equal(partial.variantStatus, 'incomplete');
+  assert.equal(partial.product, null);
+  assert.equal(partial.selectedSkuId, null);
+  assert.deepEqual(partial.variantSelections, { color: 'blue' });
+  assert.equal(partial.canPurchase, false);
+  const alternate = detail.selectVariant('size', 'large');
+  assert.equal(alternate.status, 'ready');
+  assert.equal(alternate.selectedSkuId, 'blue-large');
+  assert.equal(alternate.product.price, 15);
+  assert.equal(alternate.product.originalPrice, 30);
+  assert.equal(alternate.product.description, 'Blue configuration overview');
+  assert.equal(alternate.product.image, 'https://store.test/icons/cart.svg');
+  assert.equal(alternate.product.specifications.exclusive, undefined);
+  assert.deepEqual(alternate.product.highlights, ['Blue feature']);
+  assert.equal(alternate.selectionSummary, 'Color: Blue / Size: Large');
+  assert.equal(alternate.canPurchase, false);
+  assert.equal(alternate.defaultVariantSelected, false);
+  assert.deepEqual(detail.selectVariant('size', 'small').variantSelections, { size: 'small' });
+  const restored = detail.selectVariant('color', 'red');
+  assert.equal(restored.defaultVariantSelected, true);
+  assert.equal(restored.product.description, initial.product.description);
+});
+
+test('sold-out and nonexistent configurations remain distinct from incomplete selections', (context) => {
+  const raw = pdpVariantFixture('001');
+  raw.variants.groups[1].options.push({ id: 'extra', label: 'Extra' });
+  const { detail } = setup(context, undefined, 'ready', variantProducts(raw));
+  const soldOut = detail.selectVariant('color', 'black');
+  assert.equal(soldOut.status, 'ready');
+  assert.equal(soldOut.variantStatus, 'sold-out');
+  assert.equal(soldOut.selectedSkuId, 'black-small');
+  assert.equal(soldOut.product.stock, 0);
+  assert.equal(soldOut.canPurchase, false);
+  const missing = detail.selectVariant('size', 'extra');
+  assert.equal(missing.status, 'configuration-required');
+  assert.equal(missing.variantStatus, 'nonexistent');
+  assert.deepEqual(missing.variantSelections, { size: 'extra' });
+  assert.equal(missing.product, null);
+  assert.equal(detail.selectVariant('color', 'blue').variantStatus, 'incomplete');
+  assert.equal(detail.selectVariant('size', 'large').selectedSkuId, 'blue-large');
+  assert.throws(() => detail.selectVariant('color', 'missing'), RangeError);
+});
+
+test('SKU entry tokens restore only trusted combinations and never default unknown tokens', (context) => {
+  const catalogue = variantProducts();
+  const selected = setup(context, buildProductUrl('001', 'local', 'blue-large'), 'ready', catalogue);
+  assert.equal(selected.detail.getSnapshot().selectedSkuId, 'blue-large');
+  assert.deepEqual(selected.detail.getSnapshot().variantSelections, { color: 'blue', size: 'large' });
+  assert.equal(selected.detail.getSnapshot().defaultVariantSelected, false);
+  const invalid = setup(context, buildProductUrl('001', 'local', 'missing'), 'ready', catalogue);
+  assert.equal(invalid.detail.getSnapshot().status, 'invalid-configuration');
+  assert.equal(invalid.detail.getSnapshot().product, null);
+  const plain = setup(context, buildProductUrl('001', 'local', 'red-small'));
+  assert.equal(plain.detail.getSnapshot().status, 'invalid-configuration');
+  const loading = setup(context, buildProductUrl('001', 'local', 'blue-large'), 'loading', catalogue);
+  const off = loading.detail.subscribe(() => {});
+  assert.equal(loading.detail.getSnapshot().status, 'loading');
+  loading.update({ status: 'ready' });
+  assert.equal(loading.detail.getSnapshot().selectedSkuId, 'blue-large');
+  off();
+});
+
+test('catalogue refresh preserves valid selections and invalidates removed SKU identities', (context) => {
+  const { detail, update } = setup(context, undefined, 'ready', variantProducts());
+  const off = detail.subscribe(() => {});
+  const old = detail.selectVariant('color', 'blue');
+  assert.equal(old.product, null);
+  const selected = detail.selectVariant('size', 'large');
+  const raw = pdpVariantFixture('001');
+  raw.variants.skus[1].overrides.price = 16;
+  raw.variants.skus[1].overrides.originalPrice = 32;
+  update({ products: variantProducts(raw) });
+  const refreshed = detail.getSnapshot();
+  assert.equal(refreshed.selectedSkuId, 'blue-large');
+  assert.equal(refreshed.product.price, 16);
+  assert.notEqual(refreshed.product, selected.product);
+  raw.variants.skus.splice(1, 1);
+  update({ products: variantProducts(raw) });
+  const removed = detail.getSnapshot();
+  assert.equal(removed.status, 'configuration-required');
+  assert.equal(removed.product, null);
+  assert.deepEqual(removed.variantSelections, {});
+  assert.equal(removed.defaultVariantSelected, false);
+  assert.equal(detail.selectVariant('color', 'red').variantStatus, 'incomplete');
+  assert.equal(detail.selectVariant('size', 'small').selectedSkuId, 'red-small');
+  off();
+});
+
+test('added groups are not auto-selected and removed definitions cannot silently become plain purchases', (context) => {
+  const { detail, update } = setup(context, undefined, 'ready', variantProducts());
+  const off = detail.subscribe(() => {});
+  const raw = pdpVariantFixture('001');
+  raw.variants.groups.push({
+    id: 'finish', label: 'Finish', options: [{ id: 'standard', label: 'Standard' }],
+  });
+  raw.variants.skus.forEach((sku) => { sku.selections.finish = 'standard'; });
+  update({ products: variantProducts(raw) });
+  assert.equal(detail.getSnapshot().status, 'configuration-required');
+  assert.deepEqual(detail.getSnapshot().variantSelections, { color: 'red', size: 'small' });
+  assert.equal(detail.selectVariant('finish', 'standard').selectedSkuId, 'red-small');
+  delete raw.variants;
+  update({ products: variantProducts(raw) });
+  const removed = detail.getSnapshot();
+  assert.equal(removed.status, 'configuration-required');
+  assert.equal(removed.variantStatus, 'nonexistent');
+  assert.equal(productDetailMessage(removed).includes('Reload the product page'), true);
+  assert.equal(removed.canPurchase, false);
+  assert.equal(removed.product, null);
+  off();
+});
+
+test('reentrant variant selections publish coherent snapshots and cleanup retains no subscriptions', (context) => {
+  const {
+    detail, stateListeners, priceListeners, updatePricing,
+  } = setup(context, undefined, 'ready', variantProducts());
+  const offFirst = detail.subscribe((snapshot) => {
+    if (snapshot.status === 'configuration-required' && snapshot.variantSelections.color === 'blue') {
+      detail.selectVariant('size', 'large');
+    }
+  });
+  const observed = [];
+  const offSecond = detail.subscribe((snapshot) => observed.push(snapshot));
+  observed.length = 0;
+  detail.selectVariant('color', 'blue');
+  assert.deepEqual(observed.map((snapshot) => snapshot.selectedSkuId), ['blue-large']);
+  assert.equal(observed[0].product.sku, 'FIXTURE-B-L');
+  offFirst();
+  offSecond();
+  assert.equal(stateListeners.size, 0);
+  assert.equal(priceListeners.size, 0);
+  const count = observed.length;
+  updatePricing({ revision: 5 });
+  assert.equal(observed.length, count);
+});
 
 test('valid route preserves exact normalized product and shared pricing references lazily', (context) => {
   const { detail, store, pricing } = setup(context);

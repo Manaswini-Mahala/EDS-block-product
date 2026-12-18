@@ -1,13 +1,26 @@
-import type { Product } from './product';
+import type { Product, ProductVariantAxis, ProductVariantOptionStatus } from './product';
 import type { ProductDiscoveryState, ProductSource, ProductPricingSnapshot } from './product-discovery';
 import type { ServiceFailure } from './services';
 
 export type ProductRouteSelection =
-  | { readonly status: 'selected'; readonly productId: string; readonly source: ProductSource }
+  | { readonly status: 'selected'; readonly productId: string; readonly source: ProductSource;
+      readonly skuId?: string }
   | { readonly status: 'missing'; readonly productId: null }
   | { readonly status: 'invalid'; readonly productId: null };
 
 type SelectedRoute = Extract<ProductRouteSelection, { status: 'selected' }>;
+
+export interface ProductDetailVariantState {
+  readonly catalogueProduct: Product;
+  readonly variantGroups: readonly ProductVariantAxis[];
+  readonly variantSelections: Readonly<Record<string, string>>;
+  readonly variantOptions: Readonly<Record<string, readonly ProductVariantOptionStatus[]>>;
+  readonly variantStatus: 'none' | 'resolved' | 'incomplete' | 'nonexistent' | 'sold-out';
+  readonly selectedSkuId: string | null;
+  readonly selectionSummary: string;
+  readonly defaultVariantSelected: boolean;
+  readonly canPurchase: boolean;
+}
 
 export type ProductDetailSnapshot = {
   readonly appState: ProductDiscoveryState;
@@ -27,19 +40,23 @@ export type ProductDetailSnapshot = {
     readonly error: null;
   }
   | {
-    readonly status: 'loading' | 'not-found';
+    readonly status: 'loading' | 'not-found' | 'invalid-configuration';
     readonly route: SelectedRoute;
     readonly product: null;
     readonly error: null;
   }
-  | {
+  | (ProductDetailVariantState & {
     readonly status: 'ready';
     readonly route: SelectedRoute;
     readonly product: Product;
-    readonly variantSelections: Readonly<Record<string, string>>;
-    readonly defaultVariantSelected: boolean;
     readonly error: null;
-  }
+  })
+  | (ProductDetailVariantState & {
+    readonly status: 'configuration-required';
+    readonly route: SelectedRoute;
+    readonly product: null;
+    readonly error: null;
+  })
   | {
     readonly status: 'loading-error';
     readonly route: SelectedRoute;

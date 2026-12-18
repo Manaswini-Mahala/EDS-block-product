@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="custom-meta-key" content="product-source">
+    <meta name="custom-meta-value" content="local">
+    <title>Isolated SKU Completion Tests</title>
+    <link rel="stylesheet" href="../styles/tokens.css">
+    <link rel="stylesheet" href="../styles/styles.css">
+    <link rel="stylesheet" href="../styles/components.css">
+    <link rel="stylesheet" href="../blocks/order-confirmation/order-confirmation.css">
+    <script type="importmap">
+      {"imports":{"../scripts/config/checkout.js":"./sku-commerce-config.js"}}
+    </script>
+    <script type="module" src="./sku-completion.browser.js"></script>
+  </head>
+  <body class="appear">
+    <main>
+      <h1>Isolated SKU payment and confirmation</h1>
+      <ol id="test-results"></ol>
+      <div class="order-confirmation"></div>
+    </main>
+  </body>
+</html>

@@ -84,6 +84,66 @@ export interface ProductVariantGroup {
   readonly options: readonly ProductVariantOption[];
 }
 
+export type ProductVariantPresentation =
+  | { readonly kind: 'text' }
+  | { readonly kind: 'color'; readonly value: string }
+  | { readonly kind: 'image'; readonly src: string };
+
+export interface ProductVariantChoice {
+  readonly id: string;
+  readonly label: string;
+  readonly presentation?: ProductVariantPresentation;
+  readonly attributes?: Readonly<Record<string, string>>;
+}
+
+export interface ProductVariantAxis {
+  readonly id: string;
+  readonly label: string;
+  readonly options: readonly ProductVariantChoice[];
+  readonly provenance?: 'demonstration' | 'provider';
+}
+
+export interface ProductVariantMedia {
+  readonly image?: string;
+  readonly images?: readonly string[];
+  readonly media360?: { readonly frames: readonly string[] };
+}
+
+export interface ProductSkuOverrides extends ProductVariantOverrides {
+  readonly media?: ProductVariantMedia;
+}
+
+export interface ProductSku {
+  readonly id: string;
+  readonly sku: string;
+  readonly selections: Readonly<Record<string, string>>;
+  readonly overrides: ProductSkuOverrides;
+}
+
+export interface ProductVariantDefinition {
+  readonly groups: readonly ProductVariantAxis[];
+  readonly skus: readonly ProductSku[];
+  readonly defaultSkuId: string;
+  readonly inventory: 'shared' | 'sku';
+}
+
+export type ProductVariantBase = Pick<Product,
+  'price' | 'originalPrice' | 'discountPercentage' | 'subtitle' | 'description'
+  | 'highlights' | 'specifications' | 'stock' | 'availability' | 'sku'
+  | 'image' | 'images' | 'media360' | 'specificationHighlights'>;
+
+/** Captured once before default resolution; effective products retain this same base. */
+export interface NormalizedProductVariants extends ProductVariantDefinition {
+  readonly base: ProductVariantBase;
+  readonly legacy: boolean;
+}
+
+export interface ProductVariantOptionStatus {
+  readonly id: string;
+  readonly compatible: boolean;
+  readonly available: boolean;
+}
+
 type NullablePdpFields = {
   readonly [Key in keyof ProductPdpFields]?: ProductPdpFields[Key] | null;
 };
@@ -91,6 +151,7 @@ type NullablePdpFields = {
 export type ProductEnrichment = Omit<ProductPdpFields, 'discountPercentage'> & {
   readonly specifications?: Readonly<Record<string, string>>;
   readonly variantGroups?: readonly ProductVariantGroup[];
+  readonly variants?: ProductVariantDefinition;
 };
 
 export type ProductEnrichmentConfiguration = Readonly<Record<
@@ -110,6 +171,7 @@ export interface CatalogueProduct extends NullablePdpFields {
   readonly stock?: number;
   readonly specifications?: Readonly<Record<string, string>> | null;
   readonly variantGroups?: readonly ProductVariantGroup[];
+  readonly variants?: ProductVariantDefinition;
 }
 
 export interface Product extends ProductPdpFields {
@@ -127,6 +189,7 @@ export interface Product extends ProductPdpFields {
   readonly availability?: boolean;
   readonly specifications?: Readonly<Record<string, string>>;
   readonly variantGroups?: readonly ProductVariantGroup[];
+  readonly variants?: NormalizedProductVariants;
 }
 
 export interface DummyJSONProduct {

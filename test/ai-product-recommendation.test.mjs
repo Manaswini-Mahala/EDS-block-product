@@ -7,6 +7,7 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import { normalizeLocalCatalogue, normalizeDummyJSONCatalogue } from '../scripts/services/product-normalizer.js';
 import createCurrencyService from '../scripts/services/currency-service.js';
 import * as productConstants from '../scripts/constants/product-constants.js';
+import createProductCard from '../components/product-card/product-card.js';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -61,9 +62,11 @@ async function fixture({
   Object.defineProperty(document, 'defaultView', { value: win });
   const publish = () => [...stateListeners].forEach((listener) => listener(app));
   const dependencies = {
+    '../../components/product-card/product-card.js': { default: createProductCard },
     '../../scripts/constants/product-constants.js': productConstants,
     '../../scripts/state/app-state.js': {
       getState: () => app,
+      getProductSourceSelection: () => ({ source, explicit: true }),
       initialize: async () => {
         initializes += 1;
         if (app.status === 'ready') return app;
@@ -89,6 +92,8 @@ async function fixture({
         pricingDocument = doc;
         return {
           getSnapshot: () => price,
+          formatPrice: (id, locale) => (price.status === 'ready' && price.amounts[id]
+            ? createCurrencyService().formatMoney(price.amounts[id], locale) : null),
           subscribe: (listener) => {
             priceListeners.add(listener);
             listener(price);
@@ -97,7 +102,6 @@ async function fixture({
         };
       },
     },
-    '../../scripts/services/currency-service.js': { default: createCurrencyService },
   };
   const vm = createContext({
     document, Event,
@@ -197,6 +201,14 @@ test('shared pricing updates current recommendations without reloading or changi
   assert.equal(setup.initializes(), 1);
   setup.prices({ status: 'loading', amounts: {} });
   assert.match(setup.block.querySelector('.ai-product-recommendation-meta').textContent, /^Loading price/);
+  setup.prices({
+    status: 'ready',
+    amounts: {},
+  });
+  assert.match(
+    setup.block.querySelector('.ai-product-recommendation-meta').textContent,
+    /^Loading price/,
+  );
   setup.prices({ status: 'error', amounts: {} });
   assert.match(setup.block.querySelector('.ai-product-recommendation-meta').textContent, /^Price unavailable/);
   setup.detach();

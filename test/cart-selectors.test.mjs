@@ -1,7 +1,66 @@
 /* eslint-env node, es2021 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canonicalPriceMinor, selectCart, selectAddCapacity } from '../scripts/selectors/cart-selectors.js';
+import {
+  canonicalPriceMinor, cartPriceKey, selectCart, selectCartLines, selectAddCapacity,
+  normalizeCartVariantId, resolveCartProduct,
+} from '../scripts/selectors/cart-selectors.js';
+import { normalizeLocalCatalogue } from '../scripts/services/product-normalizer.js';
+import pdpVariantFixture from './pdp-variant-fixture.js';
+
+test('new-format identity resolves explicitly but production commerce stays ineligible', () => {
+  const [modern] = normalizeLocalCatalogue([pdpVariantFixture('item')], 'https://store.test/data/products.json');
+  [undefined, 'unknown', '', 'constructor'].forEach((id) => {
+    assert.throws(() => normalizeCartVariantId(modern, id), /valid SKU/);
+    assert.throws(() => resolveCartProduct(modern, id), /valid SKU/);
+  });
+  assert.equal(normalizeCartVariantId(modern, 'red-small'), 'red-small');
+  assert.equal(resolveCartProduct(modern, 'blue-large').price, 15);
+  const snapshot = {
+    products: [modern],
+    cart: [{
+      productId: 'item', variantId: 'red-small', quantity: 2, referenceUnitPriceMinor: 1000,
+    }],
+    savedForLater: [],
+    catalogueRefresh: { status: 'ready' },
+  };
+  const before = JSON.stringify(snapshot.cart);
+  const selected = selectCart(snapshot, null);
+  assert.equal(selected.canCheckout, false);
+  assert.equal(selected.lines[0].quantity, 2);
+  assert.equal(selected.lines[0].issues.includes('Purchasing SKU configurations is not available yet.'), true);
+  assert.equal(JSON.stringify(snapshot.cart), before);
+});
+
+test('portable cart lines share inventory and Money rules without frontend purchase admission', () => {
+  const row = pdpVariantFixture('item');
+  row.variants.inventory = 'shared';
+  row.variants.skus.forEach((sku) => { delete sku.overrides.stock; });
+  const [modern] = normalizeLocalCatalogue([row], 'https://store.test/data/products.json');
+  const snapshot = {
+    products: [modern],
+    cart: [{
+      productId: 'item', variantId: 'red-small', quantity: 2, referenceUnitPriceMinor: 1000,
+    }],
+    savedForLater: [],
+    catalogueRefresh: { status: 'ready' },
+  };
+  const currentPricing = {
+    status: 'ready',
+    amounts: {},
+    configurationAmounts: {
+      [cartPriceKey('item', 'red-small')]: { currency: 'USD', fractionDigits: 2, minorUnits: 1000 },
+    },
+  };
+  const lines = selectCartLines(snapshot, currentPricing);
+  assert.equal(lines[0].lineTotal.minorUnits, 2000);
+  assert.deepEqual(lines[0].issues, []);
+  assert.equal(Object.isFrozen(lines), true);
+  assert.equal(Object.isFrozen(lines[0]), true);
+  assert.equal(selectCart(snapshot, currentPricing).canCheckout, false);
+  const unknown = { ...snapshot, products: [{ ...modern, stock: undefined }] };
+  assert(selectCartLines(unknown, currentPricing)[0].issues.includes('Stock quantity could not be verified.'));
+});
 
 const product = {
   id: 'item', name: 'Item', price: 10, stock: 5, availability: true,

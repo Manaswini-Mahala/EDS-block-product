@@ -259,7 +259,7 @@ test('variant amounts format through the shared pricing quote', async () => {
     unsubscribe = pricing.subscribe((snapshot) => {
       if (snapshot.status === 'ready') {
         formatted = pricing.formatAmount(75000);
-        assert.equal(snapshot.amounts['P001::p001-ram-16gb'].minorUnits, 742500000);
+        assert.equal(snapshot.configurationAmounts[cartPriceKey('P001', 'p001-ram-16gb')].minorUnits, 742500000);
         resolve();
       }
     });

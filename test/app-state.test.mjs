@@ -6,6 +6,8 @@ import { SourceTextModule } from 'node:vm';
 import createProductDetailContext from '../scripts/controllers/product-detail-context.js';
 import createPaymentWorkflow from '../scripts/checkout/payment-workflow.js';
 import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
+import pdpVariantFixture from './pdp-variant-fixture.js';
+import { validateCouponConfiguration } from '../scripts/config/coupons.js';
 
 const stateUrl = new URL('../scripts/state/app-state.js', import.meta.url);
 const serviceUrl = new URL('../scripts/services/product-service.js', import.meta.url);
@@ -104,6 +106,10 @@ async function createStore(context, fetchImplementation = async (url) => (
       : fetchMock(...args)
   ));
   const sources = new Map(moduleSources);
+  if (commerce.skuEnabled) {
+    const configUrl = new URL('../scripts/config/checkout.js', import.meta.url).href;
+    sources.set(configUrl, sources.get(configUrl).replace('export const skuCommerceEnabled = false;', 'export const skuCommerceEnabled = true;'));
+  }
   sources.set(preferencesCommandsImplementationUrl.href, sources.get(preferencesCommandsUrl.href));
   sources.set(preferencesCommandsUrl.href, `
     import createCommands from './checkout-preferences-commands.js?implementation';
@@ -260,6 +266,8 @@ async function createStore(context, fetchImplementation = async (url) => (
   await stateModule.evaluate();
   return {
     store: stateModule.namespace,
+    cartSelectors: modules.get(new URL('../scripts/selectors/cart-selectors.js', import.meta.url).href).namespace,
+    orderSelectors: modules.get(new URL('../scripts/selectors/order-selectors.js', import.meta.url).href).namespace,
     service: modules.get(serviceUrl.href).namespace,
     resolver: modules.get(resolverUrl.href).namespace,
     reader: modules.get(readerUrl.href).namespace,
@@ -2029,6 +2037,260 @@ test('variant cart mutations, persistence and completed removal are configuratio
     if (previous) Object.defineProperty(globalThis, 'window', previous);
     else delete globalThis.window;
   }
+});
+
+async function skuStore(context, raw = pdpVariantFixture('item', 'https://store.test'), commerce = {}) {
+  return createStore(context, async () => ({
+    ok: true, json: async () => structuredClone([raw]),
+  }), { count: 1, value: 'local' }, {}, { skuEnabled: true, ...commerce });
+}
+
+test('SKU commerce: explicit defaults, independent stock, aggregation and saved v3 restoration', async (context) => {
+  const { store, commerce, cartSelectors } = await skuStore(context);
+  await store.initialize();
+  assert.throws(() => store.addToCart('item', 1), /explicit valid SKU/);
+  assert.throws(() => store.addToCart('item', 1, 'red'), /explicit valid SKU/);
+  store.addToCart('item', 1, 'red-small');
+  store.addToCart('item', 1, 'red-small');
+  store.addToCart('item', 2, 'blue-large');
+  assert.deepEqual(
+    store.getState().cart.map(({ variantId, quantity }) => [variantId, quantity]),
+    [['red-small', 2], ['blue-large', 2]],
+  );
+  assert.throws(() => store.addToCart('item', 1, 'blue-large'), /stock/);
+  assert.throws(() => store.addToCart('item', 1, 'black-small'), /stock|unavailable/);
+  assert.throws(() => store.setCartQuantity('item', 4, 'red-small'), /stock/);
+  const product = store.getState().products[0];
+  assert.equal(cartSelectors.selectAddCapacity(store.getState(), product, 'red-small'), 1);
+  store.moveCartItemToSaved('item', 'blue-large');
+  const saved = JSON.parse(commerce.values.get('product-discovery.commerce.v3.local'));
+  assert.equal(saved.version, 3);
+  assert.equal(saved.cart[0].variantId, 'red-small');
+  assert.deepEqual(saved.savedForLater, [{ productId: 'item', variantId: 'blue-large' }]);
+  const reloaded = await skuStore(context, undefined, { saved: [...commerce.values] });
+  await reloaded.store.initialize();
+  assert.equal(reloaded.commerce.calls.writes.length, 0);
+  reloaded.store.restoreSavedItem('item', 'blue-large');
+  assert.deepEqual(
+    reloaded.store.getState().cart.map(({ variantId, quantity }) => [variantId, quantity]),
+    [['red-small', 2], ['blue-large', 1]],
+  );
+});
+
+test('SKU commerce: shared inventory uses product totals and unknown stock remains unverified', async (context) => {
+  const raw = pdpVariantFixture('item', 'https://store.test');
+  raw.variants.inventory = 'shared';
+  raw.stock = 4;
+  raw.variants.skus.forEach((sku) => { delete sku.overrides.stock; });
+  const { store, cartSelectors } = await skuStore(context, raw);
+  await store.initialize();
+  store.addToCart('item', 3, 'red-small');
+  store.addToCart('item', 1, 'blue-large');
+  assert.throws(() => store.addToCart('item', 1, 'blue-large'), /stock/);
+  assert.throws(() => store.setCartQuantity('item', 2, 'blue-large'), /stock/);
+  store.setCartQuantity('item', 2, 'red-small');
+  store.setCartQuantity('item', 2, 'blue-large');
+  assert.equal(cartSelectors.selectAddCapacity(store.getState(), store.getState().products[0], 'red-small'), 0);
+  delete raw.stock;
+  await store.refreshProducts();
+  store.addToCart('item', 1, 'blue-large');
+  const view = cartSelectors.selectCart(store.getState(), null);
+  assert.equal(view.canCheckout, false);
+  assert(view.lines.every((line) => line.issues.includes('Stock quantity could not be verified.')));
+});
+
+test('SKU commerce: removed, omitted and unknown identities remain visible without substitution', async (context) => {
+  const raw = pdpVariantFixture('item', 'https://store.test');
+  const { store, cartSelectors } = await skuStore(context, raw);
+  await store.initialize();
+  store.addToCart('item', 2, 'blue-large');
+  raw.variants.skus = raw.variants.skus.filter((sku) => sku.id !== 'blue-large');
+  await store.refreshProducts();
+  const retained = store.getState().cart[0];
+  assert.equal(retained.variantId, 'blue-large');
+  assert.equal(retained.quantity, 2);
+  const view = cartSelectors.selectCart(store.getState(), {
+    status: 'ready',
+    amounts: {},
+    configurationAmounts: {
+      [cartSelectors.cartPriceKey('item', 'blue-large')]: {
+        currency: 'USD', fractionDigits: 2, minorUnits: 1500,
+      },
+    },
+  });
+  assert.equal(view.lines[0].product, undefined);
+  assert.equal(view.lines[0].unitPrice, null);
+  assert.equal(view.canCheckout, false);
+  assert.throws(() => store.addToCart('item', 1, 'blue-large'), /valid SKU/);
+  store.setCartQuantity('item', 1, 'blue-large');
+  store.moveCartItemToSaved('item', 'blue-large');
+  assert.throws(() => store.restoreSavedItem('item', 'blue-large'), /valid SKU/);
+  assert.equal(store.getState().savedForLater[0].variantId, 'blue-large');
+  const cart = [undefined, 'unknown', 'red-small'].map((variantId) => ({
+    productId: 'item',
+    ...(variantId ? { variantId } : {}),
+    quantity: 1,
+    referenceUnitPriceMinor: null,
+  }));
+  const saved = [['product-discovery.commerce.v3.local', JSON.stringify({
+    version: 3, source: 'local', cart, wishlistIds: [], savedForLater: [],
+  })]];
+  const loaded = await skuStore(context, raw, { saved });
+  const restored = await loaded.store.initialize();
+  assert.deepEqual(restored.cart.map((entry) => entry.variantId), [undefined, 'unknown', 'red-small']);
+});
+
+test('SKU commerce: shared checkout totals, coupons and one display quote resolve every line', async (context) => {
+  const { store, orderSelectors, cartSelectors } = await skuStore(context);
+  await store.initialize();
+  store.addToCart('item', 2, 'red-small');
+  store.addToCart('item', 1, 'blue-large');
+  const definition = validateCouponConfiguration(couponConfiguration).coupons
+    .find((coupon) => coupon.code === 'FLAT10');
+  const calculated = orderSelectors.calculateOrderTotals(store.getState(), definition, 'express');
+  assert.equal(calculated.totals.subtotal.minorUnits, 3500);
+  assert.equal(calculated.totals.discount.minorUnits, 1000);
+  assert.equal(calculated.totals.tax.minorUnits, 450);
+  assert.equal(calculated.totals.total.minorUnits, 3949);
+  const quote = { base: 'USD', target: 'USD', rate: 1 };
+  const pricing = {
+    status: 'ready',
+    quote,
+    amounts: {},
+    configurationAmounts: {
+      [cartSelectors.cartPriceKey('item', 'red-small')]: { currency: 'USD', fractionDigits: 2, minorUnits: 1000 },
+      [cartSelectors.cartPriceKey('item', 'blue-large')]: { currency: 'USD', fractionDigits: 2, minorUnits: 1500 },
+    },
+  };
+  const result = orderSelectors.selectOrder(store.getState(), pricing, {
+    shippingMethodId: 'express',
+    appliedCoupon: { definition },
+    coupon: { status: 'valid' },
+    persistence: { readStatus: 'empty', writeStatus: 'idle' },
+  }, { convertMoney: (money) => money });
+  assert.equal(result.canProceed, true);
+  assert.equal(result.display.total.minorUnits, 3949);
+});
+
+test('SKU commerce: production activation blocks direct additions, saved restoration and payment dispatch', async (context) => {
+  const { store, cartSelectors } = await skuStore(context, undefined, { skuEnabled: false });
+  await store.initialize();
+  assert.equal(cartSelectors.canPurchaseProduct(store.getState().products[0]), false);
+  assert.throws(() => store.addToCart('item', 1, 'red-small'), /not available yet/);
+  let submissions = 0;
+  await assert.rejects(store.submitPayment({
+    source: 'local',
+    items: [{ productId: 'item', variantId: 'red-small', quantity: 1 }],
+    shippingMethodId: 'standard',
+    couponCode: null,
+    expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 1180 },
+    payment: { method: 'cod', outcome: 'success' },
+  }, '11111111-1111-4111-8111-111111111111', {
+    service: { submitOrder: () => { submissions += 1; } },
+  }), (error) => error.code === 'PAYMENT_DISABLED');
+  assert.equal(submissions, 0);
+  await assert.rejects(store.submitPayment({
+    source: 'local',
+    items: [{ productId: 'removed-item', variantId: 'blue-large', quantity: 1 }],
+    shippingMethodId: 'standard',
+    couponCode: null,
+    expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 1770 },
+    payment: { method: 'cod', outcome: 'success' },
+  }, '22222222-2222-4222-8222-222222222222', {
+    service: { submitOrder: () => { submissions += 1; } },
+  }), (error) => error.code === 'PAYMENT_DISABLED');
+  assert.equal(submissions, 0);
+  const enabled = await skuStore(context);
+  await enabled.store.initialize();
+  enabled.store.addToCart('item', 2, 'red-small');
+  enabled.store.addToCart('item', 1, 'blue-large');
+  enabled.store.moveCartItemToSaved('item', 'blue-large');
+  const reloaded = await skuStore(context, undefined, {
+    skuEnabled: false, saved: [...enabled.commerce.values],
+  });
+  await reloaded.store.initialize();
+  assert.throws(() => reloaded.store.restoreSavedItem('item', 'blue-large'), /not available yet/);
+  assert.throws(() => reloaded.store.setCartQuantity('item', 3, 'red-small'), /not available yet/);
+  reloaded.store.setCartQuantity('item', 1, 'red-small');
+  const state = reloaded.store.getState();
+  const pricing = {
+    status: 'ready',
+    quote: { base: 'USD', target: 'USD', rate: 1 },
+    amounts: {},
+    configurationAmounts: {
+      [reloaded.cartSelectors.cartPriceKey('item', 'red-small')]: {
+        currency: 'USD', fractionDigits: 2, minorUnits: 1000,
+      },
+    },
+  };
+  const view = reloaded.cartSelectors.selectCart(state, pricing);
+  assert.equal(view.canCheckout, false);
+  assert.deepEqual(view.lines[0].issues, ['Purchasing SKU configurations is not available yet.']);
+  assert.equal(view.saved[0].canRestore, false);
+  const order = reloaded.orderSelectors.selectOrder(state, pricing, state.checkout, {
+    convertMoney: (money) => money,
+  });
+  assert.equal(order.calculationValid, true);
+  assert.equal(order.canProceed, false);
+  assert.equal(reloaded.store.getState().cart[0].variantId, 'red-small');
+});
+
+test('SKU commerce: pending recovery removes only purchased SKU quantities once', async (context) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const journal = new Map();
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      sessionStorage: {
+        getItem: (key) => journal.get(key) ?? null,
+        setItem: (key, value) => journal.set(key, value),
+      },
+    },
+  });
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else delete globalThis.window;
+  });
+  const { store } = await skuStore(context);
+  await store.initialize();
+  store.addToCart('item', 3, 'red-small');
+  store.addToCart('item', 2, 'blue-large');
+  const markers = new Map();
+  const recovery = createPaymentRecoveryService({
+    source: 'local',
+    getStorage: () => ({
+      getItem: (key) => markers.get(key) ?? null,
+      setItem: (key, value) => markers.set(key, value),
+      removeItem: (key) => markers.delete(key),
+    }),
+  });
+  const id = '11111111-1111-4111-8111-111111111111';
+  recovery.remember(id);
+  const order = Object.freeze({
+    orderId: 'sku_order',
+    source: 'local',
+    lines: Object.freeze([{ productId: 'item', variantId: 'blue-large', quantity: 1 }]),
+  });
+  const before = JSON.stringify(order);
+  const workflow = createPaymentWorkflow({
+    source: 'local',
+    recovery,
+    createSubmissionId: () => assert.fail('Must recover'),
+    submitPayment: () => assert.fail('Never repay a recovered order'),
+    checkPaymentSubmission: async () => ({
+      submissionId: id, status: 'successful', orderId: order.orderId, order,
+    }),
+    clearPurchasedCartOnce: store.clearPurchasedCartOnce,
+  });
+  const result = await workflow.recoverOrSubmitPayment({ method: 'cod', outcome: 'success' }, {
+    isCurrent: () => true, authorizeSubmission: () => assert.fail('Must recover'),
+  });
+  assert.equal(result.cart, 'reconciled');
+  assert.deepEqual(store.getState().cart.map((line) => line.quantity), [3, 1]);
+  assert.equal(store.clearPurchasedCartOnce(order.orderId, order.lines), true);
+  assert.deepEqual(store.getState().cart.map((line) => line.quantity), [3, 1]);
+  assert.equal(markers.size, 0);
+  assert.equal(JSON.stringify(order), before);
 });
 
 function savedCommerce(source, cart = [], wishlistIds = []) {

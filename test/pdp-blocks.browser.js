@@ -1,4 +1,6 @@
 /* eslint-disable no-restricted-syntax, no-await-in-loop */
+import pdpVariantFixture from './pdp-variant-fixture.js';
+
 const parameters = new URLSearchParams(window.location.search);
 
 function assert(condition, message = 'Assertion failed') {
@@ -133,7 +135,8 @@ async function setup(options = {}) {
         control.enrichmentCalls += 1;
         assert(control.enrichmentCalls === 1, 'Only one enrichment read per fixture');
         return {
-          ok: true, json: async () => ({ local: {}, dummyjson: options.enrichment || {} }),
+          ok: true,
+          json: async () => structuredClone({ local: {}, dummyjson: options.enrichment || {} }),
         };
       }
       if (url.hostname === 'api.frankfurter.dev') {
@@ -288,6 +291,31 @@ function enterQuantity(controls, win, value) {
 
 if (parameters.has('fixture')) {
   window.setupPDP = setup;
+} else if (parameters.has('variant-preview')) {
+  const fixture = await setup({
+    products: [pdpVariantFixture()],
+    layout: true,
+    blocks: ['product-image-gallery', 'product-information', 'product-actions', 'product-tabs'],
+  });
+  const context = fixture.owner.getProductDetailContext();
+  const selection = document.createElement('p');
+  selection.setAttribute('role', 'status');
+  const keyboard = document.createElement('p');
+  keyboard.id = 'variant-keyboard-result';
+  document.querySelector('main').append(selection, keyboard);
+  const off = context.subscribe((snapshot) => {
+    selection.textContent = `${snapshot.status}; ${snapshot.variantStatus ?? ''}; ${snapshot.selectionSummary ?? ''}; purchase: ${snapshot.canPurchase ?? false}`;
+  });
+  fixture.information.addEventListener('keyup', (event) => {
+    if (!['ArrowRight', 'ArrowLeft', 'Tab', ' '].includes(event.key)) return;
+    const active = document.activeElement;
+    if (!active?.matches('.swatch-input')) return;
+    const ring = active.matches(':focus-visible')
+      && getComputedStyle(active.closest('.swatch-option')).outlineStyle === 'solid';
+    keyboard.textContent = `${ring ? 'PASS' : 'FAIL'}: native keyboard focus ring; ${active.getAttribute('aria-label')}`;
+  });
+  window.addEventListener('pagehide', off, { once: true });
+  window.variantPDP = fixture;
 } else if (parameters.has('preview')) {
   document.body.classList.add('pdp-preview');
   document.querySelector('main > h1').remove();
@@ -309,6 +337,8 @@ async function run() {
     passed: 0, failed: 0, failures: [], skipped: [],
   };
   async function test(name, options, check) {
+    const skuRun = parameters.get('only') === 'sku';
+    if (skuRun !== name.startsWith('SKU:')) return;
     const presentation = ['stage3', 'stage4'].includes(parameters.get('only'));
     if (presentation && !/^Stage [34]:/.test(name)) return;
     if (parameters.get('only') === 'product-image-gallery'
@@ -366,6 +396,161 @@ async function run() {
       document.getElementById('test-results').append(result);
     }
   }
+
+  for (const source of ['local', 'dummyjson']) {
+    const raw = pdpVariantFixture(source === 'local' ? 'P001' : '1');
+    await test(`SKU: ${source} disconnected selection propagates through all PDP subscribers`, {
+      source,
+      products: [raw],
+      enrichment: { 1: { variants: raw.variants } },
+      visible: true,
+      homeCurrency: 'INR',
+      blocks: ['product-image-gallery', 'product-information', 'product-actions', 'product-tabs'],
+    }, async (fixture, win) => {
+      await waitFor(() => fixture.control.lastSnapshot?.status
+        && fixture.control.lastSnapshot.status !== 'loading');
+      assert(
+        fixture.control.lastSnapshot.status === 'ready',
+        `SKU catalogue: ${JSON.stringify(fixture.control.lastSnapshot.error)}`,
+      );
+      await priced(fixture);
+      const context = fixture.owner.getProductDetailContext();
+      const fields = [...fixture.information.querySelectorAll('.swatch-group')];
+      assert(fields.length === 2, 'Every supplied axis is rendered');
+      assert(fixture.information.querySelector('.swatch-color'));
+      assert(fixture.information.querySelector('.swatch-image')?.alt === '');
+      const radio = (id) => fixture.information.querySelector(`.swatch-input[value="${id}"]`);
+      function choose(id) {
+        const input = radio(id);
+        assert(!input.disabled, 'Incompatible and unavailable options stay reachable');
+        input.checked = true;
+        input.dispatchEvent(new win.Event('change', { bubbles: true }));
+      }
+      const originalPrice = priceText(fixture);
+      const { quote } = context.getSnapshot().pricing;
+      const reads = fixture.control.rateCalls;
+      radio('blue').focus();
+      choose('blue');
+      assert(context.getSnapshot().variantStatus === 'incomplete');
+      assert(context.getSnapshot().product === null, 'No effective SKU while incomplete');
+      assert(!fixture.information.querySelector('.product-information-content').hidden);
+      assert(fixture.information.querySelector('.product-information-description').hidden);
+      assert(!radio('small').checked && !radio('large').checked, 'Conflicting group is cleared');
+      assert(priceText(fixture) === 'Price unavailable');
+      assert(fixture.gallery.querySelector('.product-image-gallery-content').hidden);
+      assert(!selectedImage(fixture), 'Previous SKU image is removed');
+      assert(fixture.tabs.querySelector('.product-tabs-content').hidden);
+      assert(fixture.actions.querySelector('.product-actions-content').hidden);
+      assert(win.document.activeElement === radio('blue'), 'Selection retains focus');
+      choose('large');
+      const snapshot = context.getSnapshot();
+      assert(snapshot.selectedSkuId === 'blue-large' && snapshot.canPurchase === false);
+      assert(snapshot.product.price === 15 && snapshot.product.sourceCurrency === 'USD');
+      assert(fields.every((field, index) => (
+        fixture.information.querySelectorAll('.swatch-group')[index] === field
+      )), 'Group nodes survive selection updates');
+      assert(selectedImage(fixture).src.endsWith('/icons/cart.svg'));
+      assert(!fixture.tabs.querySelector('.product-tabs-content').hidden);
+      assert(fixture.tabs.querySelector('.product-tabs-panel').textContent.includes('Blue configuration overview'));
+      assert(!fixture.tabs.querySelector('.product-tabs-details').textContent.includes('Red only'));
+      assert(fixture.information.querySelector('.product-information-features').textContent.includes('Blue feature'));
+      assert(priceText(fixture) === fixture.owner.getDiscoveryPricing().formatAmount(15, 'en'));
+      assert(priceText(fixture) !== originalPrice, 'Shared pricing formats the selected SKU amount');
+      assert(context.getSnapshot().pricing.quote === quote && fixture.control.rateCalls === reads);
+      const controls = actionControls(fixture.actions);
+      assert(controls.add.disabled && controls.quantity.disabled);
+      assert(fixture.actions.querySelector('.product-actions-variant-notice').textContent
+        === 'Selected Color: Blue / Size: Large');
+      const writes = fixture.storage.writes.length;
+      controls.add.disabled = false;
+      controls.content.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+      assert(fixture.store.getState().cart.length === 0);
+      assert(fixture.storage.writes.length === writes);
+      assert(controls.error.textContent.includes('not available yet'));
+      let blocked = false;
+      try { fixture.store.addToCart(raw.id, 1); } catch { blocked = true; }
+      assert(blocked && fixture.store.getState().cart.length === 0, 'Direct commands also fail closed');
+      choose('small');
+      choose('black');
+      assert(context.getSnapshot().variantStatus === 'sold-out');
+      assert(fixture.actions.querySelector('.product-actions-availability').textContent === 'Out of stock');
+      assert(controls.add.disabled);
+    });
+  }
+
+  await test('SKU: trusted entry token restores its complete configuration', {
+    products: [pdpVariantFixture()],
+    route: '/product?productId=P001&source=local&skuId=blue-large',
+    blocks: ['product-image-gallery', 'product-information', 'product-actions', 'product-tabs'],
+  }, async (fixture) => {
+    await priced(fixture);
+    const snapshot = fixture.owner.getProductDetailContext().getSnapshot();
+    assert(snapshot.selectedSkuId === 'blue-large');
+    assert(fixture.information.querySelector('.swatch-input[value="blue"]').checked);
+    assert(fixture.information.querySelector('.swatch-input[value="large"]').checked);
+    assert(selectedImage(fixture).src.endsWith('/icons/cart.svg'));
+    assert(actionControls(fixture.actions).add.disabled);
+  });
+
+  await test('SKU: unknown entry tokens never expose a default configuration', {
+    products: [pdpVariantFixture()],
+    route: '/product?productId=P001&source=local&skuId=unknown',
+    blocks: ['product-image-gallery', 'product-information', 'product-actions', 'product-tabs'],
+  }, async (fixture) => {
+    await waitFor(() => fixture.blocks.every((block) => block.dataset.productStatus === 'invalid-configuration'));
+    assert(fixture.owner.getProductDetailContext().getSnapshot().product === null);
+    assert(!fixture.information.querySelector('.swatch-group'));
+    assert(!selectedImage(fixture));
+    assert(fixture.information.querySelector('.product-information-status').textContent.includes('not available'));
+    assert(fixture.store.getState().cart.length === 0);
+  });
+
+  const refreshed = pdpVariantFixture();
+  await test('SKU: refresh preserves nodes and removed configurations and consumers clean up safely', {
+    products: [refreshed],
+    blocks: ['product-image-gallery', 'product-information', 'product-actions', 'product-tabs'],
+  }, async (fixture, win) => {
+    await priced(fixture);
+    const context = fixture.owner.getProductDetailContext();
+    function choose(id) {
+      const input = fixture.information.querySelector(`.swatch-input[value="${id}"]`);
+      input.checked = true;
+      input.dispatchEvent(new win.Event('change', { bubbles: true }));
+    }
+    choose('blue');
+    choose('large');
+    const fields = [...fixture.information.querySelectorAll('.swatch-group')];
+    refreshed.variants.skus[1].overrides.price = 16;
+    refreshed.variants.skus[1].overrides.originalPrice = 32;
+    await fixture.store.refreshProducts();
+    await priced(fixture);
+    assert(context.getSnapshot().selectedSkuId === 'blue-large');
+    assert(context.getSnapshot().product.price === 16);
+    assert(fields.every((field, index) => (
+      fixture.information.querySelectorAll('.swatch-group')[index] === field
+    )), 'Unchanged group presentation survives a catalogue refresh');
+    refreshed.variants.skus.splice(1, 1);
+    await fixture.store.refreshProducts();
+    assert(context.getSnapshot().status === 'configuration-required');
+    assert(Object.keys(context.getSnapshot().variantSelections).length === 0);
+    assert(!selectedImage(fixture));
+    const parent = fixture.information.parentElement;
+    const oldRadio = fixture.information.querySelector('.swatch-input[value="red"]');
+    fixture.information.remove();
+    await waitFor(() => fixture.control.active === 3);
+    const revision = context.getSnapshot().variantRevision;
+    oldRadio.checked = true;
+    oldRadio.dispatchEvent(new win.Event('change', { bubbles: true }));
+    assert(context.getSnapshot().variantRevision === revision, 'Detached Swatches release listeners');
+    parent.append(fixture.information);
+    fixture.redecorate(fixture.information);
+    await waitFor(() => fixture.control.active === 4);
+    assert(fixture.information.querySelectorAll('.swatch-group').length === 2);
+    choose('red');
+    choose('small');
+    assert(context.getSnapshot().selectedSkuId === 'red-small');
+    assert(context.getSnapshot().variantRevision === revision + 2, 'Reconnect does not duplicate listeners');
+  });
 
   for (const source of ['local', 'dummyjson']) {
     const id = source === 'local' ? 'P001' : '1';
@@ -751,7 +936,7 @@ async function run() {
       assert(dialog.open);
       fixture.gallery.querySelector('.product-image-gallery-close').click();
       assert(!dialog.open && win.document.activeElement === expand);
-      const variant = fixture.information.querySelectorAll('.product-information-variant-radio')[1];
+      const variant = fixture.information.querySelectorAll('.swatch-input')[1];
       assert(!fixture.information.querySelector('.product-information-variant-price'));
       assert(
         variant.parentElement.getBoundingClientRect().height + 0.1 >= 44,
@@ -766,7 +951,7 @@ async function run() {
       assert(variantNotice.textContent.includes('16 GB'));
       assert(fixture.store.getState().products[0].price === 10);
       assert(fixture.store.getState().cart.length === 0);
-      assert(fixture.information.querySelector('.product-information-variant-label').textContent === 'RAM: 16 GB');
+      assert(fixture.information.querySelector('.swatch-legend').textContent === 'RAM: 16 GB');
       const notices = [...win.document.querySelectorAll('[data-product-disclosure]')];
       assert(notices.filter((node) => !node.hidden).length === 1, 'One consolidated disclosure');
       const labels = [...fixture.tabs.querySelectorAll('.product-tabs-details dt')];
@@ -3764,4 +3949,5 @@ async function run() {
   document.title = `${results.passed} passed, ${results.failed} failed`;
 }
 
-if (!parameters.has('fixture') && !parameters.has('preview')) await run();
+if (!parameters.has('fixture') && !parameters.has('preview')
+  && !parameters.has('variant-preview')) await run();

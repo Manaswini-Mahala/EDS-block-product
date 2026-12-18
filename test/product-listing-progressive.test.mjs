@@ -11,6 +11,7 @@ import { selectAddCapacity } from '../scripts/selectors/cart-selectors.js';
 import { buildCartUrl, buildProductUrl } from '../scripts/utils/product-navigation.js';
 import productDiscoveryConfig, { discoveryDesktopMedia } from '../scripts/config/product-discovery.js';
 import * as productConstants from '../scripts/constants/product-constants.js';
+import createProductCard from '../components/product-card/product-card.js';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -234,6 +235,7 @@ async function fixture({
     },
   };
   const dependencies = {
+    '../../components/product-card/product-card.js': { default: createProductCard },
     '../../scripts/constants/product-constants.js': productConstants,
     '../../scripts/state/app-state.js': state,
     '../../scripts/selectors/cart-selectors.js': { selectAddCapacity },

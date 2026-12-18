@@ -12,6 +12,8 @@
     "types": []
   },
   "include": [
+    "components/product-card/product-card.js",
+    "components/swatch/swatch.js",
     "scripts/state/internal/payment-commands.js",
     "scripts/state/internal/checkout-details-commands.js",
     "scripts/state/internal/checkout-preferences-commands.js",

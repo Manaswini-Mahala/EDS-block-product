@@ -40,7 +40,9 @@ function deferred() {
   const promise = new Promise((fulfilled, rejected) => { resolve = fulfilled; reject = rejected; });
   return { promise, resolve, reject };
 }
-function fixture({ factory = createPaymentCommands, onPublish = () => {} } = {}) {
+function fixture({
+  factory = createPaymentCommands, onPublish = () => {}, canSubmitItems = () => true,
+} = {}) {
   let state = Object.freeze({
     payment: emptyPayment(),
     cart: Object.freeze([{ productId: 'P001', quantity: 1 }]),
@@ -50,6 +52,7 @@ function fixture({ factory = createPaymentCommands, onPublish = () => {} } = {})
   let reads = 0;
   let sourceReads = 0;
   const commands = factory({
+    canSubmitItems,
     getState: () => { reads += 1; return state; },
     publishPayment: (payment) => {
       assert(Object.isFrozen(payment));
@@ -71,6 +74,36 @@ function fixture({ factory = createPaymentCommands, onPublish = () => {} } = {})
     replace: (changes) => { state = Object.freeze({ ...state, ...changes }); },
   };
 }
+
+test('SKU admission preserves dispatched idempotent promises while rejecting a new submission', async () => {
+  let admitted = true;
+  let calls = 0;
+  const { commands } = fixture({ canSubmitItems: () => admitted });
+  const pending = deferred();
+  const service = { submitOrder: () => { calls += 1; return pending.promise; } };
+  const first = commands.submitPayment(input, id, { service });
+  admitted = false;
+  assert.equal(commands.submitPayment(input, id, { service }), first);
+  await assert.rejects(commands.submitPayment(input, orderId, { service }), {
+    code: 'PAYMENT_DISABLED',
+  });
+  assert.equal(calls, 1);
+  pending.resolve(result());
+  assert.equal((await first).orderId, orderId);
+});
+
+test('SKU admission rechecks after processing publication before dispatch', async () => {
+  let admitted = true;
+  let calls = 0;
+  const { commands } = fixture({
+    canSubmitItems: () => admitted,
+    onPublish: (payment) => { if (payment.status === 'processing') admitted = false; },
+  });
+  await assert.rejects(commands.submitPayment(input, id, {
+    service: { submitOrder: () => { calls += 1; return Promise.resolve(result()); } },
+  }), { code: 'PAYMENT_DISABLED' });
+  assert.equal(calls, 0);
+});
 
 test('factory construction is inert and default client initialization stays lazy across reset', async () => {
   const url = new URL('../scripts/state/internal/payment-commands.js', import.meta.url);

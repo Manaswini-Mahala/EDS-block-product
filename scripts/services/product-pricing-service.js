@@ -1,7 +1,9 @@
 import currencyConfig from '../config/currency.js';
 import createProductCurrencyLoader from '../config/product-currency.js';
 import createCurrencyService from './currency-service.js';
-import { cartPriceKey, resolveCartProduct } from '../selectors/cart-selectors.js';
+import {
+  cartPriceKey, resolveCartProduct, selectCartUnitPrice,
+} from '../selectors/cart-selectors.js';
 import { MAX_TIMER_DELAY_MS } from '../constants/runtime-constants.js';
 
 /** @typedef {import('../models/currency').CurrencyCode} CurrencyCode */
@@ -52,6 +54,8 @@ export default function createProductPricingService({
     error: null,
     amounts: emptyAmounts,
     comparisons: emptyAmounts,
+    configurationAmounts: emptyAmounts,
+    configurationComparisons: emptyAmounts,
   });
 
   /** @param {ProductPricingSnapshot} value */
@@ -93,6 +97,8 @@ export default function createProductPricingService({
       error: null,
       amounts: emptyAmounts,
       comparisons: emptyAmounts,
+      configurationAmounts: emptyAmounts,
+      configurationComparisons: emptyAmounts,
     });
     if (state.status !== 'ready' || requestRevision !== revision || !listeners.size) return;
     Promise.resolve().then(async () => {
@@ -115,40 +121,50 @@ export default function createProductPricingService({
       currencyService.convertAmount(0, quote);
       /** @type {Map<string, import('../models/currency').PriceComparison>} */
       const comparisons = new Map();
-      const amounts = Object.fromEntries(state.products.flatMap((product) => {
-        const group = product.variantGroups?.[0];
-        return [
-          product,
-          ...(group?.options.filter((option) => (
-            option.id !== group.defaultVariantId
-          )).map((option) => ({
-            ...resolveCartProduct(product, option.id),
-            id: cartPriceKey(product.id, option.id),
-          })) ?? []),
-        ];
-      }).filter(
-        (product) => Number.isFinite(product.price),
-      ).map((product) => {
-        if (product.sourceCurrency !== currencyConfig.canonicalCurrency) {
+      /** @type {Map<string, import('../models/currency').PriceComparison>} */
+      const configurationComparisons = new Map();
+      /** @type {Map<string, import('../models/currency').Money>} */
+      const amounts = new Map();
+      /** @type {Map<string, import('../models/currency').Money>} */
+      const configurationAmounts = new Map();
+      /** @param {import('../models/product').Product} product
+       * @param {string | undefined} variantId */
+      function priceProduct(product, variantId) {
+        const effective = variantId === undefined
+          ? product : resolveCartProduct(product, variantId);
+        if (!Number.isFinite(effective.price)) return;
+        const key = cartPriceKey(product.id, variantId);
+        const prices = variantId === undefined ? amounts : configurationAmounts;
+        const sales = variantId === undefined ? comparisons : configurationComparisons;
+        if (effective.sourceCurrency !== currencyConfig.canonicalCurrency) {
           throw new TypeError('Product prices must retain their canonical USD currency.');
         }
-        const canonicalPrice = /** @type {number} */ (product.price);
+        const canonicalPrice = /** @type {number} */ (effective.price);
         const amount = currencyService.convertAmount(canonicalPrice, quote);
-        const { originalPrice } = product;
-        if (product.pdpContentProvenance?.kind !== 'demonstration'
+        const { originalPrice } = effective;
+        if (effective.pdpContentProvenance?.kind !== 'demonstration'
           && typeof originalPrice === 'number' && Number.isFinite(originalPrice)
           && originalPrice > canonicalPrice) {
           try {
             const comparison = currencyService.compareAmounts(canonicalPrice, originalPrice, quote);
             if (comparison) {
-              comparisons.set(product.id, Object.freeze({ ...comparison, current: amount }));
+              sales.set(key, Object.freeze({ ...comparison, current: amount }));
             }
           } catch {
-            comparisons.delete(product.id);
+            sales.delete(key);
           }
         }
-        return [product.id, amount];
-      }));
+        prices.set(key, amount);
+      }
+      state.products.forEach((product) => {
+        priceProduct(product, undefined);
+        const group = product.variantGroups?.[0];
+        const tokens = product.variants?.legacy === false
+          ? product.variants.skus.map((sku) => sku.id)
+          : group?.options.filter((option) => option.id !== group.defaultVariantId)
+            .map((option) => option.id) ?? [];
+        tokens.forEach((token) => priceProduct(product, token));
+      });
       deadline = Math.min(authority.expiresAt, quote.expiresAt);
       if (deadline <= now()) throw new Error('Pricing has expired.');
       freshRateRequired = false;
@@ -162,8 +178,10 @@ export default function createProductPricingService({
         revision: requestRevision,
         quote,
         error: null,
-        amounts: Object.freeze(amounts),
+        amounts: Object.freeze(Object.fromEntries(amounts)),
         comparisons: Object.freeze(Object.fromEntries(comparisons)),
+        configurationAmounts: Object.freeze(Object.fromEntries(configurationAmounts)),
+        configurationComparisons: Object.freeze(Object.fromEntries(configurationComparisons)),
       });
     }).catch(() => {
       if (requestRevision !== revision || !listeners.size) return;
@@ -175,6 +193,8 @@ export default function createProductPricingService({
         error: Object.freeze({ code: 'INVALID_DATA', message: 'Prices are unavailable.', status: null }),
         amounts: emptyAmounts,
         comparisons: emptyAmounts,
+        configurationAmounts: emptyAmounts,
+        configurationComparisons: emptyAmounts,
       });
     });
   }
@@ -233,16 +253,17 @@ export default function createProductPricingService({
         error: null,
         amounts: emptyAmounts,
         comparisons: emptyAmounts,
+        configurationAmounts: emptyAmounts,
+        configurationComparisons: emptyAmounts,
       });
     };
   }
 
-  /** @param {string} id @param {string} [locale] @returns {string | null} */
-  function formatPrice(id, locale) {
-    const current = getSnapshot();
-    if (current.status !== 'ready'
-      || !Object.prototype.hasOwnProperty.call(current.amounts, id)) return null;
-    return currencyService.formatMoney(current.amounts[id], locale);
+  /** @param {string} id @param {string} [locale] @param {string} [variantId]
+   * @returns {string | null} */
+  function formatPrice(id, locale, variantId) {
+    const amount = selectCartUnitPrice(getSnapshot(), id, variantId);
+    return amount ? currencyService.formatMoney(amount, locale) : null;
   }
 
   /** @param {number} amount @param {string} [locale] @returns {string | null} */
@@ -286,13 +307,15 @@ export default function createProductPricingService({
     }
   }
 
-  /** @param {string} id @param {string} [locale]
+  /** @param {string} id @param {string} [locale] @param {string} [variantId]
    * @returns {import('../models/product-discovery').FormattedPriceComparison | null} */
-  function formatComparison(id, locale) {
+  function formatComparison(id, locale, variantId) {
     const current = getSnapshot();
+    const values = variantId === undefined ? current.comparisons : current.configurationComparisons;
+    const key = cartPriceKey(id, variantId);
     if (current.status !== 'ready'
-      || !Object.prototype.hasOwnProperty.call(current.comparisons, id)) return null;
-    const comparison = current.comparisons[id];
+      || !values || !Object.hasOwn(values, key)) return null;
+    const comparison = values[key];
     return Object.freeze({
       current: currencyService.formatMoney(comparison.current, locale),
       original: currencyService.formatMoney(comparison.original, locale),

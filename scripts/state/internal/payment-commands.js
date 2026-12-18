@@ -12,10 +12,11 @@ import createPaymentService, { PaymentServiceError } from '../../services/paymen
 /** @param {{
  * getState: () => Pick<AppState, 'payment'>,
  * publishPayment: (payment: PaymentState) => AppState,
- * resolveSourceSelection: () => SourceSelection
+ * resolveSourceSelection: () => SourceSelection,
+ * canSubmitItems?: (items: SubmissionInput['items']) => boolean
  * }} dependencies */
 export default function createPaymentCommands({
-  getState, publishPayment: publish, resolveSourceSelection,
+  getState, publishPayment: publish, resolveSourceSelection, canSubmitItems = () => true,
 }) {
   /** @type {PaymentClient | undefined} */
   let paymentService;
@@ -126,11 +127,15 @@ export default function createPaymentCommands({
     if (paymentRequests.has(identity)) {
       return /** @type {Promise<Submission>} */ (paymentRequests.get(identity));
     }
+    if (Array.isArray(input.items) && !canSubmitItems(input.items)) {
+      return Promise.reject(new PaymentServiceError('PAYMENT_DISABLED'));
+    }
     const client = paymentClient(service);
     const generation = paymentGeneration;
     const request = trackPaymentRequest(
       identity,
       () => {
+        if (!canSubmitItems(input.items)) throw new PaymentServiceError('PAYMENT_DISABLED');
         if (canSubmit && (generation !== paymentGeneration || !canSubmit())) {
           throw new PaymentServiceError('PAYMENT_DISABLED');
         }

@@ -1,10 +1,10 @@
 import { getProductSourceSelection } from '../../scripts/state/app-state.js';
 import { selectRelatedProducts } from '../../scripts/selectors/related-product-selectors.js';
+import createProductCard from '../../components/product-card/product-card.js';
 import { getDiscoveryPricing } from '../../scripts/controllers/product-discovery-context.js';
 import { productDetailMessage, watchProductDetail } from '../../scripts/utils/product-detail-block.js';
-import { buildProductUrl } from '../../scripts/utils/product-navigation.js';
 import {
-  PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT, PRODUCT_IMAGE_UNAVAILABLE_TEXT,
+  PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
 } from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
@@ -74,7 +74,6 @@ export default function decorate(block) {
   let catalogue;
   let rows = [];
   let listeners;
-  let mediaListeners;
   let resizeObserver;
   let scrollTimer;
   let position = 0;
@@ -91,7 +90,7 @@ export default function decorate(block) {
     rows.forEach(({ node, link }, index) => {
       const visible = index >= position && index < end;
       node.inert = !visible;
-      link.tabIndex = visible ? 0 : -1;
+      if (link) link.tabIndex = visible ? 0 : -1;
     });
     const text = rows.length ? `Products ${position + 1}\u2013${end} of ${rows.length}` : '';
     if (range.textContent !== text) range.textContent = text;
@@ -131,65 +130,6 @@ export default function decorate(block) {
     scrollToPosition(true);
   }
 
-  function reconcileImage(row) {
-    if (!row.image?.complete) return;
-    const loaded = row.image.naturalWidth > 0;
-    row.image.hidden = !loaded;
-    row.fallback.hidden = loaded;
-  }
-
-  function bindImages() {
-    mediaListeners?.abort();
-    mediaListeners = new doc.defaultView.AbortController();
-    rows.forEach((row) => {
-      if (!row.image) return;
-      const options = { signal: mediaListeners.signal };
-      row.image.addEventListener('load', () => reconcileImage(row), options);
-      row.image.addEventListener('error', () => reconcileImage(row), options);
-      reconcileImage(row);
-    });
-  }
-
-  function card(product, source) {
-    const node = element('li', 'related-products-card');
-    node.dataset.productId = product.id;
-    const media = element('div', 'related-products-media');
-    const fallback = element('span', 'related-products-image-fallback', PRODUCT_IMAGE_UNAVAILABLE_TEXT);
-    media.append(fallback);
-    let image;
-    if (product.image?.trim()) {
-      image = element('img');
-      image.alt = product.name;
-      image.width = 480;
-      image.height = 360;
-      image.loading = 'lazy';
-      image.decoding = 'async';
-      image.src = product.image;
-      media.append(image);
-    }
-    const body = element('div', 'related-products-card-content');
-    const title = element(headingTag, 'related-products-name');
-    const link = element('a', 'related-products-link', product.name);
-    link.href = buildProductUrl(product.id, source);
-    title.append(link);
-    body.append(title);
-    if (Number.isFinite(product.rating)) {
-      const rating = element('p', 'related-products-rating ds-rating');
-      rating.setAttribute('role', 'img');
-      rating.setAttribute('aria-label', `Rating: ${product.rating} out of 5`);
-      const star = element('span', 'related-products-star ds-rating-star');
-      star.setAttribute('aria-hidden', 'true');
-      rating.append(star, doc.createTextNode(String(product.rating)));
-      body.append(rating);
-    }
-    const price = element('p', 'related-products-price');
-    body.append(price);
-    node.append(media, body);
-    return {
-      node, link, product, price, image, fallback,
-    };
-  }
-
   function render(snapshot) {
     block.dataset.productStatus = snapshot.status;
     block.setAttribute('aria-busy', String(snapshot.status === 'loading'));
@@ -204,23 +144,30 @@ export default function decorate(block) {
       currentProduct = snapshot.product;
       catalogue = snapshot.appState.products;
       const { source } = getProductSourceSelection();
+      rows.forEach(({ card }) => card.disconnect());
       rows = selectRelatedProducts(currentProduct, catalogue, 6)
-        .map((product) => card(product, source));
+        .map((product) => {
+          const card = createProductCard(product, {
+            document: doc, source, headingTag, presentation: 'summary', priceText: '',
+          });
+          return {
+            node: card.element, link: card.link, product, card,
+          };
+        });
       list.replaceChildren(...rows.map(({ node }) => node));
       list.hidden = !rows.length;
       empty.hidden = rows.length > 0;
-      bindImages();
       position = 0;
       reconcileLayout();
     }
     updateWindow(position);
-    rows.forEach(({ product, price }) => {
+    rows.forEach(({ product, card }) => {
       const formatted = pricing.formatPrice(product.id, locale);
       const unavailable = !Number.isFinite(product.price)
         || ['ready', 'error'].includes(snapshot.pricing.status);
       const text = formatted
         ?? (unavailable ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
-      if (price.textContent !== text) price.textContent = text;
+      card.update({ priceText: text });
     });
     const { quote, targetCurrency } = snapshot.pricing;
     const text = rows.length && snapshot.pricing.status === 'ready' && quote.target !== targetCurrency
@@ -231,11 +178,10 @@ export default function decorate(block) {
 
   const lifecycle = watchProductDetail(block, render, () => {
     listeners?.abort();
-    mediaListeners?.abort();
+    rows.forEach(({ card }) => card.disconnect());
     resizeObserver?.disconnect();
     doc.defaultView.clearTimeout(scrollTimer);
     listeners = null;
-    mediaListeners = null;
   });
   function connect() {
     if (!listeners) {
@@ -256,7 +202,7 @@ export default function decorate(block) {
         if (list.clientWidth !== lastWidth || size !== pageSize) reconcileLayout();
       });
       resizeObserver.observe(list);
-      bindImages();
+      rows.forEach(({ card }) => card.connect());
     }
     lifecycle.connect();
     reconcileLayout();

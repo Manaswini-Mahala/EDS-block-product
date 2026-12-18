@@ -1,6 +1,7 @@
 import * as store from '../../scripts/state/app-state.js';
 import {
-  cartIdentity, cartPriceKey, selectCart, selectProductCartQuantity,
+  cartIdentity, selectCart, selectCartUnitPrice, selectAddCapacity, canPurchaseProduct,
+  resolveCartSku,
 } from '../../scripts/selectors/cart-selectors.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import readProductSource from '../../scripts/config/product-source.js';
@@ -249,15 +250,16 @@ export default function decorate(block) {
     const entry = rows.get(key);
     entry.current = line;
     const { product } = line;
-    const group = product?.variantGroups?.[0];
-    const option = group?.options.find((value) => (
-      value.id === (line.variantId ?? group.defaultVariantId)
-    ));
-    const label = option ? ` - ${group.label}: ${option.label} (${option.sku})` : '';
+    const label = line.selectionSummary ? ` - ${line.selectionSummary} (${product.sku})` : '';
     const name = `${product?.name ?? `Unavailable product (${line.productId})`}${label}`;
     entry.link.textContent = name;
-    if (product) entry.link.href = buildProductUrl(line.productId, source);
-    else entry.link.removeAttribute('href');
+    if (product) {
+      entry.link.href = buildProductUrl(
+        line.productId,
+        source,
+        resolveCartSku(product, line.variantId)?.id,
+      );
+    } else entry.link.removeAttribute('href');
     entry.description.textContent = product?.description ?? '';
     const url = product?.image || '';
     if (entry.imageUrl !== url) {
@@ -277,15 +279,17 @@ export default function decorate(block) {
       }
     }
     const snapshot = pricing?.getSnapshot();
-    const priceKey = cartPriceKey(line.productId, line.variantId);
-    const amount = saved && snapshot?.status === 'ready' && Object.hasOwn(snapshot.amounts, priceKey)
-      ? snapshot.amounts[priceKey] : line.unitPrice;
+    const amount = saved && product
+      ? selectCartUnitPrice(snapshot, line.productId, line.variantId) : line.unitPrice;
     entry.unit.textContent = money(amount);
     entry.total.textContent = money(line.lineTotal);
     let issueText = saved ? '' : line.issues.join(' ');
     if (saved && product?.stock === undefined) issueText = UNKNOWN_STOCK_MESSAGE;
     if (saved && (!product || product.availability === false || product.stock === 0)) {
       issueText = 'Currently unavailable.';
+    }
+    if (saved && product && !canPurchaseProduct(product)) {
+      issueText = 'Purchasing SKU configurations is not available yet.';
     }
     entry.issues.textContent = issueText;
     entry.issues.hidden = !entry.issues.textContent;
@@ -304,10 +308,9 @@ export default function decorate(block) {
     if (!saved) {
       if (doc.activeElement !== entry.input) entry.input.value = String(line.quantity);
       entry.decrease.disabled = line.quantity <= 1;
-      entry.increase.disabled = !product || product.availability === false
-        || selectProductCartQuantity(store.getState().cart, line.productId)
-          >= (product.stock ?? Number.MAX_SAFE_INTEGER);
-    } else entry.move.disabled = !product || product.availability === false || product.stock === 0;
+      entry.increase.disabled = !product || !canPurchaseProduct(product)
+        || selectAddCapacity(store.getState(), product, line.variantId) === 0;
+    } else entry.move.disabled = !line.canRestore;
     return entry.row;
   }
 

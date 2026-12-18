@@ -150,11 +150,271 @@ Future API changes need producer/consumer tests against both candidate and pinne
 consumers; matching declarations alone do not prove deployed wire compatibility.
 Core implementation checking now includes product adapters/normalization, currency
 and pricing services, Product/Related/Payment Selectors and the canonical
-[App State](scripts/state/app-state.js). Passing coverage is 59/94 implementations
-(62.8%), retaining all 57 previously protected implementations and adding source
-definitions and review storage. App State uses the existing readonly snapshot contract,
+[App State](scripts/state/app-state.js). Passing coverage is 61/96 implementations
+(63.5%), retaining all 60 previously protected implementations and adding the shared
+Swatch renderer. App State uses the existing readonly snapshot contract,
 typed publication/subscription boundaries and pending requests; its single snapshot,
 55 public exports and command-factory ownership remain unchanged.
+
+### Shared Product Card (Phase 5A)
+
+[Product Card](components/product-card/product-card.js) renders the normalized Product
+contract with bounded `full`, `summary` and `recommendation` presets, used by Product
+Listing, Related Products and AI Recommendations respectively. Shared field builders
+own media, title/navigation, rating, price text and optional action controls.
+The [UI contract](components/product-card/product-card.types.d.ts) accepts the owning document,
+source, formatted `priceText`, heading/layout/loading options and optional `onAdd`
+and `onCompare` callbacks. Its handle exposes `element`, `link`, `update`, `connect`
+and `disconnect`; updates retain existing title/control nodes.
+
+Parents retain collection layouts, keyed reconciliation, subscriptions, pricing
+services and fallback decisions, eligibility, business actions, feedback and carousel
+behavior. The component neither imports App State nor creates pricing services.
+Recommendation cards remain plain, without new links or actions.
+Each consuming block imports [shared card CSS](components/product-card/product-card.css) from its
+own stylesheet, so Related/AI cards do not depend on Listing being present. Rendered
+cards need no individual EDS decoration.
+
+For standalone use, load [design tokens](styles/tokens.css),
+[design-system controls and ratings](styles/components.css), and the component CSS,
+then import the component ES module. No Product Listing CSS or global page stylesheet
+is required. Supply an `article` root outside a list. The component owns internal
+layout and media dimensions; the parent owns collection layout and spacing.
+Full grid cards have their own nine tracks by default. Listing alone opts into
+cross-card row alignment with `--product-card-rows: subgrid` and a nine-row placement;
+neither is required by standalone consumers. Recommendation typography and responsive
+image bounds are explicit, matching the existing shared design-system defaults.
+Open [the isolated fixture](test/product-card.html) for all presets, 280/768/1120px
+viewports, callbacks, focused updates, image fallback and lifecycle checks.
+
+Focused native checks:
+`node --experimental-vm-modules --test --test-concurrency=1 test/product-card.test.mjs test/product-listing-progressive.test.mjs test/ai-product-recommendation.test.mjs test/related-product-selectors.test.mjs`.
+The standalone authorable Product Card block and Phase 5B presentation-configuration
+improvements remain pending; neither changes existing DA.live authoring in this phase.
+
+### Shared Swatches (Phase 6A)
+
+[Swatches](components/swatch/swatch.js) render one named group of native radios.
+The [UI-only contract](components/swatch/swatch.types.d.ts) supports text, hexadecimal color
+and HTTP(S) image presentations, visible text fallback, selected/disabled/unavailable
+states and `onSelect(groupId, optionId)`. `createSwatchGroup(group, options)` returns
+`element`, `update`, `connect` and `disconnect`. Updates preserve control nodes;
+unavailable presentation alone does not disable selection. The parent owns selection,
+eligibility and business behavior.
+
+Phase 6A connected Product Information to Detail Context while preserving the original
+single RAM group; Phase 6C below extends that wiring to all supplied groups. No stock,
+persistence or payment contracts change. [Swatch CSS](components/swatch/swatch.css) owns all internal presentation,
+including typography and focus, with token fallbacks for isolated consumers.
+Product Information imports it; other consumers can load the stylesheet directly.
+Swatches retain standalone token fallbacks and need no global stylesheet.
+Both reusable views now live under `components/<name>/` with their CSS and UI types.
+The `.types.d.ts` suffix deliberately avoids shadowing each JavaScript implementation;
+strict baseline identities move with the implementations, without checker exceptions.
+
+Run `node --experimental-vm-modules --test --test-concurrency=1 test/swatch.test.mjs`
+for component cases.
+Open `/test/swatch.html` for CSS independence (no Product Information or global styles),
+broken-image and native keyboard verification. Existing PDP integration remains in
+`/test/pdp-blocks.html?only=stage4`. Multi-group resolution/purchasing, inventory changes
+and later Phase 6 batches require separate approval.
+
+### Canonical SKU foundation (Phase 6B)
+
+[Portable contracts](scripts/models/product.d.ts) now distinguish product identity,
+group/option identity, internal SKU identity and merchant SKU codes. Trusted input
+uses `variants: { groups, skus, defaultSkuId, inventory }`; each SKU supplies exactly
+one option for every group. New-format limits are four groups, 50 options per group
+and 200 explicit SKUs. Missing combinations are never synthesized.
+
+Synthetic example (not production catalogue data; product-level price is 20):
+
+```js
+const variants = {
+  groups: [
+    { id: 'color', label: 'Color', options: [
+      { id: 'red', label: 'Red', presentation: { kind: 'color', value: '#f00' } },
+      { id: 'blue', label: 'Blue' },
+    ] },
+    { id: 'size', label: 'Size', options: [
+      { id: 'small', label: 'S' }, { id: 'large', label: 'L' },
+    ] },
+  ],
+  skus: [
+    { id: 'red-small', sku: 'SHIRT-R-S',
+      selections: { color: 'red', size: 'small' }, overrides: {} },
+    { id: 'red-large', sku: 'SHIRT-R-L',
+      selections: { color: 'red', size: 'large' }, overrides: { price: 24 } },
+    { id: 'blue-small', sku: 'SHIRT-B-S',
+      selections: { color: 'blue', size: 'small' }, overrides: { availability: false } },
+  ],
+  defaultSkuId: 'red-small',
+  inventory: 'shared',
+};
+```
+
+The existing [normalizer](scripts/services/product-normalizer.js) accepts either
+this definition or legacy `variantGroups`, never both. Legacy options become explicit
+SKUs with their original option IDs, merchant codes, defaults and shared inventory.
+Normalized `variants` captures a detached, frozen product-level `base`; every resolution
+starts there. `variantGroups` remains a derived, frozen compatibility view for legacy
+consumers, not a second editable definition. Its reference stays stable across selections.
+Products without variants are unchanged.
+
+[Pure variant functions](scripts/selectors/product-variant-selectors.js):
+
+- `productVariantError(groups, product)` retains legacy validation and field errors.
+- `variantDefinitionError(input, product, base?)` validates new trusted definitions.
+- `normalizeProductVariants(product, input, legacy, base?)` establishes canonical data.
+- `resolveDefaultVariantSelections(product)` returns the default SKU's selections.
+- `findMatchingSkus(product, selections)` matches partial selections.
+- `updateVariantSelections(product, selections, groupId, optionId)` preserves the new
+  choice and retains compatible prior choices in configured group order, clearing conflicts.
+- `selectCompatibleVariantOptions(product, selections)` reports compatibility and availability
+  separately, ignoring the current value of the group being evaluated.
+- `resolveSelectedSku(product, selections)` returns one complete SKU or `null` for partial
+  or nonexistent combinations. Sold-out combinations still resolve.
+- `resolveEffectiveProduct(product, skuId)` applies one SKU to the captured base.
+- `selectSkuAvailability(product, skuId)` reads inventory without materializing another Product.
+- `variantSelectionSummary(product, selections)` uses configured group order and labels.
+- `resolveProductVariant(product, selections)` preserves the default-filled public API.
+
+Unknown groups/options fail explicitly in the new selection functions. The legacy wrapper
+retains its existing handling of extra selection keys. Availability is not checkout
+eligibility: existing cart verification still requires trusted stock and current pricing.
+`shared` inventory prohibits stock overrides in new definitions; `sku` requires explicit
+nonnegative integer stock on every SKU. Historical legacy stock overrides remain supported.
+Inventory fields with no SKU overrides remain owned by the current product snapshot.
+
+Overrides retain existing price/discount, text, specification and availability policies.
+Optional `media: { image?, images?, media360? }` replaces the whole media bundle and requires
+an image or nonempty image list; absent media restores product-level fallback. Relative
+references resolve at the catalogue/enrichment boundary. Credentials and unsafe schemes
+are rejected. Swatch images require HTTP(S); SKU media preserves the existing trusted
+Local file-base allowance. Text and three/six-digit hexadecimal color presentations
+remain compatible with the separate Swatch UI contract.
+
+Focused synthetic coverage is in [SKU tests](test/product-skus.test.mjs). No production
+catalogue, enrichment, PDP selection, cart identity/persistence, checkout, payment,
+backend runtime or revision pin changes are part of this foundation batch. Phase 6C
+adds PDP selection below; new-format commerce integration remains deferred.
+
+### Generic PDP selection and Pub/Sub (Phase 6C)
+
+[Detail Context](scripts/controllers/product-detail-context.js) remains the sole PDP
+selection owner, using shared selectors and the existing App State/Pricing subscriptions.
+It initializes a complete default selection map, or restores an explicit trusted SKU,
+and publishes coherent frozen snapshots. Cleared groups have no selected key: consumers
+must not substitute defaults. The pure conflict-clearing helper preserves the newly
+chosen option, then retains compatible earlier choices in configured group order.
+It never selects replacements, so disconnected combinations remain reachable.
+
+Ready snapshots now expose `catalogueProduct`, `variantGroups`, `variantSelections`,
+`variantOptions`, `variantStatus`, `selectedSkuId`, `selectionSummary`,
+`defaultVariantSelected` and `canPurchase`, alongside effective `product` and the existing
+shared snapshots. Variant status distinguishes `none`, `resolved`, `sold-out`,
+`incomplete` and `nonexistent`. `configuration-required` has `product: null`: Information
+retains the title and all Swatches, shows an explicit unavailable price and hides SKU
+content. Gallery clears its previous image; Tabs and Actions hide their effective content.
+An unknown entry SKU produces `invalid-configuration`, never a default substitute.
+
+Information keys shared Swatch instances by group and presentation, preserving controls
+and focus through selection changes, price publications and unchanged catalogue refreshes.
+Unavailable options remain selectable, with an explanation that conflicting choices
+may be cleared. Swatch internals/CSS remain independent. Blocks still communicate
+through Detail Context, not sibling DOM access. Resolved products reuse the shared
+pricing service's `formatAmount`/`formatComparisonAmounts` and current quote; no new
+conversion or price calculation is introduced. Effective Product references are cached
+when the catalogue Product and SKU identity have not changed.
+
+On refresh, valid choices are retained without filling added groups. Removing the
+selected SKU clears selections for explicit reconfirmation, rather than choosing a
+replacement SKU. Removing a selected variant definition cannot silently become a plain
+product purchase.
+
+`buildProductUrl(productId, source, skuId?)` optionally adds `skuId`, the canonical
+internal SKU ID (not the merchant code). Grammar, bounds and reserved identifiers are
+validated by the navigation helper; Detail Context validates membership against the
+trusted product. Example: `/product?productId=P001&source=local&skuId=blue-large`.
+Existing ID/source-only URLs and source locking are unchanged. Phase 6D below adds cart links.
+
+New-format purchasing is deliberately blocked by the code-controlled Phase 6D boundary,
+including Actions, direct App State commands and checkout admission.
+Unsupported stored lines remain visible/ineligible without changing persistence formats
+or dropping quantities. Legacy and nonvariant products retain their purchasing path.
+Frontend commerce support is described below; backend SKU integration remains deferred.
+
+Synthetic native/browser coverage shares [one fixture](test/pdp-variant-fixture.js).
+Open `/test/pdp-blocks.html?only=sku` for focused propagation, restoration, refresh,
+purchase-blocking and cleanup checks, or `?variant-preview` for real keyboard verification.
+The existing `?only=stage4` fixture verifies preserved Local/DummyJSON PDP behavior.
+No production catalogue/enrichment, DA.live, financial formulas, backend or pins change.
+
+### Frontend SKU commerce and pricing (Phase 6D)
+
+The commerce v3 envelope and `CartEntry` shape are unchanged. For new-format products,
+`variantId` is the explicit canonical SKU ID, **including the default SKU**. Omitted,
+unknown and option-only tokens are invalid; they never select a replacement/default.
+Legacy defaults remain omitted and legacy alternate option IDs remain unchanged.
+`cartIdentity(productId, variantId)` continues to use a JSON tuple for cart, saved
+entries, payment items and purchased-cart journals.
+
+[Cart selectors](scripts/selectors/cart-selectors.js) own the shared boundary:
+
+- `normalizeCartVariantId` validates identity without granting purchase permission.
+- `resolveCartSku` and `resolveCartProduct` resolve only supplied trusted combinations.
+- `cartSelectionSummary` supplies all group labels to Cart and Order Summary.
+- `selectInventoryCartQuantity` aggregates by product for legacy/shared inventory and
+  by exact product/SKU tuple for new-format `sku` inventory.
+- `selectAddCapacity(snapshot, product, variantId?)` uses that same inventory scope.
+  Additions, quantity increases and saved restoration share the state stock checks;
+  checkout uses the same quantity selector. Unknown stock permits additions but
+  blocks checkout. Invalid/removed entries remain visible, reducible and removable.
+- `selectCartLines(snapshot, pricing)` exposes the frozen merchandise lines, shared
+  inventory checks and Money derivation without frontend release admission. Backend
+  SKU quotes reuse it with independent default-closed admission; frontend `selectCart`
+  retains its existing purchase gate and saved-entry projection.
+- `canPurchaseProduct` is the release admission check, separate from data resolution.
+
+[Shared pricing](scripts/services/product-pricing-service.js) prices each explicit SKU
+with the existing USD quote, conversion, rounding and comparison policies.
+Product-level `amounts`/`comparisons` retain their opaque product-ID API. Separate frozen
+`configurationAmounts`/`configurationComparisons` use tuple keys from `cartPriceKey`;
+even a product ID equal to a configuration key cannot collide across those maps.
+`selectCartUnitPrice` centralizes line lookup; legacy flat pricing inputs remain
+supported when no configuration map is supplied. Optional third arguments extend
+`formatPrice(productId, locale?, variantId?)` and `formatComparison` without changing
+product-level calls. Do not pass synthetic pricing keys as product IDs to formatters.
+Order totals, coupons, tax, shipping and payable formulas are unchanged.
+
+Cart and saved links restore the exact trusted SKU using `skuId`. Unknown or removed
+SKUs have no replacement link or stale unit price. Existing v1/v2 migrations, v3
+restoration, source separation and pending-payment recovery remain intact. Missing
+new-format tokens are retained as invalid, not silently migrated. Historical completed
+orders are not rewritten; purchased quantities still reconcile by the original tuple.
+
+**Production activation remains false:** the named `skuCommerceEnabled` export in
+[checkout configuration](scripts/config/checkout.js) is code-controlled, immutable at
+runtime and not configurable through URL, metadata, catalogue data or storage. It
+guards direct cart additions/increases, saved restoration, PDP admission, checkout
+eligibility and configuration-aware payment submissions before dispatch. Unknown
+SKU-bearing products are rejected too; already-dispatched idempotent requests retain
+their original promise. Reductions,
+removal and completed-order recovery remain available while activation is blocked.
+It is a release interlock, not a substitute for backend validation.
+
+Native tests replace that module export only in isolated VM graphs. The fixed import
+map in `/test/sku-commerce.html` uses a test-only configuration module; existing
+`.hlxignore` excludes `test/*` from deployment. The fixture checks PDP/Cart/Saved/Summary
+integration without backend requests. `/test/pdp-blocks.html?only=sku` retains the
+production-disabled path. There is no separate Buy Now implementation in this codebase;
+no new action is introduced.
+
+Phase 6E must independently acquire/admit trusted definitions, validate explicit SKU
+identity, aggregate shared versus SKU stock, quote canonical prices and snapshot all
+selected groups/merchant SKU values. It requires a coordinated backend/runtime revision
+pin review, while retaining payment formats, historical snapshots and idempotency.
+Only approved Phase 6F release validation may authorize changing the frontend interlock.
 
 The [commerce persistence writer](scripts/services/commerce-persistence-service.js)
 accepts `unknown`, matching its existing runtime validation boundary. It validates the

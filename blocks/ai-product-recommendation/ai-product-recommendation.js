@@ -1,6 +1,8 @@
-import { getState, initialize, subscribe } from '../../scripts/state/app-state.js';
+import {
+  getState, getProductSourceSelection, initialize, subscribe,
+} from '../../scripts/state/app-state.js';
 import { getDiscoveryPricing } from '../../scripts/controllers/product-discovery-context.js';
-import createCurrencyService from '../../scripts/services/currency-service.js';
+import createProductCard from '../../components/product-card/product-card.js';
 import {
   PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
 } from '../../scripts/constants/product-constants.js';
@@ -12,7 +14,6 @@ const RECOMMENDATION_SCORE_WEIGHTS = Object.freeze({
 const RECOMMENDATION_TERM_LENGTH_THRESHOLD = 2;
 const RECOMMENDATION_SCORE_THRESHOLD = 0.5;
 const instances = new WeakMap();
-const currency = createCurrencyService();
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -74,7 +75,7 @@ function renderRecommendations(container, query, matches, pricing) {
 
   if (!matches.length) {
     container.append(element('p', 'ai-product-recommendation-empty', `No matching products found for "${query}". Try searching for beauty, fragrances, furniture, or groceries.`));
-    return;
+    return [];
   }
 
   const summary = element(
@@ -85,39 +86,26 @@ function renderRecommendations(container, query, matches, pricing) {
   container.append(summary);
 
   const grid = element('div', 'ai-product-recommendation-grid');
+  const cards = [];
+  const snapshot = pricing.getSnapshot();
+  const locale = container.ownerDocument.documentElement.lang || undefined;
 
   matches.forEach((item) => {
-    const card = element('article', 'ai-product-recommendation-card');
-
-    if (item.image) {
-      const img = element('img', 'ai-product-recommendation-thumb');
-      img.src = item.image;
-      img.alt = item.name;
-      img.loading = 'lazy';
-      card.append(img);
-    }
-
-    const info = element('div', 'ai-product-recommendation-info');
-    const title = element('h3', '', item.name);
-    const amount = pricing.status === 'ready' ? pricing.amounts[item.id] : null;
-    let price = PRODUCT_PRICE_LOADING_TEXT;
-    if (amount) {
-      const locale = container.ownerDocument.documentElement.lang || undefined;
-      price = currency.formatMoney(amount, locale);
-    } else if (pricing.status === 'error' || !Number.isFinite(item.price)) {
-      price = PRODUCT_PRICE_UNAVAILABLE_TEXT;
-    }
-    const meta = element('p', 'ai-product-recommendation-meta', [
-      price, ...(Number.isFinite(item.rating) ? [`★ ${item.rating}`] : []), item.category,
-    ].filter(Boolean).join(' • '));
-    const desc = element('p', 'ai-product-recommendation-desc', item.description || '');
-
-    info.append(title, meta, desc);
-    card.append(info);
-    grid.append(card);
+    const priceText = pricing.formatPrice(item.id, locale)
+      ?? (snapshot.status === 'error' || !Number.isFinite(item.price)
+        ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
+    const card = createProductCard(item, {
+      document: container.ownerDocument,
+      source: getProductSourceSelection().source,
+      presentation: 'recommendation',
+      priceText,
+    });
+    cards.push(card);
+    grid.append(card.element);
   });
 
   container.append(grid);
+  return cards;
 }
 
 export default function decorate(block) {
@@ -204,6 +192,7 @@ export default function decorate(block) {
   let offPricing;
   let observer;
   let lastQuery = '';
+  let cards = [];
   let hide;
 
   function isCurrent(current) {
@@ -213,10 +202,13 @@ export default function decorate(block) {
     if (!isCurrent(generation) || !lastQuery) return;
     const app = getState();
     if (app.status === 'error') {
+      cards.forEach((card) => card.disconnect());
+      cards = [];
       resultsContainer.replaceChildren(element('p', 'ai-product-recommendation-error', 'Unable to fetch recommendations right now.'));
     } else if (app.status === 'ready') {
       const matches = retrieveProducts(app.products, lastQuery);
-      renderRecommendations(resultsContainer, lastQuery, matches, pricing.getSnapshot());
+      cards.forEach((card) => card.disconnect());
+      cards = renderRecommendations(resultsContainer, lastQuery, matches, pricing);
     }
   }
   function watchCatalogue() {
@@ -230,6 +222,8 @@ export default function decorate(block) {
     const query = rawQuery.trim();
     if (!query) return;
     lastQuery = query;
+    cards.forEach((card) => card.disconnect());
+    cards = [];
 
     resultsContainer.replaceChildren(element('p', 'ai-product-recommendation-loading', 'Finding recommendations...'));
 
@@ -280,6 +274,7 @@ export default function decorate(block) {
     if (!connected) return;
     connected = false;
     generation += 1;
+    cards.forEach((card) => card.disconnect());
     offState?.(); offPricing?.(); observer?.disconnect();
     offState = null; offPricing = null;
     win.removeEventListener('pagehide', hide);

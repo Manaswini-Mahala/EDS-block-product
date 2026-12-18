@@ -7,7 +7,7 @@ import createProductServiceResolver from '../services/product-service-resolver.j
 import { ProductServiceError } from '../services/product-service.js';
 import {
   canonicalPriceMinor, cartIdentity, normalizeCartVariantId, resolveCartProduct,
-  selectProductCartQuantity,
+  selectInventoryCartQuantity, canPurchaseProduct,
 } from '../selectors/cart-selectors.js';
 import checkoutConfig from '../config/checkout.js';
 import { isRecord } from '../forms/validation.js';
@@ -140,6 +140,9 @@ function publish(changes, persist = false) {
 
 /** @param {import('../models/product').Product} product @param {number} quantity */
 function requireCartStock(product, quantity) {
+  if (!canPurchaseProduct(product)) {
+    throw new RangeError('SKU purchasing is not available yet.');
+  }
   if (!Number.isSafeInteger(quantity)) throw new RangeError('Aggregate cart quantity is unsafe.');
   if (product.availability === false) throw new RangeError('Product is unavailable.');
   if (product.stock !== undefined && quantity > product.stock) {
@@ -285,6 +288,15 @@ export const {
   getState,
   publishPayment: (payment) => publish({ payment }),
   resolveSourceSelection: () => productServiceResolver.resolveSourceSelection(),
+  canSubmitItems: (items) => items.every((item) => {
+    const product = state.products.find((value) => value.id === item.productId);
+    if (!product) return item.variantId === undefined;
+    if (!canPurchaseProduct(product)) return false;
+    try {
+      normalizeCartVariantId(product, item.variantId);
+      return true;
+    } catch { return false; }
+  }),
 });
 
 export const {
@@ -533,7 +545,7 @@ export function addToCart(productId, quantity, variantId) {
   ));
   const total = (previous?.quantity ?? 0) + quantity;
   if (!Number.isSafeInteger(total)) throw new RangeError('Aggregate cart quantity is unsafe.');
-  requireCartStock(product, selectProductCartQuantity(state.cart, productId) + quantity);
+  requireCartStock(product, selectInventoryCartQuantity(state.cart, base, normalized) + quantity);
   const entry = Object.freeze({
     productId,
     ...(normalized === undefined ? {} : { variantId: normalized }),
@@ -569,7 +581,7 @@ export function setCartQuantity(productId, quantity, variantId) {
     if (!product) throw new RangeError('Product is unavailable.');
     requireCartStock(
       resolveCartProduct(product, variantId),
-      selectProductCartQuantity(state.cart, productId) - previous.quantity + quantity,
+      selectInventoryCartQuantity(state.cart, product, variantId) - previous.quantity + quantity,
     );
   }
   if (previous.quantity === quantity) return state;

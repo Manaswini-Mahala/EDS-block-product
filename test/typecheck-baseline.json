@@ -5,6 +5,8 @@
     "scripts/checkout/field-policy.js",
     "scripts/checkout/payment-workflow.js",
     "scripts/checkout/validation.js",
+    "components/product-card/product-card.js",
+    "components/swatch/swatch.js",
     "scripts/config/address-geography.js",
     "scripts/config/checkout.js",
     "scripts/config/countries.js",

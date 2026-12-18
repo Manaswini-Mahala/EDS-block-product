@@ -154,6 +154,35 @@ Dependency rules:
 
 ## Category-Neutral Rendering And Variant Contracts
 
+- Reuse [Swatches](../../../components/swatch/swatch.js) for native option groups.
+  Their [UI-only contract](../../../components/swatch/swatch.types.d.ts) accepts presentation,
+  controlled selection/state and callbacks, never App State, controllers or pricing.
+  [Shared CSS](../../../components/swatch/swatch.css) fully owns internals with standalone token
+  fallbacks; parents own placement only. Preserve stable nodes and connect/disconnect
+  listener cleanup. Unavailable presentation is distinct from disabled controls.
+  Product Information owns dynamic group wiring to Detail Context. Preserve keyed
+  control nodes and focus; unavailable/incompatible options must remain selectable
+  so conflict clearing can reach disconnected SKUs. Purchasing has a separate release interlock.
+  `/test/swatch.html` verifies isolated CSS and real native keyboard behavior.
+
+- Reuse [Product Card](../../../components/product-card/product-card.js) for Listing
+  (`full`), Related Products (`summary`) and AI Recommendations (`recommendation`).
+  Pass normalized products, already-formatted price text and optional action callbacks.
+  Keep pricing/fallback decisions, eligibility, business actions, state subscriptions,
+  keyed collections, carousel behavior and feedback in their existing parents.
+  Use the returned handle for in-place updates and connect/disconnect lifecycle;
+  never introduce component-owned App State or pricing-service instances.
+- Card internals belong to [shared CSS](../../../components/product-card/product-card.css), imported
+  independently by each consumer's stylesheet. Parent CSS owns collection layout.
+  Preserve preset-specific image handling, heading/link semantics and focus; AI cards
+  gain no links/actions. No per-card EDS decoration is needed. A standalone authorable
+  wrapper and Phase 5B presentation configuration remain deferred.
+  Standalone cards load shared tokens and design-system control/rating CSS, not
+  Listing or global page CSS; `/test/product-card.html` verifies that boundary.
+  Listing explicitly opts into cross-card subgrid alignment; standalone cards own
+  their tracks. Keep UI contracts beside components as `.types.d.ts` to preserve
+  implementation checking, and application/domain contracts under `scripts/models/`.
+
 - Render normalized available fields; do not require electronics attributes. Flat
   string specifications are extensible today, but arbitrary typed attributes and
   semantic specification groups are not implemented. Missing data can render safely
@@ -169,19 +198,59 @@ Dependency rules:
   Example: a Material choice facet or a Dimensions comparison group. Preserve
   unknown-field fallbacks; do not add an unrestricted attribute bag or rendering DSL.
   Keep authored headings, derived options and local presentation constants distinct.
-- Current [variant validation](../../../scripts/selectors/product-variant-selectors.js)
-  accepts exactly one demonstration group. Options have stable IDs, SKUs and string
-  attributes; overrides support price/text/specifications/stock/availability, not media.
-  Detail/Actions/Information and cart pricing use that one-group contract. A resolver
-  loop over groups is not proof of multi-group support.
-- Current stock checks aggregate quantities by product across configurations, not
-  independent SKU inventory. The default option omits `variantId` in cart identity.
-  Preserve those semantics until an approved shared contract/migration changes them.
-- **Future requirement:** size/colour axes must resolve to a valid purchasable SKU
-  with explicit inventory ownership, provenance and media rules. Combined options
-  such as "Red / M" fit one group today, but do not imply independent-axis support.
-  Never invent Cartesian combinations or resolve prices by competing override order.
-  Variant-aware filters must match the same valid SKU.
+- [Variant normalization and pure selectors](../../../scripts/selectors/product-variant-selectors.js)
+  establish canonical `variants` with explicit groups, complete SKU selections, a
+  default SKU and `shared`/`sku` inventory ownership. New definitions are bounded to
+  four groups, 50 options per group and 200 SKUs. Validate references, combinations,
+  presentation and overrides before trusting data; never generate Cartesian products.
+  Legacy `variantGroups` accepts exactly one demonstration group and becomes a frozen
+  compatibility view derived from canonical SKUs. Preserve option IDs, merchant codes,
+  defaults and view references. Never edit both models or supply both input formats.
+  Effective products retain a captured product-level base: do not inherit another
+  SKU's overrides. Optional validated SKU media replaces the bundle; missing media
+  falls back to product-level media. Swatch presentation is structurally compatible
+  with, but independent of, the UI component contract.
+- Detail Context owns the complete current option map and uses the pure
+  `updateVariantSelections` policy: preserve the new choice, retain compatible prior
+  choices in configured group order and clear conflicts without replacement defaults.
+  Its frozen snapshots expose configuration/option status, selected SKU, summary and
+  purchase admission. `configuration-required` has no effective Product; keep Swatches
+  usable while hiding previous SKU media/content and showing unavailable pricing.
+  Distinguish incomplete, nonexistent and sold-out states; cache effective references
+  when catalogue Product and SKU have not changed. Retain the single App State/Pub/Sub.
+- Optional PDP `skuId` tokens restore only trusted canonical SKU IDs. Reject malformed,
+  duplicate or unknown tokens without default substitution; preserve source locking.
+  Removed SKUs require explicit reconfirmation after refresh, and added groups are not
+  auto-selected. Reuse shared pricing formatters/quote for effective amounts.
+- Frontend SKU commerce retains v3/`variantId`: new-format products require an explicit
+  canonical SKU ID including the default. Preserve omitted legacy defaults and alternate
+  IDs. Unknown/missing/removed tokens stay visible/ineligible without substitution.
+  Reuse cart selectors for effective products, all-group summaries and exact SKU links.
+- Inventory aggregates by product for legacy/shared ownership, and by product/SKU
+  tuple for new-format SKU ownership. Additions, increases, saved restoration and
+  checkout must share those selectors. Unknown stock permits additions, not checkout.
+- `selectCartLines(snapshot, pricing)` is the portable frozen merchandise projection,
+  shared with backend quotes. It owns SKU resolution, inventory issues and Money lines,
+  not release permission. Frontend `selectCart` retains `canPurchaseProduct` admission;
+  backend quotes independently default to rejecting new-format purchasing. Never use
+  the portable projection alone as purchase authorization.
+- Shared pricing retains product-ID `amounts`/`comparisons` and separates tuple-keyed
+  `configurationAmounts`/`configurationComparisons` to avoid collisions. Reuse
+  `selectCartUnitPrice` and optional third `variantId` arguments on existing formatters.
+  Do not duplicate currency conversion, discount policy or financial formulas.
+- `skuCommerceEnabled` in checkout configuration stays false until approved backend
+  compatibility and release validation. Never enable it from metadata, URL, storage
+  or product data. `canPurchaseProduct` gates App State mutations, Actions, saved
+  restoration, checkout and known new-format payment dispatch, not only disabled UI.
+  Reductions/removal and repeat-safe completed-order recovery remain available.
+  Test-only VM replacement/import maps may exercise capability; `test/*` stays excluded
+  from deployment. No backend/pin/payment-format or historical snapshot changes belong
+  to this frontend batch.
+- New-format shared inventory forbids SKU stock overrides; SKU inventory requires
+  explicit stock on every SKU. Legacy stock behavior remains unchanged. Compatibility
+  and availability are separate: sold-out SKUs exist, missing combinations do not.
+  PDP, commerce and future variant-aware filters must resolve the same trusted SKU
+  without competing override order or independently editable variant models.
 - [Related Products](../../../scripts/selectors/related-product-selectors.js) currently
   matches category in catalogue order; explicit related IDs do not drive that block.
   [Recommendations](../../../blocks/ai-product-recommendation/ai-product-recommendation.js)
@@ -340,7 +409,8 @@ These are extension requirements, not implemented capabilities or a performance 
   files before inclusion: App State, core product/currency/pricing services and shared
   selectors are covered; Discovery/Order contexts and Payment view are not. Detail
   Context and Payment Service remain covered. Source definitions and Review Storage
-  are checked too: 59/94 implementations, retaining all prior 57 identities.
+  are checked too: 61/96 implementations, including Product Card and Swatch renderers
+  and retaining all prior 60 identities.
   Do not weaken checks.
 - Annotate canonical state and meaningful async/collection boundaries using existing
   models; let consumers infer from them. Preserve one snapshot, publication mechanism,

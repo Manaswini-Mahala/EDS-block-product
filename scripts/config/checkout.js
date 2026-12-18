@@ -1,3 +1,5 @@
+export const skuCommerceEnabled = false;
+
 export const shippingMethods = Object.freeze([
   Object.freeze({
     id: 'standard', name: 'Standard Delivery', estimate: '3-5 business days', priceMinor: 0,

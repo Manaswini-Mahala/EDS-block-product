@@ -5,6 +5,7 @@ LICENSE
 package.json
 package-lock.json
 scripts/models/*.d.ts
+components/*/*.d.ts
 tsconfig.json
 tsconfig.product-discovery.json
 tsconfig.forms.json

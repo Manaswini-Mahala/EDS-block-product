@@ -72,6 +72,25 @@ test('builds the shared route for local and API-style string IDs', () => {
   assert.equal(buildProductUrl('00101', 'local'), '/product?productId=00101&source=local');
 });
 
+test('optional SKU tokens round trip without changing product and source identity', () => {
+  const url = buildProductUrl('001', 'local', 'blue-large');
+  assert.equal(url, '/product?productId=001&source=local&skuId=blue-large');
+  assert.deepEqual(readProductRoute(url), {
+    status: 'selected', productId: '001', source: 'local', skuId: 'blue-large',
+  });
+  assert.equal(readProductRoute('/product?productId=001&source=local&sku%49d=blue-large').skuId, 'blue-large');
+});
+
+test('malformed, prototype, duplicate and oversized SKU tokens are rejected exactly', () => {
+  ['', ' bad', 'bad ', '../sku', '__proto__', 'constructor', 'prototype', 'x'.repeat(81)]
+    .forEach((value) => {
+      assert.throws(() => buildProductUrl('001', 'local', value), TypeError);
+      assert.equal(readProductRoute(`/product?productId=001&source=local&skuId=${encodeURIComponent(value)}`).status, 'invalid');
+    });
+  ['&skuId=a&skuId=a', '&skuId=a&sku%49d=b'].forEach((query) => {
+    assert.equal(readProductRoute(`/product?productId=001&source=local${query}`).status, 'invalid');
+  });
+});
 test('encodes reserved and Unicode characters with the ID and exact source parameters', () => {
   const id = 'sku /?&=#+%\u00e9';
   const url = new URL(buildProductUrl(id, 'local'), 'https://example.com');

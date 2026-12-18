@@ -5,11 +5,14 @@ import createProductPricingService from '../scripts/services/product-pricing-ser
 import createCurrencyService from '../scripts/services/currency-service.js';
 import currencyConfig from '../scripts/config/currency.js';
 import createProductCurrencyLoader from '../scripts/config/product-currency.js';
+import pdpVariantFixture from './pdp-variant-fixture.js';
+import { cartPriceKey, selectCartUnitPrice } from '../scripts/selectors/cart-selectors.js';
 import {
   normalizeLocalCatalogue, normalizeDummyJSONCatalogue,
 } from '../scripts/services/product-normalizer.js';
 
 const time = Date.UTC(2026, 10, 29, 12);
+
 const products = Object.freeze([
   Object.freeze({
     id: 'one', name: 'First', price: 10, sourceCurrency: 'USD',
@@ -84,6 +87,59 @@ function settled(pricing) {
   });
 }
 
+test('canonical SKUs share USD authority, rounding and sale comparisons across supported currencies', async (context) => {
+  const { pricing, authority, update } = setup(context);
+  const catalogue = normalizeLocalCatalogue([pdpVariantFixture('item')], 'https://store.test/data/products.json');
+  update({ products: catalogue });
+  const off = pricing.subscribe(() => {});
+  context.after(off);
+  await [['USD', 1], ['INR', 90], ['EUR', 0.9], ['GBP', 0.75]].reduce(async (previous, [currency, rate]) => {
+    await previous;
+    authority(currency);
+    pricing.refresh();
+    const snapshot = await settled(pricing);
+    [['red-small', 10, 20], ['blue-large', 15, 30]].forEach(([id, price, original]) => {
+      const key = cartPriceKey('item', id);
+      assert.equal(snapshot.configurationAmounts[key].minorUnits, Math.round(price * rate * 100));
+      const comparison = snapshot.configurationComparisons[key];
+      assert.equal(comparison.original.minorUnits, Math.round(original * rate * 100));
+      assert.equal(comparison.percentage, 50);
+      assert.equal(pricing.formatPrice('item', 'en', id), pricing.formatComparison('item', 'en', id).current);
+      assert.equal(selectCartUnitPrice(snapshot, 'item', id), snapshot.configurationAmounts[key]);
+    });
+    assert.equal(catalogue[0].price, 10);
+    assert.equal(catalogue[0].sourceCurrency, 'USD');
+    assert(Object.isFrozen(snapshot.configurationAmounts));
+    assert.equal(pricing.formatPrice('item', 'en', 'unknown'), null);
+  }, Promise.resolve());
+});
+
+test('configuration pricing cannot collide with product IDs or retain removed SKU amounts', async (context) => {
+  const raw = pdpVariantFixture('item', 'https://store.test');
+  const collisionId = cartPriceKey('item', 'blue-large');
+  const plain = {
+    id: collisionId, name: 'Opaque ID', price: 123, originalPrice: 246, sourceCurrency: 'USD',
+  };
+  const { pricing, authority, update } = setup(context);
+  authority('USD');
+  update({ products: [...normalizeLocalCatalogue([raw]), plain] });
+  const off = pricing.subscribe(() => {});
+  context.after(off);
+  const first = await settled(pricing);
+  assert.equal(first.amounts[collisionId].minorUnits, 12300);
+  assert.equal(first.configurationAmounts[collisionId].minorUnits, 1500);
+  assert.equal(pricing.formatPrice(collisionId, 'en'), '$123.00');
+  assert.equal(pricing.formatPrice('item', 'en', 'blue-large'), '$15.00');
+  assert.equal(pricing.formatComparison(collisionId, 'en').original, '$246.00');
+  assert.equal(pricing.formatComparison('item', 'en', 'blue-large').original, '$30.00');
+  raw.variants.skus = raw.variants.skus.filter((sku) => sku.id !== 'blue-large');
+  update({ products: [...normalizeLocalCatalogue([raw]), plain] });
+  const next = await settled(pricing);
+  assert.equal(Object.hasOwn(next.configurationAmounts, collisionId), false);
+  assert.equal(pricing.formatPrice('item', 'en', 'blue-large'), null);
+  assert.equal(pricing.formatPrice(collisionId, 'en'), '$123.00');
+});
+
 test(
   'construction is lazy and consumers share one atomic Money snapshot without source mutation',
   async (context) => {
@@ -140,8 +196,13 @@ test('payment refresh updates the shared Money snapshot and passes through stric
   const off = pricing.subscribe(() => {});
   const first = await settled(pricing);
   rateCache.loadRates.mock.mockImplementation(async () => ['INR', 'EUR', 'GBP'].map((target) => ({
-    base: 'USD', target, rate: 2, provider: 'frankfurter', asOf: '2026-11-29',
-    fetchedAt: time, expiresAt: time + currencyConfig.rateCacheDurationMs,
+    base: 'USD',
+    target,
+    rate: 2,
+    provider: 'frankfurter',
+    asOf: '2026-11-29',
+    fetchedAt: time,
+    expiresAt: time + currencyConfig.rateCacheDurationMs,
   })));
   pricing.refresh({ refreshRates: true });
   assert.equal(pricing.getSnapshot().status, 'loading');
@@ -160,7 +221,9 @@ test('payment refresh updates the shared Money snapshot and passes through stric
 });
 
 test('payment fresh FX requirement survives overtaking product and automatic refreshes', async (context) => {
-  const { pricing, loadCurrency, rateCache, update } = setup(context);
+  const {
+    pricing, loadCurrency, rateCache, update,
+  } = setup(context);
   const off = pricing.subscribe(() => {});
   await settled(pricing);
   let release;

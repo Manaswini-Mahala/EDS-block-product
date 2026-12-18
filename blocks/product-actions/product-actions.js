@@ -1,6 +1,8 @@
 import { addToCart, setWishlistSelected } from '../../scripts/state/app-state.js';
 import { UNKNOWN_STOCK_MESSAGE } from '../../scripts/constants/product-constants.js';
-import { selectAddCapacity, selectProductCartQuantity } from '../../scripts/selectors/cart-selectors.js';
+import {
+  selectAddCapacity, selectProductCartQuantity, canPurchaseProduct,
+} from '../../scripts/selectors/cart-selectors.js';
 import {
   hasProductDemonstration, productDemonstrationDisclosure, productDetailMessage, watchProductDetail,
 } from '../../scripts/utils/product-detail-block.js';
@@ -147,12 +149,12 @@ export default function decorate(block) {
     const inCart = ready
       ? selectProductCartQuantity(snapshot.appState.cart, snapshot.product.id) : 0;
     const product = ready ? snapshot.product : null;
-    const group = product?.variantGroups?.[0];
-    const variantId = group ? snapshot.variantSelections[group.id] : undefined;
-    const option = group?.options.find((value) => value.id === variantId);
-    variantNotice.textContent = option ? `Selected ${group.label}: ${option.label}` : '';
-    variantNotice.hidden = !option;
-    remaining = product ? selectAddCapacity(snapshot.appState, product) : 0;
+    variantNotice.textContent = ready && snapshot.selectionSummary
+      ? `Selected ${snapshot.selectionSummary}` : '';
+    variantNotice.hidden = !variantNotice.textContent;
+    const purchasable = ready && snapshot.canPurchase;
+    remaining = purchasable
+      ? selectAddCapacity(snapshot.appState, product, snapshot.selectedSkuId ?? undefined) : 0;
     quantity.disabled = !ready || remaining === 0;
     input.max = String(Math.max(1, remaining));
     const invalid = quantityError();
@@ -165,7 +167,8 @@ export default function decorate(block) {
     wishlist.textContent = selected ? 'Remove from wishlist' : 'Add to wishlist';
     wishlist.setAttribute('aria-pressed', String(selected));
     cart.textContent = `In cart: ${inCart}`;
-    capacity.textContent = capacityMessage(product);
+    capacity.textContent = ready && !canPurchaseProduct(product)
+      ? 'Purchasing SKU configurations is not available yet.' : capacityMessage(product);
     error.textContent = edited ? invalid : '';
   }
 
@@ -250,6 +253,11 @@ export default function decorate(block) {
     if (!block.isConnected || snapshot?.status !== 'ready') return;
     edited = true;
     updateControls();
+    if (!snapshot.canPurchase) {
+      error.textContent = !canPurchaseProduct(snapshot.product)
+        ? 'Purchasing SKU configurations is not available yet.' : 'This configuration is unavailable.';
+      return;
+    }
     if (quantityError()) return;
     const value = input.valueAsNumber;
     const focused = doc.activeElement === add || doc.activeElement === input;
@@ -257,9 +265,7 @@ export default function decorate(block) {
     error.textContent = '';
     try {
       const { id } = snapshot.product;
-      const group = snapshot.product.variantGroups?.[0];
-      const result = addToCart(id, value, group
-        ? snapshot.variantSelections[group.id] : undefined);
+      const result = addToCart(id, value, snapshot.selectedSkuId ?? undefined);
       const total = selectProductCartQuantity(result.cart, id);
       announce(`Added ${value} to cart. In cart: ${total}.`, result);
       if (focused && quantity.disabled) wishlist.focus();

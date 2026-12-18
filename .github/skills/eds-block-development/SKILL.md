@@ -111,6 +111,32 @@ Never claim a check passed if it was not run.
   readable functions, and comments only for non-obvious intent. Document public and
   authoring contracts once; do not repeat implementations or maintain historical logs.
 
+### Shared UI Components
+
+- Place reusable views under `components/<name>/` with their JavaScript, stylesheet
+  and UI-only contract together. Use `<name>.types.d.ts` for contract-only types:
+  a same-named `.d.ts` can shadow the JavaScript implementation during checking.
+  Update imports, strict-profile paths and protected baseline identities when moving
+  implementations; retain integrity checks and do not leave forwarding wrappers.
+- Components own internal markup, typography, media sizing, controls and responsive
+  layout. Scope styles to a component root and reuse shared design tokens. Parents
+  own collection layout, placement, spacing and orchestration. Any optional
+  cross-component alignment contract must be explicit, with a working standalone default.
+- Do not depend on a consuming block's selectors, ancestor grid tracks or inherited
+  dimensions. Document shared design-system styles that consumers must load.
+  Load component CSS from the consumer or standalone page, not globally to support
+  copied markup. Components are ES modules, not individually decorated EDS blocks.
+- Keep components independent of consuming blocks, application stores and business
+  workflows. Accept prepared display inputs and callbacks; leave subscriptions,
+  eligibility, financial calculations and business actions with existing owners.
+- Preserve controlled updates, stable focused nodes and instance-local listeners.
+  Provide idempotent connect/disconnect when lifecycle cleanup is required; release
+  listeners and other owned resources without cancelling another consumer's work.
+- Validate components on an isolated page without consumer CSS: multiple instances,
+  supported presentations, narrow/wide layouts, media fallbacks, accessible controls,
+  callbacks and cleanup. Also run consumer regressions; standalone success alone
+  does not prove collection alignment or application integration.
+
 ## Configuration And External Integration
 
 - Reuse canonical constants and configuration before defining values. Put meaningful

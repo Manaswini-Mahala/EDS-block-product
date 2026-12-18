@@ -35,14 +35,16 @@ export type PricingSnapshot = PricingIdentity & (
 export type ProductPricingSnapshot = PricingSnapshot & {
   readonly amounts: Readonly<Record<string, Money>>;
   readonly comparisons: Readonly<Record<string, PriceComparison>>;
+  readonly configurationAmounts?: Readonly<Record<string, Money>>;
+  readonly configurationComparisons?: Readonly<Record<string, PriceComparison>>;
 };
 export interface ProductPricingServiceContract {
   refresh(options?: {refreshRates?: boolean}): void;
   subscribe(listener: (snapshot: ProductPricingSnapshot) => void): () => void;
   setAuthoredCurrency(currency: string | null): void;
   getSnapshot(): ProductPricingSnapshot;
-  formatPrice(id: string, locale?: string): string | null;
-  formatComparison(id: string, locale?: string): FormattedPriceComparison | null;
+  formatPrice(id: string, locale?: string, variantId?: string): string | null;
+  formatComparison(id: string, locale?: string, variantId?: string): FormattedPriceComparison | null;
   formatAmount(amount: number, locale?: string): string | null;
   formatComparisonAmounts(amount: number, originalPrice: number | undefined,
     locale?: string): FormattedPriceComparison | null;

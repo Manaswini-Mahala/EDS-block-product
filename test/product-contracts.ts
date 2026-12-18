@@ -39,6 +39,29 @@ import * as appState from '../scripts/state/app-state.js';
 import { selectProducts } from '../scripts/selectors/product-selectors.js';
 import { isProductSource, productSources } from '../scripts/config/product-sources.js';
 import type { ProductSource } from '../scripts/models/product';
+import type { ProductVariantDefinition, ProductSku } from '../scripts/models/product';
+import type { SwatchGroup } from '../components/swatch/swatch.types';
+import {
+  normalizeProductVariants, findMatchingSkus, resolveSelectedSku,
+} from '../scripts/selectors/product-variant-selectors.js';
+
+const skuDefinition: ProductVariantDefinition = {
+  groups: [
+    { id: 'color', label: 'Color', options: [{ id: 'red', label: 'Red', presentation: { kind: 'color', value: '#f00' } }] },
+    { id: 'size', label: 'Size', options: [{ id: 'small', label: 'S', presentation: { kind: 'text' } }] },
+  ],
+  skus: [{ id: 'red-small', sku: 'MERCHANT-R-S', selections: { color: 'red', size: 'small' }, overrides: {} }],
+  defaultSkuId: 'red-small',
+  inventory: 'shared',
+};
+const skuProduct: Product = normalizeProductVariants(
+  { id: 'fixture', name: 'Fixture', sourceCurrency: 'USD', price: 20 },
+  skuDefinition, undefined,
+);
+const skuMatches: readonly ProductSku[] = findMatchingSkus(skuProduct, { color: 'red' });
+const completeSku: ProductSku | null = resolveSelectedSku(skuProduct, { color: 'red', size: 'small' });
+const swatchCompatibleAxis: SwatchGroup = skuDefinition.groups[0];
+void [skuMatches, completeSku, swatchCompatibleAxis];
 
 declare const sourceInput: unknown;
 if (isProductSource(sourceInput)) {
@@ -465,6 +488,8 @@ const readyDetail: ProductDetailSnapshot = {
   product: normalizedProduct, error: null, appState: state,
   pricing: { ...pricing, amounts: { '1': money }, comparisons: {} },
   variantRevision: 0, variantSelections: {}, defaultVariantSelected: true,
+  catalogueProduct: normalizedProduct, variantGroups: [], variantOptions: {},
+  variantStatus: 'none', selectedSkuId: null, selectionSummary: '', canPurchase: true,
 };
 const missingDetail: ProductDetailSnapshot = {
   status: 'missing-id', route: { status: 'missing', productId: null }, product: null,
@@ -473,6 +498,7 @@ const missingDetail: ProductDetailSnapshot = {
 const detailStatuses: Record<ProductDetailSnapshot['status'], true> = {
   loading: true, 'missing-id': true, 'invalid-id': true,
   'not-found': true, ready: true, 'loading-error': true,
+  'configuration-required': true, 'invalid-configuration': true,
 };
 const loadingErrorDetail: ProductDetailSnapshot = {
   status: 'loading-error', route: { status: 'selected', productId: '1', source: 'local' },

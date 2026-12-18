@@ -36,6 +36,7 @@ export interface PriceComparison {
 export interface CartPricingInput {
   readonly status: string;
   readonly amounts: Readonly<Record<string, Money>>;
+  readonly configurationAmounts?: Readonly<Record<string, Money>>;
 }
 export type OrderPricingInput = CartPricingInput & (
   | { readonly status: 'ready'; readonly quote: ExchangeRate }
