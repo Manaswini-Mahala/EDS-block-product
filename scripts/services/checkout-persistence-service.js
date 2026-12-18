@@ -1,13 +1,12 @@
 import { shippingMethods } from '../config/checkout.js';
 import { isCouponCode } from '../config/coupons.js';
+import { isProductSource as validSource } from '../config/product-sources.js';
 
 /** @typedef {import('../models/product-discovery').ProductSource} ProductSource */
 /** @typedef {import('../models/order').CheckoutPreferences} CheckoutPreferences */
 /** @typedef {import('../models/services').CheckoutReadResult} CheckoutReadResult */
 /** @typedef {import('../models/services').CheckoutWriteResult} CheckoutWriteResult */
 
-/** @param {unknown} source @returns {source is ProductSource} */
-const validSource = (source) => source === 'local' || source === 'dummyjson';
 /** @param {ProductSource} source */
 const keyFor = (source) => `product-discovery.checkout-preferences.v1.${source}`;
 

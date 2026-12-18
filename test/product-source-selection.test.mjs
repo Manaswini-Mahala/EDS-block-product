@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { SourceTextModule } from 'node:vm';
 import { readCustomMetadata } from '../scripts/utils/custom-metadata.js';
+import { defaultProductSource, isProductSource, productSources } from '../scripts/config/product-sources.js';
 
 const resolverUrl = new URL('../scripts/services/product-service-resolver.js', import.meta.url);
 const readerUrl = new URL('../scripts/config/product-source.js', import.meta.url);
@@ -17,7 +18,8 @@ const enrichmentUrl = new URL('../scripts/config/product-enrichment.js', import.
 const metadataUrl = new URL('../scripts/utils/custom-metadata.js', import.meta.url);
 const moduleSources = new Map(await Promise.all(
   [resolverUrl, readerUrl, localUrl, apiUrl, loaderUrl, normalizerUrl, variantsUrl,
-    configUrl, enrichmentUrl, metadataUrl].map(
+    configUrl, enrichmentUrl, metadataUrl,
+    new URL('../scripts/config/product-sources.js', import.meta.url)].map(
     async (url) => [url.href, await readFile(url, 'utf8')],
   ),
 ));
@@ -91,6 +93,19 @@ function runCases(context, values, callback) {
     (nestedContext) => callback(nestedContext, value),
   )), Promise.resolve());
 }
+
+test('source validation accepts only exact registered strings and definitions cannot mutate', () => {
+  Object.keys(productSources).forEach((source) => {
+    assert.equal(isProductSource(source), true);
+    assert(Object.isFrozen(productSources[source]));
+  });
+  assert.equal(isProductSource(defaultProductSource), true);
+  [null, undefined, 0, true, {}, [], Object('local'), Symbol('local'), '', ' local', 'local ',
+    'LOCAL', 'other', '__proto__', 'constructor', 'toString', 'hasOwnProperty']
+    .forEach((value) => assert.equal(isProductSource(value), false));
+  assert.throws(() => { productSources.local.homepagePath = '/changed/'; }, TypeError);
+  assert.throws(() => { productSources.other = {}; }, TypeError);
+});
 
 test('real source selection loads enrichment only for DummyJSON and retains Local output', async (context) => {
   await runCases(context, ['local', 'dummyjson'], async (nestedContext, source) => {

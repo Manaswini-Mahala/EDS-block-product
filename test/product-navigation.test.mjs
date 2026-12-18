@@ -1,6 +1,30 @@
 /* eslint-env node, es2021 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { productSources } from '../scripts/config/product-sources.js';
+import {
+  buildProductUrl, readProductRoute, buildCartUrl, buildHomepageUrl, cartSourceForPath,
+  buildCommerceUrl, readCommerceRoute, buildOrderConfirmationUrl, commerceSteps,
+} from '../scripts/utils/product-navigation.js';
+
+test('registered sources round trip through source-matched navigation', () => {
+  Object.entries(productSources).forEach(([source, definition]) => {
+    const metadata = { count: 1, value: source };
+    const selection = { source, explicit: true };
+    assert.equal(buildHomepageUrl(source), definition.homepagePath);
+    assert.equal(cartSourceForPath(buildCartUrl(source)), source);
+    commerceSteps.forEach(({ id }) => {
+      const url = id === 'order-confirmation'
+        ? buildOrderConfirmationUrl(source, 'order-1') : buildCommerceUrl(id, source);
+      assert.equal(readCommerceRoute(url, metadata, selection).source, source);
+    });
+  });
+  ['__proto__', 'constructor', 'toString', 'local ', 'LOCAL', 'other'].forEach((source) => {
+    assert.throws(() => buildCommerceUrl('cart', source), TypeError);
+    assert.throws(() => buildHomepageUrl(source), TypeError);
+    assert.equal(readProductRoute(`/product?productId=1&source=${source}`).status, 'invalid');
+  });
+});
 
 test('Payment and Order Confirmation routes are source-safe and require one order ID', () => {
   ['local', 'dummyjson'].forEach((source) => {
@@ -14,10 +38,6 @@ test('Payment and Order Confirmation routes are source-safe and require one orde
     assert.equal(readCommerceRoute(`${confirmation}&other=x`, metadata).status, 'invalid');
   });
 });
-import {
-  buildProductUrl, readProductRoute, buildCartUrl, buildHomepageUrl, cartSourceForPath,
-  buildCommerceUrl, readCommerceRoute, buildOrderConfirmationUrl,
-} from '../scripts/utils/product-navigation.js';
 
 test('Checkout destinations preserve exact source and never accept URL source overrides', () => {
   ['local', 'dummyjson'].forEach((source) => {

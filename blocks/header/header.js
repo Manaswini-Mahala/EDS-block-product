@@ -6,6 +6,7 @@ import readProductSource from '../../scripts/config/product-source.js';
 import {
   getState, subscribe, initialize, getProductSourceSelection, resolveProductSourceSelection,
 } from '../../scripts/state/app-state.js';
+import { isProductSource } from '../../scripts/config/product-sources.js';
 
 const CART_BADGE_DISPLAY_LIMIT = 99n;
 const instances = new WeakMap();
@@ -208,7 +209,7 @@ async function buildHeader(block) {
           });
           return;
         }
-        if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) {
+        if (metadata.count !== 1 || !isProductSource(metadata.value)) {
           renderCart(null, false);
           return;
         }

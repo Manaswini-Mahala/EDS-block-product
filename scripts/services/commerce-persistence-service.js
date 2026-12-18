@@ -1,16 +1,11 @@
+import { isProductSource as isSource } from '../config/product-sources.js';
+
 /** @typedef {import('../models/commerce').PersistedCommerce} PersistedCommerce */
 /** @typedef {PersistedCommerce['source']} CommerceSource */
 /** @typedef {Pick<Storage, 'getItem' | 'setItem'>} CommerceStorage */
 
-const storageKeys = Object.freeze({
-  local: 'product-discovery.commerce.v3.local',
-  dummyjson: 'product-discovery.commerce.v3.dummyjson',
-});
-
-/** @param {unknown} value @returns {value is CommerceSource} */
-function isSource(value) {
-  return value === 'local' || value === 'dummyjson';
-}
+/** @param {CommerceSource} source */
+const keyFor = (source, version = 3) => `product-discovery.commerce.v${version}.${source}`;
 
 /** @param {unknown} value @param {string[]} fields @returns {value is Record<string, unknown>} */
 function hasFields(value, fields) {
@@ -138,14 +133,14 @@ export default function createCommercePersistenceService({
     /** @type {1 | 2 | 3} */
     let version = 3;
     try {
-      raw = storage.getItem(storageKeys[source]);
+      raw = storage.getItem(keyFor(source));
       if (raw === null) {
         version = 2;
-        raw = storage.getItem(storageKeys[source].replace('.v3.', '.v2.'));
+        raw = storage.getItem(keyFor(source, 2));
       }
       if (raw === null) {
         version = 1;
-        raw = storage.getItem(storageKeys[source].replace('.v3.', '.v1.'));
+        raw = storage.getItem(keyFor(source, 1));
       }
     } catch {
       return Object.freeze({ status: 'storage-error', data: null });
@@ -184,7 +179,7 @@ export default function createCommercePersistenceService({
     }
     if (!storage) return Object.freeze({ status: 'storage-unavailable' });
     try {
-      storage.setItem(storageKeys[source], serialized);
+      storage.setItem(keyFor(source), serialized);
       return Object.freeze({ status: 'success' });
     } catch {
       return Object.freeze({ status: 'storage-error' });

@@ -23,6 +23,7 @@ const draftImplementationUrl = new URL(`${draftUrl.href}?implementation`);
 const preferencesCommandsUrl = new URL('../scripts/state/internal/checkout-preferences-commands.js', import.meta.url);
 const preferencesCommandsImplementationUrl = new URL(`${preferencesCommandsUrl.href}?implementation`);
 const dependencyUrls = [stateUrl, serviceUrl, resolverUrl,
+  new URL('../scripts/config/product-sources.js', import.meta.url),
   preferencesCommandsUrl,
   new URL('../scripts/state/internal/payment-commands.js', import.meta.url),
   new URL('../scripts/state/internal/checkout-details-commands.js', import.meta.url),

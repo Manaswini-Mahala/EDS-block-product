@@ -1,5 +1,6 @@
 import checkoutConfig from '../config/checkout.js';
 import loadCouponConfiguration from '../config/coupons.js';
+import { isProductSource } from '../config/product-sources.js';
 import { resolveCartProduct } from '../selectors/cart-selectors.js';
 import { ProductServiceError } from './product-service.js';
 
@@ -64,7 +65,7 @@ export default function createCouponService({
    * @param {string} code @param {Context} context
    * @returns {Promise<import('../models/order').CouponValidationResult>} */
   async function validateCoupon(code, context) {
-    if (!['local', 'dummyjson'].includes(context.source) || !context.hasItems) {
+    if (!isProductSource(context.source) || !context.hasItems) {
       return Object.freeze({
         status: 'invalid', reason: 'empty', message: 'Add products before applying a coupon.',
       });

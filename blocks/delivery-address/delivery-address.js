@@ -8,6 +8,7 @@ import {
 } from '../../scripts/checkout/address.js';
 import { readCommerceRoute } from '../../scripts/utils/product-navigation.js';
 import { LocationServiceError } from '../../scripts/services/location-service.js';
+import { isProductSource } from '../../scripts/config/product-sources.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -178,7 +179,7 @@ export default function decorate(block) {
     try {
       if (authoringError) throw new TypeError('Invalid authored Address configuration.');
       const metadata = readProductSource(doc);
-      if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) {
+      if (metadata.count !== 1 || !isProductSource(metadata.value)) {
         throw new TypeError('Explicit catalogue source metadata is required.');
       }
       const source = store.resolveProductSourceSelection();

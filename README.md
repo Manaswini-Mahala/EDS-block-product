@@ -25,6 +25,30 @@ Local products come from `data/products.json`. DummyJSON uses API-first normaliz
 
 Checkout Progress derives Cart, Checkout, Payment and confirmation completion from validated state, not URL state. Completed circles show an accessible white checkmark and retain existing navigation/connectors. Billing address, independent billing values and delivery address remain part of the checkout draft and expire with the existing 30-minute draft lifetime.
 
+### Product source registration
+
+[Source definitions](scripts/config/product-sources.js) own the immutable source IDs,
+navigation homepages and commerce prefixes. `ProductSource` derives from their keys;
+`isProductSource` accepts only exact registered strings, never prototype keys or
+coerced/padded values. The [resolver](scripts/services/product-service-resolver.js)
+keeps a strictly checked adapter factory map and locks its first selection or failure.
+Missing metadata still defaults discovery to Local; commerce requires explicit matching
+metadata. IDs are persistence namespaces: do not rename them or change existing keys.
+
+A future provider needs a validated adapter implementing the existing normalized
+product service, a source definition and a factory registration, plus focused tests.
+Existing Local/DummyJSON mapping and enrichment policies remain provider-specific.
+Source-matched authored pages and independently trusted backend acquisition/admission
+need separate approval. Registration never authorizes backend fetching or payments;
+authors cannot supply endpoints. Navigation homepages do not change the currency
+authority at `/index.plain.html`.
+
+The shared Coupon Service now imports `scripts/config/product-sources.js` at runtime.
+A future backend frontend-revision-pin upgrade must copy that module into the runtime
+image dependency closure and validate both existing sources. The current backend pin,
+Dockerfile and deployment are unchanged; candidate contract checks alone do not prove
+deployed compatibility or support for another source.
+
 ## DA.live authoring
 
 Authors compose the existing page shell and blocks through DA.live. Keep one explicit `custom-meta-key=product-source`/`custom-meta-value=local|dummyjson` metadata pair on source-matched commerce pages. Do not add source overrides in queries or content. Hero, Header and Checkout Progress are composed as normal authored sections. No DA.live content is changed by local implementation work.
@@ -126,8 +150,9 @@ Future API changes need producer/consumer tests against both candidate and pinne
 consumers; matching declarations alone do not prove deployed wire compatibility.
 Core implementation checking now includes product adapters/normalization, currency
 and pricing services, Product/Related/Payment Selectors and the canonical
-[App State](scripts/state/app-state.js). Passing coverage is 57/93 implementations
-(61.3%), up from 42/93. App State uses the existing readonly snapshot contract,
+[App State](scripts/state/app-state.js). Passing coverage is 59/94 implementations
+(62.8%), retaining all 57 previously protected implementations and adding source
+definitions and review storage. App State uses the existing readonly snapshot contract,
 typed publication/subscription boundaries and pending requests; its single snapshot,
 55 public exports and command-factory ownership remain unchanged.
 
@@ -138,11 +163,11 @@ contents remain untrusted until a successful validated write; array shape alone 
 not establish a trusted cart. Runtime validation, storage formats and write ordering
 are unchanged.
 
-The full assessment reports 1,339 diagnostics (1,236 owned, 103 vendored). Correcting
+The Phase 3E.4/3E.5A full assessment reported 1,339 diagnostics (1,236 owned, 103 vendored). Correcting
 canonical snapshot inference resolves the previously exposed Order Context
 `orderId`/`never` diagnostic without changing that controller or its ownership checks.
 Discovery and Order controllers remain outside passing coverage, with 19 and 119
-assessment diagnostics respectively. Controller-wide and exhaustive UI remediation
+diagnostics respectively at that assessment. Controller-wide and exhaustive UI remediation
 remain deferred.
 
 The [development checker](test/typecheck.mjs) discovers runtime JavaScript recursively

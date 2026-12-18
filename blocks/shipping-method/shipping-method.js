@@ -10,6 +10,7 @@ import { registerCheckoutSection } from '../../scripts/controllers/order-context
 import {
   PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
 } from '../../scripts/constants/product-constants.js';
+import { isProductSource } from '../../scripts/config/product-sources.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -183,7 +184,7 @@ export default function decorate(block) {
     try {
       if (!settings) throw new TypeError('Invalid Shipping Method configuration.');
       const metadata = readProductSource(doc);
-      if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) {
+      if (metadata.count !== 1 || !isProductSource(metadata.value)) {
         throw new TypeError('Explicit catalogue metadata is required.');
       }
       const source = store.resolveProductSourceSelection();

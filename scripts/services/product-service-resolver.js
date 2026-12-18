@@ -1,6 +1,14 @@
 import createLocalProductService from './local-product-adapter.js';
 import createDummyJSONProductService from './dummyjson-product-service.js';
 import { ProductServiceError } from './product-service.js';
+import { defaultProductSource, isProductSource, productSources } from '../config/product-sources.js';
+
+/** @satisfies {Readonly<Record<import('../models/product').ProductSource,
+ * () => import('../models/services').NormalizedProductServiceContract>>} */
+const adapters = Object.freeze({
+  local: createLocalProductService,
+  dummyjson: createDummyJSONProductService,
+});
 
 /**
  * @param {() => import('../config/product-source').ProductSourceMetadata} readSource
@@ -23,18 +31,15 @@ export default function createProductServiceResolver(readSource) {
       resolved = true;
       try {
         const { count, value } = readSource();
-        if (count === 0 || (count === 1 && value === 'local')) {
-          service = createLocalProductService();
-          selection = Object.freeze({ source: 'local', explicit: count === 1 });
-        } else if (count === 1 && value === 'dummyjson') {
-          service = createDummyJSONProductService();
-          selection = Object.freeze({ source: 'dummyjson', explicit: true });
-        } else {
+        const source = count === 0 ? defaultProductSource : value;
+        if ((count !== 0 && count !== 1) || !isProductSource(source)) {
           throw new ProductServiceError(
             'INVALID_DATA',
-            'Product source must be absent or a single exact local or dummyjson metadata value.',
+            `Product source must be absent or a single exact ${Object.keys(productSources).join(' or ')} metadata value.`,
           );
         }
+        service = adapters[source]();
+        selection = Object.freeze({ source, explicit: count === 1 });
       } catch (error) {
         resolutionError = error;
       }

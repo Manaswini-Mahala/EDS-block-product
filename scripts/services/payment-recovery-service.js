@@ -1,4 +1,5 @@
 import { PAYMENT_UUID_V4_PATTERN as uuidPattern } from '../constants/payment-constants.js';
+import { isProductSource } from '../config/product-sources.js';
 
 /** @typedef {import('../models/payment').PaymentRecoverySnapshot} Snapshot */
 /** @typedef {import('../models/payment').PaymentRecoveryTicket} Ticket */
@@ -10,7 +11,7 @@ import { PAYMENT_UUID_V4_PATTERN as uuidPattern } from '../constants/payment-con
 export default function createPaymentRecoveryService({
   source, getStorage = () => window.localStorage,
 }) {
-  if (source !== 'local' && source !== 'dummyjson') throw new TypeError('Invalid payment source.');
+  if (!isProductSource(source)) throw new TypeError('Invalid payment source.');
   const key = `product-discovery.payment-submission.v1.${source}`;
   /** @type {Snapshot} */
   let snapshot = Object.freeze({ ticket: null, durable: false, status: 'empty' });

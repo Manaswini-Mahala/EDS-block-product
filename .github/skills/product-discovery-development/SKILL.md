@@ -131,11 +131,21 @@ Dependency rules:
   warning, malformed-data rejection and explicit demonstration provenance.
   Variant enrichment can affect price/stock, so it is trusted commercial input,
   not merely decorative content. Preserve the existing authored-JSON duplicate-key test.
-- Source allowlists are currently distributed across contracts, navigation, persistence,
-  blocks, coupons, payment validation and backend admission. **Future requirement:**
-  consolidate approved source definitions in a small immutable, dependency-light
-  contract when scoped; retain explicit adapter wiring and independent trusted backend
-  acquisition. No centralized source-definition module or third source exists yet.
+- [Source definitions](../../../scripts/config/product-sources.js) own immutable source
+  IDs, navigation homepages and commerce prefixes. `ProductSource` derives from their
+  keys; reuse `isProductSource` for exact own-key validation, including in views.
+  Keep the typed factory map in the existing resolver, with lazy construction,
+  failure caching and no source switching. No third source exists yet.
+- Source IDs remain stable persistence namespaces; preserve existing keys, migrations,
+  metadata cardinality and explicit-source checks. Provider endpoints and mappings
+  stay code-controlled; do not generalize the existing enrichment envelope merely
+  because another source is registered. Navigation homepages never replace the
+  independent `/index.plain.html` currency authority.
+- Backend catalogue admission and URL allowlists remain independent of frontend
+  registration. The shared Coupon Service now imports the source-definition module:
+  a future backend revision-pin upgrade must include it in the runtime image copy
+  closure. Do not change the pin/Dockerfile without approval or confuse candidate
+  contract checks with deployed source support.
 - Adding a provider requires a boundary inventory, provider mapping/validation,
   source-matched pages, storage/navigation checks and backend compatibility. Do not
   accept arbitrary authored endpoints, disguise a provider as Local, or add a plugin
@@ -329,7 +339,9 @@ These are extension requirements, not implemented capabilities or a performance 
   Product Discovery; it is not a third independent coverage graph. Inspect transitive
   files before inclusion: App State, core product/currency/pricing services and shared
   selectors are covered; Discovery/Order contexts and Payment view are not. Detail
-  Context and Payment Service remain covered. Do not weaken checks.
+  Context and Payment Service remain covered. Source definitions and Review Storage
+  are checked too: 59/94 implementations, retaining all prior 57 identities.
+  Do not weaken checks.
 - Annotate canonical state and meaningful async/collection boundaries using existing
   models; let consumers infer from them. Preserve one snapshot, publication mechanism,
   immediate subscriptions, no-op identity and reentrant persistence/notification order.

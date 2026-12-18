@@ -1,6 +1,6 @@
 import type { CurrencyCode } from './currency';
 
-export type ProductSource = 'local' | 'dummyjson';
+export type ProductSource = keyof typeof import('../config/product-sources.js').productSources;
 
 export interface ProductReview {
   readonly rating: number;

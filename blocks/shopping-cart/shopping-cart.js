@@ -11,6 +11,7 @@ import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js
 import {
   PRODUCT_PRICE_UNAVAILABLE_TEXT, PRODUCT_IMAGE_UNAVAILABLE_TEXT, UNKNOWN_STOCK_MESSAGE,
 } from '../../scripts/constants/product-constants.js';
+import { isProductSource } from '../../scripts/config/product-sources.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -395,7 +396,7 @@ export default function decorate(block) {
     try {
       const metadata = readProductSource(doc);
       const expected = cartSourceForPath(doc.location.pathname);
-      if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)
+      if (metadata.count !== 1 || !isProductSource(metadata.value)
         || (expected && metadata.value !== expected)) throw new Error('Cart source metadata is missing, invalid or does not match this route.');
       const selection = store.resolveProductSourceSelection();
       if (!selection?.explicit || selection.source !== metadata.value) throw new Error('Cart source does not match the selected catalogue.');

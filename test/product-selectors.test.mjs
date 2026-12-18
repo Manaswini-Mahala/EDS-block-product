@@ -10,6 +10,7 @@ const serviceUrl = new URL('../scripts/services/product-service.js', import.meta
 const readerUrl = new URL('../scripts/config/product-source.js', import.meta.url);
 const moduleSources = new Map(await Promise.all(
   [selectorUrl, stateUrl, serviceUrl,
+    new URL('../scripts/config/product-sources.js', import.meta.url),
     new URL('../scripts/state/internal/payment-commands.js', import.meta.url),
     new URL('../scripts/state/internal/checkout-details-commands.js', import.meta.url),
     new URL('../scripts/state/internal/checkout-preferences-commands.js', import.meta.url),
@@ -180,8 +181,11 @@ function productIds(products) {
     assert.equal(catalogueSnapshot[0].availability, undefined);
     assert.equal(catalogueSnapshot[4].stock, undefined);
     store.applyFilters({
-      searchQuery: ' PORTABLE laptop ', selectedCategories: [' laptop '],
-      selectedBrands: ['acme'], minPrice: 100, maxPrice: 300,
+      searchQuery: ' PORTABLE laptop ',
+      selectedCategories: [' laptop '],
+      selectedBrands: ['acme'],
+      minPrice: 100,
+      maxPrice: 300,
       selectedAvailability: ['in-stock'],
     });
     store.setSort('price-desc');

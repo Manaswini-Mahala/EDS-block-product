@@ -1,6 +1,8 @@
 import checkoutConfig from '../config/checkout.js';
+import { isProductSource, productSources } from '../config/product-sources.js';
 
 /** @typedef {import('../models/product-detail').ProductRouteSelection} ProductRouteSelection */
+/** @typedef {import('../models/product').ProductSource} ProductSource */
 
 const routePath = '/product';
 const parameter = 'productId';
@@ -18,13 +20,13 @@ export const commerceSteps = Object.freeze([
 /** @param {string} step @param {string} source */
 export function buildCommerceUrl(step, source) {
   if (!commerceSteps.some((entry) => entry.id === step)
-    || !['local', 'dummyjson'].includes(source)) throw new TypeError('Invalid commerce route.');
-  return `${source === 'local' ? '/local' : ''}/${step}`;
+    || !isProductSource(source)) throw new TypeError('Invalid commerce route.');
+  return `${productSources[source].commercePrefix}/${step}`;
 }
 
 /** @param {string} source @param {string} orderId */
 export function buildOrderConfirmationUrl(source, orderId) {
-  if (!['local', 'dummyjson'].includes(source)
+  if (!isProductSource(source)
     || typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(orderId)) {
     throw new TypeError('Invalid order confirmation reference.');
   }
@@ -43,7 +45,7 @@ export function readCommerceRoute(input, metadata, selection = null) {
   let url;
   try { url = new URL(input, parsingBase); } catch { return invalid; }
   if (!['http:', 'https:'].includes(url.protocol)
-    || metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) return invalid;
+    || metadata.count !== 1 || !isProductSource(metadata.value)) return invalid;
   const step = commerceSteps.find(
     (entry) => buildCommerceUrl(entry.id, metadata.value) === url.pathname,
   );
@@ -70,22 +72,24 @@ export function readCommerceRoute(input, metadata, selection = null) {
   });
 }
 
-/** @param {'local' | 'dummyjson'} source */
+/** @param {ProductSource} source */
 export function buildHomepageUrl(source) {
-  if (source !== 'local' && source !== 'dummyjson') throw new TypeError('Invalid homepage source.');
-  return source === 'local' ? '/local/' : '/';
+  if (!isProductSource(source)) throw new TypeError('Invalid homepage source.');
+  return productSources[source].homepagePath;
 }
 
-/** @param {'local' | 'dummyjson'} source */
+/** @param {ProductSource} source */
 export function buildCartUrl(source) {
-  if (source !== 'local' && source !== 'dummyjson') throw new TypeError('Invalid cart source.');
-  return source === 'local' ? '/local/cart' : '/cart';
+  if (!isProductSource(source)) throw new TypeError('Invalid cart source.');
+  return `${productSources[source].commercePrefix}/cart`;
 }
 
-/** @param {string} pathname @returns {'local' | 'dummyjson' | null} */
+/** @param {string} pathname @returns {ProductSource | null} */
 export function cartSourceForPath(pathname) {
-  if (pathname === '/cart') return 'dummyjson';
-  return pathname === '/local/cart' ? 'local' : null;
+  const source = Object.keys(productSources).find(
+    (id) => isProductSource(id) && buildCartUrl(id) === pathname,
+  );
+  return isProductSource(source) ? source : null;
 }
 
 /** @param {unknown} value @returns {value is string} */
@@ -102,8 +106,8 @@ export function buildProductUrl(productId, source) {
   if (!isProductId(productId)) {
     throw new TypeError('Product ID must be a nonblank string without surrounding whitespace.');
   }
-  if (source !== 'local' && source !== 'dummyjson') {
-    throw new TypeError('Product source must be exactly local or dummyjson.');
+  if (!isProductSource(source)) {
+    throw new TypeError(`Product source must be exactly ${Object.keys(productSources).join(' or ')}.`);
   }
   const url = new URL(routePath, parsingBase);
   url.searchParams.set(parameter, productId);
@@ -132,10 +136,9 @@ export function readProductRoute(input) {
     || extraParameter) return invalid;
   const ids = url.searchParams.getAll(parameter);
   const sources = url.searchParams.getAll(sourceParameter);
-  if (sources.length > 1 || (sources.length === 1
-    && sources[0] !== 'local' && sources[0] !== 'dummyjson')) return invalid;
+  const [source] = sources;
+  if (sources.length > 1 || (sources.length === 1 && !isProductSource(source))) return invalid;
   if (!ids.length) return Object.freeze({ status: 'missing', productId: null });
-  if (ids.length !== 1 || !isProductId(ids[0]) || sources.length !== 1) return invalid;
-  const source = /** @type {import('../models/product-discovery').ProductSource} */ (sources[0]);
+  if (ids.length !== 1 || !isProductId(ids[0]) || !isProductSource(source)) return invalid;
   return Object.freeze({ status: 'selected', productId: ids[0], source });
 }

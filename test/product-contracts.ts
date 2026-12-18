@@ -37,6 +37,20 @@ import type { CompletedOrderLine } from '../scripts/models/order';
 import { selectCart } from '../scripts/selectors/cart-selectors.js';
 import * as appState from '../scripts/state/app-state.js';
 import { selectProducts } from '../scripts/selectors/product-selectors.js';
+import { isProductSource, productSources } from '../scripts/config/product-sources.js';
+import type { ProductSource } from '../scripts/models/product';
+
+declare const sourceInput: unknown;
+if (isProductSource(sourceInput)) {
+  const source: ProductSource = sourceInput;
+  const homepage: string = productSources[source].homepagePath;
+  void homepage;
+}
+// @ts-expect-error Source definitions are immutable.
+productSources.local.homepagePath = '/changed/';
+// @ts-expect-error Only registered source identities are accepted.
+const unsupportedSource: ProductSource = 'other';
+void unsupportedSource;
 
 const canonicalSnapshot: ProductDiscoveryState = appState.getState();
 const initialization: Promise<ProductDiscoveryState> = appState.initialize();

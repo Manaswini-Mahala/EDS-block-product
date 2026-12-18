@@ -1,5 +1,6 @@
 import { isCouponCode } from '../config/coupons.js';
 import { resolvePaymentConfig } from '../config/payment.js';
+import { isProductSource as source } from '../config/product-sources.js';
 import { cartIdentity } from '../selectors/cart-selectors.js';
 import {
   PAYMENT_UUID_V4_PATTERN as uuid, MAX_UPI_QR_DATA_URL_LENGTH,
@@ -13,8 +14,6 @@ import {
 /** @typedef {{method?: 'GET'|'POST', body?: unknown, submissionId?: string,
  * signal?: AbortSignal}} SendOptions */
 
-/** @param {unknown} value */
-const source = (value) => value === 'local' || value === 'dummyjson';
 /** @param {unknown} value */
 const integer = (value) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 

@@ -29,6 +29,7 @@
     "scripts/services/product-service.js",
     "scripts/services/product-service-resolver.js",
     "scripts/services/product-pricing-service.js",
+    "scripts/services/product-review-storage.js",
     "scripts/services/currency-preference-service.js",
     "scripts/selectors/related-product-selectors.js",
     "scripts/selectors/payment-selectors.js",

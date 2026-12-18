@@ -1,16 +1,16 @@
 import { draftFieldTypes, draftLifetimeMs } from '../config/checkout.js';
 import { isRecord } from '../forms/validation.js';
+import { isProductSource as validSource } from '../config/product-sources.js';
 
 const MAX_DRAFT_FIELD_LENGTH = 4096;
 const MAX_CHECKOUT_DRAFT_BYTES = 65536;
 
 /** @typedef {import('../models/checkout').CheckoutDraft} CheckoutDraft */
 /** @typedef {import('../models/checkout').CheckoutDraftBranch} DraftBranch */
+/** @typedef {import('../models/product').ProductSource} ProductSource */
 
 /** @param {string} source */
 const keyFor = (source, version = 3) => `product-discovery.checkout-draft.v${version}.${source}`;
-/** @param {unknown} source @returns {source is 'local'|'dummyjson'} */
-const validSource = (source) => source === 'local' || source === 'dummyjson';
 /** @param {Record<string, unknown>} value @param {string[]} keys */
 const exactKeys = (value, keys) => isRecord(value)
   && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
@@ -41,7 +41,7 @@ function readBranch(value, allowed) {
   });
 }
 
-/** @param {unknown} value @param {'local'|'dummyjson'} source
+/** @param {unknown} value @param {ProductSource} source
  * @param {number} now @returns {CheckoutDraft} */
 function validate(value, source, now, version = 3) {
   const keys = ['version', 'source', 'createdAt', 'expiresAt', 'contact', 'deliveryAddress'];
@@ -74,7 +74,7 @@ function validate(value, source, now, version = 3) {
 export default function createCheckoutDraftService({
   getStorage = () => window.sessionStorage, now = () => Date.now(),
 } = {}) {
-  /** @param {'local'|'dummyjson'} source */
+  /** @param {ProductSource} source */
   function clear(source) {
     if (!validSource(source)) return { status: 'invalid-data' };
     try {
@@ -86,7 +86,7 @@ export default function createCheckoutDraftService({
       return { status: 'success' };
     } catch { return { status: 'storage-error' }; }
   }
-  /** @param {'local'|'dummyjson'} source */
+  /** @param {ProductSource} source */
   function read(source) {
     if (!validSource(source)) return { status: 'invalid-data', data: null };
     let raw;
@@ -119,7 +119,7 @@ export default function createCheckoutDraftService({
     }
     return { status: 'success', data };
   }
-  /** @param {'local'|'dummyjson'} source @param {CheckoutDraft} value */
+  /** @param {ProductSource} source @param {CheckoutDraft} value */
   function write(source, value) {
     let serialized;
     try {
