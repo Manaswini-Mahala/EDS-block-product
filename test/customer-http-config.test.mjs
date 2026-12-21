@@ -47,9 +47,10 @@ async function configuration(origin, enabled = false) {
   };
 }
 
-test('configured activation agrees with resolver; disabled hosting leaves both localhost profiles available', async () => {
+test('shipped activation resolves approved hosted origins; disabled hosting preserves localhost', async () => {
   [preview, live].forEach((origin) => {
     assert.equal(resolveCustomerHttpConfig(origin) !== null, hostedCustomerApiEnabled);
+    assert.equal(resolveCustomerHttpConfig(origin)?.backendOrigin, backend);
   });
   const profiles = await Promise.all([local, 'http://localhost:4191', preview, live]
     .map((origin) => configuration(origin)));

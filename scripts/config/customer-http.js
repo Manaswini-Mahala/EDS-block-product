@@ -13,7 +13,7 @@ export const customerPaths = Object.freeze({
 });
 export const CUSTOMER_ID_HEADER = 'X-EDS-Customer-Id';
 
-export const hostedCustomerApiEnabled = false;
+export const hostedCustomerApiEnabled = true;
 
 const local = Object.freeze({
   backendOrigin: 'http://localhost:3003',

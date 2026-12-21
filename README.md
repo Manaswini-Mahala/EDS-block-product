@@ -2,7 +2,7 @@
 
 ## Railway customer API activation
 
-Hosted customer APIs are **disabled by default**. The sole activation switch is
+Hosted customer APIs are **enabled in this activation revision**. The sole activation switch is
 `hostedCustomerApiEnabled` in [customer-http.js](scripts/config/customer-http.js).
 There are no query-string, storage, content or browser-global activation overrides.
 Only the exact frontend origins
@@ -19,18 +19,24 @@ checks and recovery remain unchanged. Configuration contains no backend secrets.
 
 Coordinated cutover:
 
-1. Keep the switch `false` while preparing the backend. Resolve outstanding legacy
+1. Keep the currently served frontend revision unchanged while preparing release.
+   This local activation commit must not be pushed to served `main` prematurely.
+   Resolve outstanding legacy
    payment operations before replacing the payment-only deployment. Verify the
    separate hosted customer database, private operator inbox, exact backend
    Host/Origin allowlists and browser Secure/HttpOnly/Partitioned session cookies.
-2. With explicit cutover approval, change this one switch to `true`. Validate with
+2. The switch is now `true`; release remains pending coordinated publication. Validate with
    `node --experimental-vm-modules --test test/customer-http-config.test.mjs test/commerce-activation.test.mjs`,
    `npm run validate:frontend` and the paired integration gate below.
-3. Publish the compatible immutable frontend revision and update the backend Docker
-   `FRONTEND_COMMIT` to that exact full commit SHA. The previous candidate
-   `1bee289463de8b3b18f50acb23c64423b83f9aee` does not contain this configuration.
+3. After approval, make the immutable activation commit available on a non-serving
+   release branch so the backend Docker build can fetch it without activating `main`.
+   Update backend `FRONTEND_COMMIT` to that exact full commit SHA and verify its image.
+   The previous candidate `efad292e8a72e5ea55c0c6ac9103591439f2f5bf` keeps activation off.
    The backend must be ready with `CUSTOMER_REQUIRE_ACCOUNT_CART_PAYMENTS=1` before
-   serving the activated storefront; do not activate against the legacy API.
+   publishing activation to the served frontend; do not activate against the legacy API.
+   `customer-http.js` is shared with the backend image, so this switch changes a
+   pinned runtime module but adds no shared dependencies. No backend changes are
+   included in this frontend commit.
 4. Verify hosted login/session/CSRF, profile/addresses, cart/wishlist, mock payment,
    order history and returns from both approved origins. Complete password-reset
    and COD tests using the private SSH-forwarded simulator, never a public inbox.
