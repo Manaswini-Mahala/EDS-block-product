@@ -4,6 +4,7 @@ import loadConfiguration from '../scripts/forms/loader.js';
 import { dialCountryOptions } from '../scripts/config/countries.js';
 import { addressOptionProviders } from '../scripts/config/address-geography.js';
 import { currencyRateCache } from '../scripts/services/currency-rate-cache.js';
+import seedHistoricalWishlist from './commerce-guest-fixtures.js';
 
 const parameters = new URLSearchParams(window.location.search);
 const source = parameters.get('source') ?? (window.location.pathname.startsWith('/local/') ? 'local' : 'dummyjson');
@@ -412,7 +413,7 @@ async function run() {
     store.addToCart(productId, 1);
     if (scenario.includes('order-confirmation')) {
       store.setCartQuantity(productId, 3);
-      store.setWishlistSelected(productId, true);
+      seedHistoricalWishlist(store, window.localStorage, [productId]);
     }
     store.setContactDetails({
       firstName: 'Fictional', lastName: 'Person', email: 'fiction@example.test', dialCountry: 'IN', mobile: '9876543210',
@@ -422,7 +423,7 @@ async function run() {
     store.setDeliveryAddressDetails({ city: 'IN-KA-BLR' });
     if (scenario.includes('order-confirmation')) {
       store.setCartQuantity(productId, 3);
-      store.setWishlistSelected(productId, true);
+      seedHistoricalWishlist(store, window.localStorage, [productId]);
     }
     store.releaseContactDetails(owner); store.releaseDeliveryAddressDetails(owner);
   }
@@ -436,7 +437,7 @@ async function run() {
   await import('../scripts/scripts.js');
   if (scenario.includes('order-confirmation') && parameters.get('seed') !== '0') {
     const productId = source === 'local' ? 'item' : '1';
-    store.setWishlistSelected(productId, true);
+    seedHistoricalWishlist(store, window.localStorage, [productId]);
   }
   document.body.dataset.fixture = 'ready';
 }

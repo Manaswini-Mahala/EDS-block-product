@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Local authentication fixture</title>
+  <link rel="stylesheet" href="/styles/tokens.css">
+  <link rel="stylesheet" href="/styles/styles.css">
+  <link rel="stylesheet" href="/styles/components.css">
+  <link rel="stylesheet" href="/blocks/authentication/authentication.css">
+  <style>
+    header.fixture-header { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; height: 74px; padding: 0 48px; background: white; color: #580080; }
+    .fixture-brand { font-size: 28px; font-weight: 700; }
+    .fixture-brand span { color: #ff5200; }
+    .fixture-links { display: flex; gap: 40px; }
+    @media (width < 600px) { header.fixture-header { padding: 0 16px; } .fixture-links { display: none; } }
+  </style>
+  <script type="module" src="/scripts/reset-token-bootstrap.js"></script>
+  <script type="module" src="/scripts/aem.js"></script>
+  <script type="module" src="/test/auth-ui-browser.js"></script>
+</head>
+<body class="appear">
+  <header class="fixture-header" aria-label="Static fixture header, not the production Header">
+    <a class="fixture-brand" href="/">Tech<span>Store</span></a>
+    <nav class="fixture-links" aria-label="Fixture navigation"><a href="/">Home</a><span>Products</span><span>Deals</span><span>Support</span></nav>
+    <span aria-hidden="true">Local fixture</span>
+  </header>
+  <main>
+    <div class="section authentication-container">
+      <div class="authentication-wrapper">
+        <div class="authentication block">
+          <div><div>Mode</div><div>login</div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

@@ -33,13 +33,14 @@ export type CommerceReadResult =
   | { readonly status: 'success'; readonly data: PersistedCommerce; readonly migrated?: boolean }
   | { readonly status: 'empty' | CommercePersistenceFailure; readonly data: null };
 
-export type CommerceWriteResult = { readonly status: 'success' | CommercePersistenceFailure };
+export type CommerceWriteResult = { readonly status: 'success' | CommercePersistenceFailure
+  | 'coordination-unavailable' };
 
 export type CheckoutReadResult =
   | { readonly status: 'success'; readonly data: CheckoutPreferences }
   | { readonly status: 'empty' | CommercePersistenceFailure; readonly data: null };
 
-export type CheckoutWriteResult = CommerceWriteResult;
+export type CheckoutWriteResult = { readonly status: 'success' | CommercePersistenceFailure };
 
 export interface CommercePersistenceServiceContract {
   read(source: PersistedCommerce['source']): CommerceReadResult;

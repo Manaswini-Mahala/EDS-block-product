@@ -12,6 +12,7 @@ const skuParameter = 'skuId';
 const orderParameter = 'orderId';
 const parsingBase = 'https://product-navigation.invalid';
 
+/** @type {readonly {id: import('../models/checkout').CommerceStep, label: string}[]} */
 export const commerceSteps = Object.freeze([
   Object.freeze({ id: 'cart', label: 'Cart' }),
   Object.freeze({ id: 'checkout', label: 'Checkout' }),

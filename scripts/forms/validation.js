@@ -83,7 +83,9 @@ export function validateValues(schema, values, runtime = {}) {
   visibleFields(schema, initialized).forEach((field) => {
     const value = initialized[field.id];
     active[field.id] = value;
-    const empty = typeof value === 'boolean' ? !value : !value.trim();
+    let empty;
+    if (typeof value === 'boolean') empty = !value;
+    else empty = field.type === 'password' ? value.length === 0 : !value.trim();
     if (empty) {
       if (field.required) errors[field.id] = field.requiredMessage ?? `${field.label} is required.`;
       return;

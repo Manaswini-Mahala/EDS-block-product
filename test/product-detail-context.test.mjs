@@ -397,11 +397,21 @@ test('document owner reuses existing pricing and one detail context without PDP 
     if (original) Object.defineProperty(globalThis, 'document', original);
     else delete globalThis.document;
   });
-  const fetch = context.mock.method(globalThis, 'fetch', async () => ({
-    ok: true, json: async () => [{ id: '001', name: 'First', price: 10 }],
-  }));
+  const fetch = context.mock.method(globalThis, 'fetch', async (input) => {
+    if (new URL(input).pathname === '/index.plain.html') {
+      throw new Error('Homepage configuration unavailable in this isolated catalogue test.');
+    }
+    return {
+      ok: true, json: async () => [{ id: '001', name: 'First', price: 10 }],
+    };
+  });
   const doc = Object.assign(new EventTarget(), {
-    head, location: new URL('https://example.com/product?productId=001&source=local'),
+    head,
+    documentElement: {},
+    defaultView: Object.assign(new EventTarget(), {
+      fetch: (...args) => globalThis.fetch(...args),
+    }),
+    location: new URL('https://example.com/product?productId=001&source=local'),
   });
   const detail = getProductDetailContext(doc);
   const pricing = getDiscoveryPricing(doc);
@@ -415,7 +425,12 @@ test('document owner reuses existing pricing and one detail context without PDP 
   assert.equal(ready.status, 'ready');
   assert.equal(ready.product, appState.getState().products[0]);
   assert.equal(ready.pricing, pricing.getSnapshot());
-  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.calls.filter(({ arguments: [url] }) => (
+    new URL(url).pathname.endsWith('/data/products.json')
+  )).length, 1);
+  assert.equal(fetch.mock.calls.filter(({ arguments: [url] }) => (
+    new URL(url).pathname === '/index.plain.html'
+  )).length, 1);
   doc.location.search = '?productId=other';
   assert.equal(getProductDetailContext(doc).getSnapshot().route.productId, '001');
   off();

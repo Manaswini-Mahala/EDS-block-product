@@ -87,6 +87,47 @@ function settled(pricing) {
   });
 }
 
+test('observer regression: pricing initial exceptions still return accessible cleanup', (context) => {
+  const diagnostics = context.mock.method(console, 'error', () => { throw new Error('Broken sink'); });
+  const { pricing, watchers, update } = setup(context);
+  update({ status: 'idle' });
+  const keep = pricing.subscribe(() => {});
+  context.after(keep);
+  let off;
+  assert.doesNotThrow(() => {
+    off = pricing.subscribe(() => { throw new Error('PRIVATE customer data'); });
+  });
+  keep();
+  assert.equal(watchers.size, 1);
+  off();
+  off();
+  assert.equal(watchers.size, 0);
+  assert.equal(pricing.getSnapshot().status, 'idle');
+  assert(diagnostics.mock.callCount() > 0);
+  assert(diagnostics.mock.calls.flatMap(({ arguments: args }) => args)
+    .every((value) => typeof value === 'string' && !value.includes('PRIVATE')));
+});
+
+test('pricing identical callbacks have independent ownership and async failures are isolated', async (context) => {
+  context.mock.method(console, 'error', () => {});
+  const { pricing, watchers, update } = setup(context);
+  update({ status: 'idle' });
+  let calls = 0;
+  const listener = () => { calls += 1; };
+  const first = pricing.subscribe(listener);
+  const second = pricing.subscribe(listener);
+  const rejected = pricing.subscribe(async () => { throw new Error('PRIVATE'); });
+  first();
+  const before = calls;
+  update({ products: [...products] });
+  assert.equal(calls, before + 1);
+  second();
+  assert.equal(watchers.size, 1);
+  rejected();
+  assert.equal(watchers.size, 0);
+  await new Promise((resolve) => { setImmediate(resolve); });
+});
+
 test('canonical SKUs share USD authority, rounding and sale comparisons across supported currencies', async (context) => {
   const { pricing, authority, update } = setup(context);
   const catalogue = normalizeLocalCatalogue([pdpVariantFixture('item')], 'https://store.test/data/products.json');

@@ -7,6 +7,7 @@ import {
 } from '../config/address-geography.js';
 import assertFieldPurposes from './field-policy.js';
 import locationService from '../services/location-service.js';
+import { postalCodePatterns } from '../config/customer-details.js';
 
 /** @typedef {import('../models/forms').FormSchema} FormSchema */
 /** @typedef {import('../models/forms').FormValues} FormValues */
@@ -23,8 +24,8 @@ const autocomplete = {
   postalCode: 'postal-code',
 };
 const postalRules = {
-  IN: { pattern: /^[1-9][0-9]{5}$/, message: 'Enter six PIN digits, beginning with 1-9.' },
-  US: { pattern: /^[0-9]{5}(-[0-9]{4})?$/, message: 'Enter five ZIP digits or ZIP+4 (12345-6789).' },
+  IN: { pattern: postalCodePatterns.IN, message: 'Enter six PIN digits, beginning with 1-9.' },
+  US: { pattern: postalCodePatterns.US, message: 'Enter five ZIP digits or ZIP+4 (12345-6789).' },
 };
 
 /** @param {FormSchema} source @returns {FormSchema} */
@@ -77,17 +78,58 @@ export function addressLocation(values) {
   };
 }
 
-/** @param {FormValues} values @param {() => void} [onProgress] */
-export async function loadAddressLocations(values, onProgress = () => {}) {
-  await locationService.getCountries();
+/** A retired consumer must not abort a lookup shared with another address form.
+ * @template T @param {Promise<T>} request @param {AbortSignal} [signal] */
+async function locationWait(request, signal) {
+  if (!signal) return request;
+  let abort = () => {};
+  /** @type {Promise<never>} */
+  const cancelled = new Promise((resolve, reject) => {
+    abort = () => reject(new DOMException('Location lookup retired.', 'AbortError'));
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
+  try { return await Promise.race([request, cancelled]); } finally { signal.removeEventListener('abort', abort); }
+}
+
+/** @param {FormValues} values @param {() => void} [onProgress]
+ * @param {{signal?: AbortSignal}} [options] */
+export async function loadAddressLocations(values, onProgress = () => {}, { signal } = {}) {
+  signal?.throwIfAborted();
+  await locationWait(locationService.getCountries(), signal);
+  signal?.throwIfAborted();
   onProgress();
   const selected = addressLocation(values);
   if (!selected.country) return;
-  await locationService.getStates(selected.country);
+  signal?.throwIfAborted();
+  await locationWait(locationService.getStates(selected.country), signal);
+  signal?.throwIfAborted();
   onProgress();
   if (!selected.state) return;
-  await locationService.getCities(selected.country, selected.state);
+  signal?.throwIfAborted();
+  await locationWait(locationService.getCities(selected.country, selected.state), signal);
+  signal?.throwIfAborted();
   onProgress();
+}
+
+/** @param {FormValues} values
+ * @returns {import('../models/customer-payment').Fulfillment['deliveryAddress']} */
+export function deliveryAddressFromValues(values) {
+  /** @param {string} id */
+  const field = (id) => {
+    const value = values[id];
+    if (typeof value !== 'string') throw new TypeError('Invalid delivery address field.');
+    return value.trim();
+  };
+  const location = addressLocation(values);
+  return Object.freeze({
+    line1: field('addressLine1'),
+    line2: values.addressLine2 === undefined ? '' : field('addressLine2'),
+    city: location.city,
+    region: location.state,
+    postalCode: field('postalCode'),
+    countryCode: field('country'),
+  });
 }
 
 /** @param {FormValues} values @param {boolean} [verify] */
@@ -215,4 +257,39 @@ export function validateAddressDetails(values, schema) {
   return Object.freeze({
     ...generic, valid: !Object.keys(errors).length, errors: Object.freeze(errors),
   });
+}
+
+/** @param {import('../models/customer-payment').Fulfillment['deliveryAddress']} address
+ * @param {FormSchema} schema @param {{signal?: AbortSignal}} [options]
+ * @returns {Promise<FormValues>} */
+export async function resolveDeliveryAddressValues(address, schema, { signal } = {}) {
+  signal?.throwIfAborted();
+  const countries = await locationWait(locationService.getCountries(), signal);
+  signal?.throwIfAborted();
+  if (!countries.some((country) => country.iso2 === address.countryCode)) {
+    throw new TypeError('The saved country is unavailable.');
+  }
+  const regions = await locationWait(locationService.getStates(address.countryCode), signal);
+  signal?.throwIfAborted();
+  const region = regions.find((item) => item.name.normalize('NFC') === address.region.normalize('NFC'));
+  if (!region) throw new TypeError('The saved state is unavailable.');
+  const citiesRequest = locationService.getCities(address.countryCode, region.name);
+  const places = await locationWait(citiesRequest, signal);
+  signal?.throwIfAborted();
+  const city = places.find((item) => item.normalize('NFC') === address.city.normalize('NFC'));
+  if (!city) throw new TypeError('The saved city is unavailable.');
+  const values = Object.freeze({
+    addressLine1: address.line1,
+    ...(schema.fields.some((field) => field.id === 'addressLine2')
+      ? { addressLine2: address.line2 } : {}),
+    country: address.countryCode,
+    state: region.name,
+    city,
+    postalCode: address.postalCode,
+  });
+  const result = validateAddressDetails(values, schema);
+  if (Object.keys(result.errors).some((id) => Object.hasOwn(values, id))) {
+    throw new TypeError('The saved address does not match this address form.');
+  }
+  return values;
 }

@@ -9,6 +9,7 @@ const prefixes = Object.freeze({
   full: 'product-listing',
   summary: 'related-products',
   recommendation: 'ai-product-recommendation',
+  wishlist: 'wishlist',
 });
 
 /** @template {keyof HTMLElementTagNameMap} Tag
@@ -33,6 +34,7 @@ function createMedia(product, options) {
   const fallback = recommendation ? null : element(doc, 'span', classes(presentation, 'image-fallback'), PRODUCT_IMAGE_UNAVAILABLE_TEXT);
   if (fallback) media?.append(fallback);
   const hasImage = recommendation ? Boolean(product.image) : Boolean(product.image?.trim());
+  if (presentation === 'wishlist' && fallback) fallback.hidden = hasImage;
   const image = hasImage ? element(doc, 'img', classes(presentation, 'image', recommendation ? 'thumb' : '')) : null;
   if (image) {
     image.alt = product.name;
@@ -52,7 +54,7 @@ function createMedia(product, options) {
   }
   function failed() {
     if (fallback) fallback.hidden = false;
-    if (presentation === 'full') {
+    if (presentation === 'full' || presentation === 'wishlist') {
       image?.remove();
       removed = true;
     } else if (image) image.hidden = true;
@@ -117,6 +119,25 @@ function createRating(product, options) {
   rating.setAttribute('aria-label', `Rating: ${value} out of 5`);
   const star = element(doc, 'span', `${classes(presentation, 'star')} ds-rating-star`);
   star.setAttribute('aria-hidden', 'true');
+  if (presentation === 'wishlist') {
+    for (let index = 0; index < 5; index += 1) {
+      const item = element(doc, 'span', `${classes(presentation, 'rating-star')} ds-rating-star`);
+      item.setAttribute('aria-hidden', 'true');
+      item.style.setProperty('--star-fill', `${Math.max(0, Math.min(1, Number(product.rating) - index)) * 100}%`);
+      rating.append(item);
+    }
+    if (typeof product.reviewCount === 'number'
+      && Number.isSafeInteger(product.reviewCount) && product.reviewCount >= 0) {
+      rating.append(element(
+        doc,
+        'span',
+        'product-card-view-review-count',
+        `(${product.reviewCount.toLocaleString()})`,
+      ));
+      rating.setAttribute('aria-label', `Rating: ${value} out of 5, ${product.reviewCount} reviews`);
+    }
+    return rating;
+  }
   rating.append(star, doc.createTextNode(value));
   return rating;
 }
@@ -161,8 +182,31 @@ function createActions(product, options, link) {
     add.setAttribute('aria-label', `Add ${product.name} to cart`);
     success.hidden = true;
     success.setAttribute('aria-hidden', 'true');
-    add.append(element(doc, 'span', classes(presentation, 'add-label'), 'Add to cart'), success);
+    add.append(element(doc, 'span', classes(presentation, 'add-label'), options.addLabel ?? 'Add to cart'), success);
   }
+  const remove = options.onRemove
+    ? element(
+      doc,
+      'button',
+      'product-card-view-remove ds-button ds-button-outline',
+      options.removeLabel ?? 'Remove',
+    ) : null;
+  const heart = options.onWishlist || options.onRemove
+    ? element(doc, 'button', 'product-card-view-heart ds-button ds-button-quiet') : null;
+  if (remove) {
+    remove.type = 'button';
+    remove.setAttribute('aria-label', `Remove ${product.name} from wishlist`);
+  }
+  if (heart) {
+    heart.type = 'button';
+    heart.setAttribute('aria-label', options.onWishlist
+      ? `Add ${product.name} to wishlist` : `Remove ${product.name} from wishlist`);
+    heart.setAttribute('aria-pressed', String(!options.onWishlist));
+  }
+  const removeItem = () => { if (remove) options.onRemove?.(product.id, remove); };
+  const removeHeart = () => {
+    if (heart) (options.onWishlist ?? options.onRemove)?.(product.id, heart);
+  };
   const compare = () => { if (checkbox) options.onCompare?.(product.id, checkbox); };
   const activate = () => { if (add) options.onAdd?.(product.id, add, link); };
   return {
@@ -170,13 +214,19 @@ function createActions(product, options, link) {
     checkbox,
     add,
     success,
+    remove,
+    heart,
     connect() {
       checkbox?.addEventListener('change', compare);
       add?.addEventListener('click', activate);
+      remove?.addEventListener('click', removeItem);
+      heart?.addEventListener('click', removeHeart);
     },
     disconnect() {
       checkbox?.removeEventListener('change', compare);
       add?.removeEventListener('click', activate);
+      remove?.removeEventListener('click', removeItem);
+      heart?.removeEventListener('click', removeHeart);
     },
   };
 }
@@ -200,7 +250,9 @@ export default function createProductCard(product, options) {
   const body = element(doc, 'div', classes(
     presentation,
     'body',
-    { full: 'content', summary: 'card-content', recommendation: 'info' }[presentation],
+    {
+      full: 'content', summary: 'card-content', recommendation: 'info', wishlist: 'content',
+    }[presentation],
   ));
   const rating = presentation === 'recommendation' ? null : createRating(product, options);
   const description = textField(
@@ -222,13 +274,27 @@ export default function createProductCard(product, options) {
       ? textField(options, 'availability', product.availability ? 'In stock' : 'Out of stock') : null;
     if (availability) availability.dataset.available = String(product.availability);
     fields = [metadata, title.element, price.element, rating, description, availability];
+  } else if (presentation === 'wishlist') {
+    const availability = typeof product.availability === 'boolean'
+      ? textField(options, 'availability', product.availability ? 'In stock' : 'Out of stock') : null;
+    if (availability) availability.dataset.available = String(product.availability);
+    fields = [title.element, rating, price.element, availability];
   } else if (presentation === 'summary') fields = [title.element, rating, price.element];
   else fields = [title.element, price.element, description];
   body.append(...fields.filter((field) => field !== null));
   if (actions.comparison) body.append(actions.comparison);
-  if (actions.add) body.append(actions.add);
+  if (presentation === 'wishlist') {
+    const controls = element(doc, 'div', 'product-card-view-actions');
+    if (actions.add) controls.append(actions.add);
+    if (actions.remove) controls.append(actions.remove);
+    body.append(controls);
+  } else {
+    if (actions.add) body.append(actions.add);
+    if (actions.remove) body.append(actions.remove);
+  }
   if (media.element) node.append(media.element);
   node.append(body);
+  if (actions.heart) node.append(actions.heart);
   let connected = false;
   function connect() {
     if (connected) return;
@@ -250,6 +316,7 @@ export default function createProductCard(product, options) {
       if (view.priceText !== undefined) price.update(view.priceText);
       if (view.layout !== undefined) node.dataset.layout = view.layout;
       if (actions.add) {
+        if (view.addBusy !== undefined) actions.add.setAttribute('aria-busy', String(view.addBusy));
         if (view.addDisabled !== undefined) actions.add.disabled = view.addDisabled;
         if (view.added !== undefined) {
           if (view.added) actions.add.dataset.added = 'true';
@@ -261,6 +328,24 @@ export default function createProductCard(product, options) {
         if (view.comparisonChecked !== undefined) actions.checkbox.checked = view.comparisonChecked;
         if (view.comparisonDisabled !== undefined) {
           actions.checkbox.disabled = view.comparisonDisabled;
+        }
+      }
+      [actions.remove, ...(options.onWishlist ? [] : [actions.heart])].forEach((button) => {
+        if (!button) return;
+        if (view.removeDisabled !== undefined) button.disabled = view.removeDisabled;
+        if (view.removeBusy !== undefined) button.setAttribute('aria-busy', String(view.removeBusy));
+      });
+      if (actions.heart && options.onWishlist) {
+        if (view.wishlistSelected !== undefined) {
+          actions.heart.setAttribute('aria-pressed', String(view.wishlistSelected));
+          actions.heart.setAttribute('aria-label', view.wishlistSelected
+            ? `Remove ${product.name} from wishlist` : `Add ${product.name} to wishlist`);
+        }
+        if (view.wishlistDisabled !== undefined) {
+          actions.heart.disabled = view.wishlistDisabled;
+        }
+        if (view.wishlistBusy !== undefined) {
+          actions.heart.setAttribute('aria-busy', String(view.wishlistBusy));
         }
       }
     },

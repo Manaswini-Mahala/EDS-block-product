@@ -1,5 +1,6 @@
 /* eslint-disable no-restricted-syntax, no-await-in-loop */
 import pdpVariantFixture from './pdp-variant-fixture.js';
+import seedHistoricalWishlist from './commerce-guest-fixtures.js';
 
 const parameters = new URLSearchParams(window.location.search);
 
@@ -177,9 +178,16 @@ async function setup(options = {}) {
   }
   const NativeObserver = window.MutationObserver;
   window.MutationObserver = class extends NativeObserver {
-    observe(...args) { control.observes += 1; super.observe(...args); }
+    observe(...args) {
+      this.isCommerceNotification = args[1]?.attributeFilter?.includes('hidden') ?? false;
+      if (!this.isCommerceNotification) control.observes += 1;
+      super.observe(...args);
+    }
 
-    disconnect() { control.disconnects += 1; super.disconnect(); }
+    disconnect() {
+      if (!this.isCommerceNotification) control.disconnects += 1;
+      super.disconnect();
+    }
   };
   const store = await import('../scripts/state/app-state.js');
   const owner = await import('../scripts/controllers/product-discovery-context.js');
@@ -1096,7 +1104,8 @@ async function run() {
       assert(rows.length === 4);
       rows.forEach((row, index) => {
         assert(row.dataset.specificationKey === structured[index].key);
-        assert(row.querySelector('dt').textContent === structured[index].label);
+        assert(row.querySelector('dt').textContent
+          === ['Custom Processor', 'Custom Memory', 'Custom Storage', 'Custom Display'][index]);
         assert(row.querySelector('dd').textContent === structured[index].value);
         assert(row.querySelector('svg').dataset.icon === structured[index].icon);
       });
@@ -1229,7 +1238,8 @@ async function run() {
         assert([...features.querySelectorAll('svg')].every((icon) => icon.dataset.icon === 'check'));
         const summaries = fixture.information.querySelector('.product-information-summaries');
         assert(summaries.nextElementSibling === features);
-        assert(summaries.previousElementSibling.className === 'product-information-price-notice');
+        assert(fixture.information.querySelector('.product-information-price-notice')
+          .compareDocumentPosition(summaries) === Node.DOCUMENT_POSITION_FOLLOWING);
       },
     );
     await test(
@@ -1629,9 +1639,11 @@ async function run() {
             win.document.documentElement.scrollWidth <= win.innerWidth,
             `${width}px: no page overflow`,
           );
-          assert([...root.children].slice(1).every((wrapper, index) => (
-            wrapper.firstElementChild === fixture.blocks[index]
-          )), 'Authored block order stays unchanged');
+          assert([...root.children].filter((wrapper) => wrapper !== introduction
+            && !wrapper.classList.contains('product-detail-heading-wrapper'))
+            .every((wrapper, index) => (
+              wrapper.firstElementChild === fixture.blocks[index]
+            )), 'Authored block order stays unchanged');
           fixture.blocks.forEach((block, index) => {
             const box = bounds(block);
             assert(box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= width + 1);
@@ -1708,7 +1720,9 @@ async function run() {
           controls.add.click();
           assert(fixture.store.getState().cart[0].quantity === 2);
           controls.wishlist.click();
-          assert(fixture.store.getState().wishlistIds.includes(id));
+          await waitFor(() => controls.error.textContent.includes('Please log in'));
+          assert(!fixture.store.getState().wishlistIds.includes(id));
+          assert(controls.wishlist.getAttribute('aria-pressed') === 'false');
           assert(controls.input.value === '2');
         }
         assert(fixture.control.calls === 1);
@@ -1770,7 +1784,8 @@ async function run() {
           const priceNode = price.firstChild;
           const noticeNode = notice.firstChild;
           input.focus();
-          fixture.store.setWishlistSelected(id, selected);
+          if (selected) seedHistoricalWishlist(fixture.store, win.localStorage, [id]);
+          else fixture.store.setWishlistSelected(id, false);
           fixture.store.addToCart(id, 1);
           assert(drain().length === 0, 'Unchanged price and notice must not mutate');
           assert(price.firstChild === priceNode && notice.firstChild === noticeNode);
@@ -2476,7 +2491,8 @@ async function run() {
       assert(notice.textContent === 'Demonstration configurations and supplementary details are not manufacturer-verified. '
         + 'Confirm specifications and policies with the seller.');
       fixture.store.addToCart(id, 1);
-      fixture.store.setWishlistSelected(id, true);
+      const storage = fixture.actions.ownerDocument.defaultView.localStorage;
+      seedHistoricalWishlist(fixture.store, storage, [id]);
       fixture.store.setCurrency('GBP');
       await priced(fixture);
       assert(values.every((node) => policies.contains(node)));
@@ -2501,15 +2517,17 @@ async function run() {
       assert(fixture.store.getState().cart.length === 0, 'Draft must not mutate State');
       assert(fixture.storage.writes.length === 0);
       controls.add.click();
+      await waitFor(() => controls.add.getAttribute('aria-busy') === 'false');
       assert(fixture.store.getState().cart[0].productId === id);
       assert(fixture.store.getState().cart[0].quantity === 2);
       assert(controls.feedback.getAttribute('role') === 'status');
-      assert(controls.feedback.textContent.includes('Added 2 to cart. In cart: 2.'));
+      assert(controls.feedback.textContent.includes('has been added to your cart.'));
       assert(controls.error.textContent === '');
       controls.add.click();
+      await waitFor(() => controls.add.getAttribute('aria-busy') === 'false');
       assert(fixture.store.getState().cart[0].quantity === 4);
       assert(controls.cart.textContent === 'In cart: 4');
-      assert(controls.feedback.textContent.includes('In cart: 4.'));
+      assert(controls.feedback.textContent.includes('has been added to your cart.'));
       assert(fixture.storage.writes.length === 2);
       assert(fixture.control.calls === 1);
     });
@@ -2536,7 +2554,7 @@ async function run() {
     });
 
     // eslint-disable-next-line no-await-in-loop
-    await test(`${source}: Actions wishlist works for unavailable products`, {
+    await test(`${source}: Guest Wishlist denial and historical removal work for unavailable products`, {
       ...options, products: [sample(source, { availability: false, stock: 0 })],
     }, async (fixture) => {
       await ready(fixture);
@@ -2547,11 +2565,16 @@ async function run() {
       controls.content.requestSubmit();
       assert(fixture.store.getState().cart.length === 0);
       controls.wishlist.click();
-      assert(fixture.store.getState().wishlistIds.includes(id));
+      await waitFor(() => controls.error.textContent.includes('Please log in'));
+      assert(!fixture.store.getState().wishlistIds.includes(id));
+      assert(controls.wishlist.getAttribute('aria-pressed') === 'false');
+      await waitFor(() => !controls.wishlist.disabled);
+      const storage = fixture.actions.ownerDocument.defaultView.localStorage;
+      seedHistoricalWishlist(fixture.store, storage, [id]);
       assert(controls.wishlist.getAttribute('aria-pressed') === 'true');
       assert(controls.wishlist.textContent === 'Remove from wishlist');
-      assert(controls.feedback.textContent.includes('Added to wishlist.'));
       controls.wishlist.click();
+      await waitFor(() => controls.feedback.textContent.includes('Removed from wishlist.'));
       assert(!fixture.store.getState().wishlistIds.includes(id));
       assert(controls.wishlist.getAttribute('aria-pressed') === 'false');
       assert(controls.feedback.textContent.includes('Removed from wishlist.'));
@@ -2668,7 +2691,10 @@ async function run() {
         enterQuantity(first, win, 2);
         enterQuantity(second, win, 3);
         first.add.click();
+        await waitFor(() => !first.add.disabled);
         first.wishlist.click();
+        await waitFor(() => first.error.textContent.includes('Please log in'));
+        seedHistoricalWishlist(fixture.store, win.localStorage, [id]);
         assert(second.cart.textContent === 'In cart: 2');
         assert(second.wishlist.getAttribute('aria-pressed') === 'true');
         assert(first.input.value === '2' && second.input.value === '3');
@@ -2713,6 +2739,7 @@ async function run() {
     const controls = actionControls(fixture.actions);
     enterQuantity(controls, win, 2);
     controls.add.click();
+    await waitFor(() => controls.feedback.textContent.includes('has been added to your cart.'));
     assert(controls.input.value === '2', 'Keep instance draft');
     assert(controls.input.max === '1' && controls.add.disabled);
     assert(controls.capacity.textContent === '1 more available to add.');
@@ -2721,6 +2748,7 @@ async function run() {
     assert(controls.error.textContent.includes('1 more'));
     enterQuantity(controls, win, 1);
     controls.add.click();
+    await waitFor(() => controls.quantity.disabled && !controls.wishlist.disabled);
     assert(fixture.store.getState().cart[0].quantity === 3);
     assert(controls.quantity.disabled && controls.add.disabled);
     assert(!controls.wishlist.disabled);
@@ -2741,13 +2769,15 @@ async function run() {
       await ready(fixture);
       const controls = actionControls(fixture.actions);
       controls.add.click();
+      await waitFor(() => controls.feedback.textContent.includes('has been added to your cart.'));
       assert(fixture.store.getState().cart[0].quantity === 1);
-      assert(controls.feedback.textContent.includes('Added 1 to cart.'));
+      assert(controls.feedback.textContent.includes('has been added to your cart.'));
       assert(!controls.feedback.textContent.includes('storage-error'));
-      if (storageFailure !== 'read') assert(controls.feedback.textContent.includes('session only'));
+      if (storageFailure !== 'read') assert(controls.feedback.textContent.includes('this session only'));
       assert(controls.error.textContent === '');
       controls.wishlist.click();
-      assert(controls.feedback.textContent.includes('Added to wishlist.'));
+      await waitFor(() => controls.error.textContent.includes('Please log in'));
+      assert(!fixture.store.getState().wishlistIds.length);
       assert(fixture.store.getState().error === null);
     });
   }
@@ -2818,16 +2848,32 @@ async function run() {
       await window.pressPDPKey('ArrowUp');
       await window.pressPDPKey('Enter');
       assert(fixture.store.getState().cart[0].quantity === 2);
+      await waitFor(() => controls.add.getAttribute('aria-busy') === 'false');
       controls.decrease.focus();
       await window.pressPDPKey('Enter');
       controls.add.focus();
       await window.pressPDPKey('Space');
       assert(fixture.store.getState().cart[0].quantity === 3);
-      assert(win.document.activeElement === controls.wishlist);
+      await waitFor(() => controls.add.getAttribute('aria-busy') === 'false');
+      assert(
+        win.document.activeElement === controls.wishlist,
+        `Stock-limit focus: ${win.document.activeElement.className}`,
+      );
       await window.pressPDPKey('Enter');
+      await waitFor(() => controls.error.textContent.includes('Please log in'));
+      assert(controls.wishlist.getAttribute('aria-pressed') === 'false');
+      assert(fixture.store.getState().wishlistIds.length === 0);
+      await waitFor(() => controls.wishlist.getAttribute('aria-busy') === 'false');
+      seedHistoricalWishlist(
+        fixture.store,
+        win.localStorage,
+        [fixture.store.getState().products[0].id],
+      );
       assert(controls.wishlist.getAttribute('aria-pressed') === 'true');
       await window.pressPDPKey('Space');
+      await waitFor(() => controls.wishlist.getAttribute('aria-busy') === 'false');
       assert(controls.wishlist.getAttribute('aria-pressed') === 'false');
+      assert(fixture.store.getState().wishlistIds.length === 0);
       const focus = win.getComputedStyle(controls.wishlist);
       assert(focus.outlineStyle === 'solid' && parseFloat(focus.outlineWidth) >= 3);
     });
@@ -2846,9 +2892,9 @@ async function run() {
       minimumOrderQuantity: 2,
     });
     const expected = source === 'local'
-      ? [['Custom / Material', 'Aluminium'], ['Memory layout', '16GB']]
+      ? [['Custom / Material', 'Aluminium'], ['Memory Layout', '16GB']]
       : [['SKU', 'SKU-1'], ['Warranty', '1 year'], ['Shipping', '3 days'],
-        ['Return policy', '30 days'], ['Minimum order quantity', '2']];
+        ['Return Policy', '30 days'], ['Minimum Order Quantity', '2']];
     const options = { source, products: [product], blocks: ['product-tabs'] };
     // eslint-disable-next-line no-await-in-loop
     await test(`${source}: Details normalized content, semantics and introduction`, {
@@ -2935,8 +2981,10 @@ async function run() {
       assert(fixture.store.getState().commercePersistence.writeStatus === 'storage-error');
       sameContent();
       fixture.storage.failure = '';
-      fixture.store.setWishlistSelected(product.id, true);
+      fixture.store.retryCommercePersistence();
       assert(fixture.store.getState().commercePersistence.writeStatus === 'success');
+      const storage = fixture.tabs.ownerDocument.defaultView.localStorage;
+      seedHistoricalWishlist(fixture.store, storage, [product.id]);
       sameContent();
       fixture.control.finishRates();
       await priced(fixture);
@@ -3074,7 +3122,8 @@ async function run() {
       assert(fixture.tabs.querySelectorAll('img, script').length === 0);
       assert(!win.unsafeProductText);
       if (source === 'local') {
-        assert(fixture.tabs.querySelector('dt').textContent === text);
+        assert(fixture.tabs.querySelector('dt').textContent
+          === '<Img Src=X Onerror="Window.UnsafeProductText=True">');
         assert(fixture.tabs.querySelectorAll('dd').length === 2);
       }
     });
@@ -3143,7 +3192,7 @@ async function run() {
       });
       form.reset();
       if (typeof window.pressPDPKey === 'function') {
-        form.elements.name.focus();
+        form.firstElementChild.focus();
         await window.pressPDPKey('Tab');
         assert(win.document.activeElement === radios[0]);
         const style = win.getComputedStyle(radios[0].parentElement);
@@ -3154,6 +3203,8 @@ async function run() {
         assert(radios[1].checked && win.document.activeElement === radios[1]);
         await window.pressPDPKey('ArrowLeft');
         assert(radios[0].checked);
+        await window.pressPDPKey('Tab');
+        assert(win.document.activeElement === form.elements.name);
         await window.pressPDPKey('Tab');
         assert(win.document.activeElement === form.elements.text);
       } else results.skipped.push(`${source}: Details native radio keys require pressPDPKey.`);
@@ -3598,8 +3649,10 @@ async function run() {
       assert(fixture.store.getState().commercePersistence.writeStatus === 'storage-error');
       stable();
       fixture.storage.failure = '';
-      fixture.store.setWishlistSelected(ids[1], true);
+      fixture.store.retryCommercePersistence();
       assert(fixture.store.getState().commercePersistence.writeStatus === 'success');
+      const storage = fixture.related.ownerDocument.defaultView.localStorage;
+      seedHistoricalWishlist(fixture.store, storage, [ids[1]]);
       stable();
       fixture.store.applyFilters({ searchQuery: 'No matches', selectedCategories: ['Phone'] });
       fixture.store.setSort('name-desc');

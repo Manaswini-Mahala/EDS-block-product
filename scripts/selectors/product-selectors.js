@@ -1,5 +1,6 @@
 import { getState } from '../state/app-state.js';
 import { selectAddCapacity } from './cart-selectors.js';
+import { PRODUCT_RECOMMENDATION_POLICY as recommendation } from '../constants/product-constants.js';
 
 /** @typedef {import('../models/product').Product} Product */
 /** @typedef {import('../models/product-discovery').SortOrder} SortOrder */
@@ -61,6 +62,40 @@ export function selectProducts(snapshot = getState()) {
   });
 
   return matchingProducts.sort(sortComparators[snapshot.sort]);
+}
+
+/** @param {readonly (Product & {readonly tags?: readonly string[]})[]} products
+ * @param {string} query @param {number} [limit] */
+export function selectRecommendedProducts(products, query, limit = recommendation.limit) {
+  const terms = query.toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/)
+    .filter((term) => term.length > recommendation.minimumTermLength
+      && !recommendation.stopWords.includes(term));
+  const priceMatch = query.match(/(?:under|below|less than)\s*\$?(\d+)/i);
+  const maximumPrice = priceMatch ? Number(priceMatch[1]) : Infinity;
+  const { weights } = recommendation;
+  return products
+    .filter((product) => product.price !== undefined && product.price <= maximumPrice)
+    .map((product) => {
+      const searchable = [
+        product.name, product.category, product.brand || '', ...(product.tags || []),
+        product.description, ...(product.reviews || []).map((review) => review.comment),
+      ].join(' ').toLowerCase();
+      let score = 0;
+      terms.forEach((term) => {
+        if (product.name.toLowerCase().includes(term)) score += weights.name;
+        if ((product.tags || []).some((tag) => tag.toLowerCase().includes(term))) {
+          score += weights.tags;
+        }
+        if ((product.category || '').toLowerCase().includes(term)) score += weights.category;
+        if (searchable.includes(term)) score += weights.searchable;
+      });
+      score += (product.rating || 0) * weights.rating;
+      return { product, score };
+    })
+    .filter((item) => item.score > recommendation.minimumScore)
+    .sort((first, second) => second.score - first.score)
+    .slice(0, limit)
+    .map((item) => item.product);
 }
 
 export default selectProducts;

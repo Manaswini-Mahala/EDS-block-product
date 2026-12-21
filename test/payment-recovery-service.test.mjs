@@ -2,129 +2,104 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import createRecovery from '../scripts/services/payment-recovery-service.js';
+import { customerId, submissionId, purchasedLines, recoveryKey, recoveryRaw } from './customer-payment-fixtures.mjs';
 
-const first = '11111111-1111-4111-8111-111111111111';
-const second = '22222222-2222-4222-8222-222222222222';
-const key = 'product-discovery.payment-submission.v1.local';
+const second = '33333333-3333-4333-8333-333333333333';
 function fixture() {
   const values = new Map();
   let failure = '';
-  const service = createRecovery({
-    source: 'local',
-    getStorage: () => ({
-      getItem: (name) => {
-        if (failure === 'read') throw new Error('Denied');
-        return values.get(name) ?? null;
-      },
-      setItem: (name, value) => {
-        if (failure === 'write') throw new Error('Denied');
-        values.set(name, value);
-      },
-      removeItem: (name) => {
-        if (failure === 'remove') throw new Error('Denied');
-        values.delete(name);
-      },
-    }),
-  });
-  return { service, values, fail: (value) => { failure = value; } };
+  let current = true;
+  const storage = {
+    getItem: (key) => { if (failure === 'read') throw new Error('Denied'); return values.get(key) ?? null; },
+    setItem: (key, value) => { if (failure === 'write') throw new Error('Denied'); values.set(key, value); },
+    removeItem: (key) => { if (failure === 'remove') throw new Error('Denied'); values.delete(key); },
+  };
+  const service = createRecovery({ source: 'local', customerId,
+    isCurrent: () => current, getStorage: () => storage });
+  return { service, values, storage, fail: (value) => { failure = value; },
+    retire: () => { current = false; } };
 }
 
-test('recovery distinguishes empty, absent, inaccessible and malformed storage', () => {
-  assert.equal(fixture().service.read().status, 'empty');
-  assert.equal(createRecovery({ source: 'local', getStorage: () => null }).read().status, 'storage-unavailable');
-  assert.equal(createRecovery({ source: 'local', getStorage: () => { throw new Error('Denied'); } }).read().status, 'storage-error');
-  const setup = fixture();
-  setup.values.set(key, JSON.stringify(first));
-  assert.equal(setup.service.read().status, 'invalid-data');
-  assert.equal(setup.service.remember(second).status, 'invalid-data');
-  assert.equal(setup.values.get(key), JSON.stringify(first));
+test('owner/source version 2 provenance survives refresh without adopting legacy references', () => {
+  const f = fixture();
+  f.values.set('product-discovery.payment-submission.v1.local', second);
+  assert.equal(f.service.read().ticket, null);
+  const saved = f.service.remember(submissionId, purchasedLines);
+  assert.deepEqual(JSON.parse(f.values.get(recoveryKey())), JSON.parse(recoveryRaw()));
+  assert.ok(Object.isFrozen(saved.ticket.purchasedLines[0]));
+  const restored = createRecovery({ source: 'local', customerId, isCurrent: () => true, getStorage: () => f.storage });
+  assert.deepEqual(restored.read().ticket, saved.ticket);
+  restored.acknowledge(restored.read().ticket);
+  assert.equal(f.values.get('product-discovery.payment-submission.v1.local'), second);
 });
 
-test('recovery preserves the source-scoped key and raw UUID value', () => {
-  const setup = fixture();
-  const saved = setup.service.remember(first);
-  assert.equal(setup.values.get(key), first);
-  assert.equal(saved.durable, true);
-  assert.equal(setup.service.owns(saved.ticket), true);
-  assert.equal(setup.service.read().ticket, saved.ticket);
-  assert.equal(setup.service.acknowledge(saved.ticket).ticket, null);
-  assert.equal(setup.values.has(key), false);
-  assert.throws(() => createRecovery({ source: 'other' }), TypeError);
-  assert.throws(() => setup.service.remember('order-id'), TypeError);
+test('logout, expiry and customer switching hide recovery and never remove an unresolved reference', () => {
+  const f = fixture();
+  const ticket = f.service.remember(submissionId, purchasedLines).ticket;
+  f.retire();
+  assert.equal(f.service.peek().ticket, null);
+  assert.equal(f.service.read().status, 'unauthorized');
+  assert.equal(f.service.owns(ticket), false);
+  assert.equal(f.service.acknowledge(ticket).status, 'unauthorized');
+  assert.equal(f.service.remember(second).status, 'unauthorized');
+  assert.equal(f.values.get(recoveryKey()), recoveryRaw());
+  const other = createRecovery({ source: 'local', customerId: second, isCurrent: () => true, getStorage: () => f.storage });
+  assert.equal(other.read().ticket, null);
+  const source = createRecovery({ source: 'dummyjson', customerId, isCurrent: () => true, getStorage: () => f.storage });
+  assert.equal(source.read().ticket, null);
 });
 
-test('recovery memory survives denied storage and is not displaced by another persisted marker', () => {
-  const setup = fixture();
-  setup.fail('write');
-  const saved = setup.service.remember(first);
-  assert.equal(saved.durable, false);
+test('discovered references explicitly have no purchased-cart provenance', () => {
+  const f = fixture();
+  assert.equal(f.service.remember(submissionId).ticket.purchasedLines, null);
+  assert.equal(JSON.parse(f.values.get(recoveryKey())).purchasedLines, null);
+});
+
+test('malformed, foreign, oversized and sensitive recovery payloads are retained but never adopted', () => {
+  for (const raw of [submissionId, JSON.stringify(submissionId), '{', 'x'.repeat(32769),
+    recoveryRaw(submissionId, purchasedLines, 'dummyjson'), recoveryRaw(submissionId, purchasedLines, 'local', second),
+    JSON.stringify({ ...JSON.parse(recoveryRaw()), password: 'synthetic-forbidden' }),
+    recoveryRaw(submissionId, [{ ...purchasedLines[0], email: 'synthetic@example.test' }]),
+    recoveryRaw(submissionId, [purchasedLines[0], purchasedLines[0]])]) {
+    const f = fixture();
+    f.values.set(recoveryKey(), raw);
+    assert.equal(f.service.read().status, 'invalid-data');
+    assert.equal(f.service.remember(second).status, 'invalid-data');
+    assert.equal(f.values.get(recoveryKey()), raw);
+  }
+});
+
+test('storage absence and denied writes retain memory evidence but never claim durability', () => {
+  const absent = createRecovery({ source: 'local', customerId, isCurrent: () => true, getStorage: () => null });
+  assert.equal(absent.read().status, 'storage-unavailable');
+  assert.equal(absent.remember(submissionId).durable, false);
+  const f = fixture();
+  f.fail('write');
+  const saved = f.service.remember(submissionId, purchasedLines);
   assert.equal(saved.status, 'storage-error');
-  setup.values.set(key, second);
-  assert.equal(setup.service.read().ticket, saved.ticket);
-  assert.equal(setup.service.owns(saved.ticket), true);
-  assert.equal(setup.service.acknowledge(saved.ticket).status, 'superseded');
-  assert.equal(setup.service.acknowledge(saved.ticket, { allowMemoryOnly: true }).status, 'superseded');
-  assert.equal(setup.values.get(key), second);
-});
-
-test('denied-storage memory acknowledgement requires explicit opt-in', () => {
-  const setup = fixture();
-  setup.fail('read');
-  const saved = setup.service.remember(first);
   assert.equal(saved.durable, false);
-  assert.equal(setup.service.acknowledge(saved.ticket).ticket, saved.ticket);
-  assert.equal(setup.service.acknowledge(saved.ticket, { allowMemoryOnly: true }).ticket, null);
-  assert.equal(setup.values.size, 0);
+  assert.equal(f.service.read().ticket, saved.ticket);
 });
 
-test('recovery never overwrites a marker discovered between read and remember', () => {
-  const setup = fixture();
-  setup.service.read();
-  setup.values.set(key, second);
-  assert.equal(setup.service.remember(first).status, 'superseded');
-  assert.equal(setup.values.get(key), second);
-  assert.equal(setup.service.read().ticket.submissionId, second);
-});
-
-test('recovery retires old tickets and adopts newer evidence on explicit read', () => {
-  const setup = fixture();
-  const old = setup.service.remember(first).ticket;
-  setup.values.set(key, second);
-  assert.equal(setup.service.owns(old), false);
-  assert.equal(setup.service.acknowledge(old).status, 'superseded');
-  const current = setup.service.read().ticket;
-  assert.equal(current.submissionId, second);
-  assert.equal(setup.service.owns(old), false);
-  setup.service.acknowledge(old);
-  assert.equal(setup.values.get(key), second);
-  assert.equal(setup.service.owns(current), true);
+test('a newer owner-scoped marker cannot be overwritten or acknowledged by an old operation', () => {
+  const f = fixture();
+  const ticket = f.service.remember(submissionId, purchasedLines).ticket;
+  f.values.set(recoveryKey(), recoveryRaw(second));
+  assert.equal(f.service.owns(ticket), false);
+  assert.equal(f.service.acknowledge(ticket).status, 'superseded');
+  assert.equal(f.service.read().ticket.submissionId, second);
+  assert.equal(f.service.remember(submissionId).ticket.submissionId, second);
+  assert.equal(f.values.get(recoveryKey()), recoveryRaw(second));
 });
 
 for (const failure of ['read', 'remove']) {
-  test(`failed marker acknowledgement (${failure}) retains retryable evidence`, () => {
-    const setup = fixture();
-    const ticket = setup.service.remember(first).ticket;
-    setup.fail(failure);
-    assert.equal(setup.service.acknowledge(ticket).ticket, ticket);
-    assert.equal(setup.service.acknowledge(ticket, { allowMemoryOnly: true }).ticket, ticket);
-    assert.equal(setup.service.peek().status, 'storage-error');
-    setup.fail('');
-    assert.equal(setup.service.acknowledge(ticket).ticket, null);
+  test(`durable acknowledgement failure (${failure}) retains the original reference`, () => {
+    const f = fixture();
+    const ticket = f.service.remember(submissionId, purchasedLines).ticket;
+    f.fail(failure);
+    assert.equal(f.service.acknowledge(ticket).ticket, ticket);
+    assert.equal(f.service.acknowledge(ticket, { allowMemoryOnly: true }).ticket, ticket);
+    f.fail('');
+    assert.equal(f.service.acknowledge(ticket).ticket, null);
   });
 }
-
-test('source adapters never consume or remove another source marker', () => {
-  const setup = fixture();
-  setup.values.set(key, first);
-  const foreign = createRecovery({
-    source: 'dummyjson',
-    getStorage: () => ({
-      getItem: (name) => setup.values.get(name) ?? null,
-      setItem: (name, value) => setup.values.set(name, value),
-      removeItem: (name) => setup.values.delete(name),
-    }),
-  });
-  assert.equal(foreign.read().ticket, null);
-  foreign.acknowledge(foreign.remember(second).ticket);
-  assert.equal(setup.values.get(key), first);
-});

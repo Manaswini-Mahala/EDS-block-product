@@ -1,24 +1,30 @@
 /* eslint no-use-before-define: ["error", { "functions": false }] */
 import {
-  addToCart, getState, getProductSourceSelection, initialize,
-  setComparisonSelected, setSort, subscribe,
+  getState, getProductSourceSelection, initialize,
+  setComparisonSelected, setSort,
 } from '../../scripts/state/app-state.js';
 import { selectAddCapacity } from '../../scripts/selectors/cart-selectors.js';
 import { selectProducts } from '../../scripts/selectors/product-selectors.js';
 import createProductCard from '../../components/product-card/product-card.js';
+import createResultCount from '../../components/result-count/result-count.js';
+import subscribeDiscoveryView from '../../scripts/controllers/discovery-subscriptions.js';
+import { applicationEvents, APPLICATION_EVENTS } from '../../scripts/events/application-events.js';
 import { createPriceFormatter, registerDiscovery } from '../../scripts/controllers/product-discovery-context.js';
 import { buildCartUrl } from '../../scripts/utils/product-navigation.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 import createToastNotification from '../../scripts/utils/toast-notification.js';
+import { getCommerceController } from '../../scripts/controllers/commerce-controller.js';
+import { selectCommerceReadiness } from '../../scripts/selectors/commerce-selectors.js';
+import createCommerceInteraction, { commerceInteractionScope } from '../../scripts/utils/commerce-interaction.js';
+import { commerceNotice } from '../../scripts/config/commerce.js';
 import {
   PRODUCT_SORT_OPTIONS as sortOptions, PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
-  DISCOVERY_FILTER_REQUEST_EVENT, DISCOVERY_FILTER_STATUS_EVENT,
-  DISCOVERY_COMPARISON_REQUEST_EVENT,
 } from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 const MOBILE_BATCH_SIZE = 8;
 const ADDED_FEEDBACK_MS = 2000;
+let sequence = 0;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -85,6 +91,7 @@ export default function decorate(block) {
   let unsubscribePricing;
   const rows = new Map();
   const addedTimers = new Map();
+  let interaction;
   let toast;
   const locale = block.ownerDocument.documentElement.lang || undefined;
   function updatePrices() {
@@ -104,7 +111,11 @@ export default function decorate(block) {
   const heading = authored.querySelector('h1, h2, h3, h4, h5, h6');
   const headingTag = heading ? `h${Math.min(Number(heading.tagName.substring(1)) + 1, 6)}` : 'h3';
   const toolbar = element('div', 'product-listing-toolbar');
-  const count = element('p', 'product-listing-count');
+  const resultCount = createResultCount({
+    document: block.ownerDocument, loadingText: '', errorText: '',
+  });
+  const count = resultCount.element;
+  count.classList.add('product-listing-count');
   const sortLabel = element('label', 'product-listing-sort', 'Sort by');
   const sort = element('select', 'ds-control');
   sort.setAttribute('aria-label', 'Sort products');
@@ -137,6 +148,8 @@ export default function decorate(block) {
   const mobileActions = element('div', 'product-listing-mobile-actions');
   mobileActions.hidden = true;
   const filterAction = element('button', 'product-listing-filter-action', 'Filter');
+  sequence += 1;
+  filterAction.id = `product-listing-filter-${sequence}`;
   filterAction.type = 'button';
   filterAction.disabled = true;
   filterAction.setAttribute('aria-haspopup', 'dialog');
@@ -144,14 +157,18 @@ export default function decorate(block) {
   const desktop = window.matchMedia(discoveryDesktopMedia);
   let pairedFilter = null;
   let pairedComparison = null;
+  let scopeId;
   const comparisonAction = element('button', 'product-listing-comparison-action ds-button ds-button-outline');
+  comparisonAction.id = `product-listing-comparison-${sequence}`;
   comparisonAction.type = 'button';
   comparisonAction.hidden = true;
   comparisonAction.setAttribute('aria-haspopup', 'dialog');
   comparisonAction.addEventListener('click', () => {
-    pairedComparison?.dispatchEvent(new CustomEvent(DISCOVERY_COMPARISON_REQUEST_EVENT, {
-      detail: { listing: block, trigger: comparisonAction },
-    }));
+    if (pairedComparison) {
+      applicationEvents.publish(APPLICATION_EVENTS.COMPARISON_REQUESTED, {
+        scopeId, triggerId: comparisonAction.id,
+      });
+    }
   });
   toolbar.append(comparisonAction);
 
@@ -174,17 +191,21 @@ export default function decorate(block) {
     sortLabel.firstChild.textContent = mobile ? 'Sort' : 'Sort by';
   }
 
-  function filterStatus(event) {
-    const { count: selected, available, dialogId } = event.detail;
+  function filterStatus({
+    scopeId: owner, count: selected, available, dialogId,
+  }) {
+    if (!pairedFilter || owner !== scopeId) return;
     filterAction.textContent = selected ? `Filter (${selected})` : 'Filter';
     filterAction.disabled = !available;
     filterAction.setAttribute('aria-controls', dialogId);
   }
 
   function requestFilter(action) {
-    pairedFilter?.dispatchEvent(new CustomEvent(DISCOVERY_FILTER_REQUEST_EVENT, {
-      detail: { listing: block, trigger: filterAction, action },
-    }));
+    if (pairedFilter) {
+      applicationEvents.publish(APPLICATION_EVENTS.FILTER_REQUESTED, {
+        scopeId, action, ...(action === 'open' ? { triggerId: filterAction.id } : {}),
+      });
+    }
   }
   filterAction.addEventListener('click', () => requestFilter('open'));
   const status = element('p', 'product-listing-status');
@@ -242,6 +263,7 @@ export default function decorate(block) {
     try {
       visibleCount += MOBILE_BATCH_SIZE;
       render(getState());
+      renderCount(getState());
       batchStatus.textContent = `${previousIds.length - previousCount} more products available. `
         + `${previousIds.length} of ${matchingProducts.length} shown.`;
     } finally {
@@ -282,6 +304,7 @@ export default function decorate(block) {
     batchStatus.textContent = '';
     responsiveActions();
     render(getState());
+    renderCount(getState());
   }
 
   loadMore.addEventListener('click', loadNextBatch);
@@ -355,32 +378,24 @@ export default function decorate(block) {
   }
 
   function onAdd(id, button, link) {
-    let result;
     const focused = document.activeElement === button;
-    try {
-      result = addToCart(id, 1);
-    } catch (error) {
-      restoreAddButton(rows.get(id).card);
-      toast.show({
-        type: 'error', title: 'Unable to add to cart', message: error.message, duration: 8000,
-      });
-      return;
-    }
     const { product, card } = rows.get(id);
-    let message = `${product.name} has been added to your cart.`;
-    if (result.commercePersistence.writeStatus !== 'success') {
-      message += ' Changes are available in this session only.';
-    }
-    toast.show({
-      title: 'Added to cart',
-      message,
-      action: { label: 'View Cart', href: buildCartUrl(getProductSourceSelection().source) },
+    interaction.run(`add:${id}`, () => getCommerceController(block.ownerDocument).addToCart(id, 1), {
+      notice: {
+        ...commerceNotice('add', product.name),
+        action: { label: 'View Cart', href: buildCartUrl(getProductSourceSelection().source) },
+      },
       returnFocus: () => (button.disabled ? link : button),
+      committed: () => {
+        if (rows.get(id)?.card !== card) return;
+        clearTimeout(addedTimers.get(card));
+        card.update({ added: true });
+        addedTimers.set(card, setTimeout(() => restoreAddButton(card), ADDED_FEEDBACK_MS));
+        if (focused && selectAddCapacity(getState(), product) < 1
+          && document.activeElement === button) link?.focus();
+      },
+      rejected: () => restoreAddButton(card),
     });
-    clearTimeout(addedTimers.get(card));
-    card.update({ added: true });
-    addedTimers.set(card, setTimeout(() => restoreAddButton(card), ADDED_FEEDBACK_MS));
-    if (focused && button.disabled) link.focus();
   }
 
   function toastPosition() {
@@ -393,6 +408,16 @@ export default function decorate(block) {
     const comparisonHeight = !comparisonBar || comparisonBar.hidden ? 0
       : comparisonBar.getBoundingClientRect().height;
     return { placement: 'bottom', offset: filterHeight + comparisonHeight };
+  }
+
+  function onWishlist(id, button) {
+    const snapshot = getState();
+    const selected = snapshot.commerce.mode !== 'account' || !snapshot.wishlistIds.includes(id);
+    interaction.run(`wishlist:${id}`, () => getCommerceController(block.ownerDocument)
+      .setWishlistSelected(id, selected), {
+      notice: commerceNotice(selected ? 'wishlist-add' : 'wishlist-remove', rows.get(id).product.name),
+      returnFocus: () => button,
+    });
   }
 
   function render(snapshot) {
@@ -444,6 +469,7 @@ export default function decorate(block) {
               ? PRODUCT_PRICE_LOADING_TEXT : PRODUCT_PRICE_UNAVAILABLE_TEXT,
             onCompare: onComparison,
             onAdd,
+            onWishlist,
           });
           rows.set(product.id, { row: card.element, product, card });
         }
@@ -475,7 +501,14 @@ export default function decorate(block) {
     rows.forEach(({ card, product }, id) => {
       const comparisonChecked = snapshot.comparisonIds.includes(id);
       card.update({
-        addDisabled: snapshot.status !== 'ready' || selectAddCapacity(snapshot, product) < 1,
+        addDisabled: snapshot.status !== 'ready' || !selectCommerceReadiness(snapshot).canMutate
+          || interaction?.isPending(`add:${id}`) || selectAddCapacity(snapshot, product) < 1,
+        addBusy: Boolean(interaction?.isPending(`add:${id}`)),
+        wishlistSelected: snapshot.wishlistIds.includes(id),
+        wishlistDisabled: snapshot.status !== 'ready'
+          || !selectCommerceReadiness(snapshot).canMutate
+          || Boolean(interaction?.isPending(`wishlist:${id}`)),
+        wishlistBusy: Boolean(interaction?.isPending(`wishlist:${id}`)),
         comparisonChecked,
         comparisonDisabled: snapshot.status !== 'ready' || (!comparisonChecked
           && snapshot.comparisonIds.length >= snapshot.comparisonLimit),
@@ -484,9 +517,13 @@ export default function decorate(block) {
     comparisonPresentation(snapshot);
     const total = `${products.length} ${products.length === 1 ? 'product' : 'products'}`;
     const range = products.length ? `${offset + 1}-${offset + ids.length} of ${total}` : `0 of ${total}`;
-    count.textContent = snapshot.status === 'ready' ? range : '';
     if (mobile) pagination.hidden = true;
-    else renderPagination(pageCount, () => render(getState()));
+    else {
+      renderPagination(pageCount, () => {
+        render(getState());
+        renderCount(getState());
+      });
+    }
     updateProgress(snapshot);
     if (snapshot.status === 'error') {
       status.textContent = 'Products could not be loaded. Please try again.';
@@ -502,6 +539,19 @@ export default function decorate(block) {
     updatePrices();
   }
 
+  function renderCount(snapshot) {
+    const total = snapshot.status === 'ready' ? selectProducts(snapshot).length : 0;
+    const offset = desktop.matches ? (currentPage - 1) * pageSize : 0;
+    resultCount.update({
+      status: snapshot.status,
+      total,
+      range: {
+        start: offset + 1,
+        end: Math.min(total, offset + (desktop.matches ? pageSize : visibleCount)),
+      },
+    });
+  }
+
   function start() {
     initialize().catch(() => {});
   }
@@ -509,24 +559,37 @@ export default function decorate(block) {
   sort.addEventListener('change', () => setSort(sort.value));
   retry.addEventListener('click', start);
   let unsubscribe = null;
+  let unsubscribeCount;
+  let unsubscribeStatus;
   let disposeContext;
   function connect() {
     if (unsubscribe) return;
     connected = true;
     rows.forEach(({ card }) => card.connect());
     toast = createToastNotification(block.ownerDocument, { getPosition: toastPosition });
-    unsubscribe = subscribe(render);
+    interaction = createCommerceInteraction({
+      toast,
+      isCurrent: () => connected && block.isConnected,
+      getScope: () => commerceInteractionScope(getState()),
+      changed: () => render(getState()),
+    });
+    unsubscribeStatus = applicationEvents.subscribe(
+      APPLICATION_EVENTS.FILTER_STATUS_CHANGED,
+      filterStatus,
+    );
+    unsubscribe = subscribeDiscoveryView(render, [
+      'products', 'status', 'error', 'sort', 'comparisonIds', 'comparisonLimit', 'cart', 'commerce',
+      'wishlistIds',
+    ]);
+    unsubscribeCount = subscribeDiscoveryView(renderCount, ['products', 'status', 'sort']);
     disposeContext = registerDiscovery(block, {
       role: 'listing',
       group,
       formatter,
       onContext: (context) => {
+        scopeId = context.scopeId;
         pairedComparison = context.comparison;
-        if (pairedFilter !== context.filter) {
-          pairedFilter?.removeEventListener(DISCOVERY_FILTER_STATUS_EVENT, filterStatus);
-          pairedFilter = context.filter;
-          pairedFilter?.addEventListener(DISCOVERY_FILTER_STATUS_EVENT, filterStatus);
-        }
+        pairedFilter = context.filter;
         responsiveActions();
         requestFilter('status');
         feedback.textContent = context.warning;
@@ -537,11 +600,14 @@ export default function decorate(block) {
       },
       onDisconnect: () => {
         connected = false;
+        interaction.dispose();
         toast.dispose();
         addedTimers.forEach((timer, card) => restoreAddButton(card));
         rows.forEach(({ card }) => card.disconnect());
         stopProgressiveLoading();
-        pairedFilter?.removeEventListener(DISCOVERY_FILTER_STATUS_EVENT, filterStatus);
+        unsubscribeStatus?.();
+        unsubscribeCount?.();
+        scopeId = null;
         pairedFilter = null;
         pairedComparison = null;
         responsiveActions();

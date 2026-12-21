@@ -30,6 +30,66 @@ function fixture(presentation, extra = {}) {
   };
 }
 
+test('wishlist toggles are opt-in, authoritative, accessible and disconnect cleanly', () => {
+  let clicks = 0;
+  const { card, node, Event } = fixture('full', { onWishlist: () => { clicks += 1; } });
+  const heart = node.querySelector('.product-card-view-heart');
+  assert.equal(heart.getAttribute('aria-pressed'), 'false');
+  assert.equal(heart.closest('a'), null);
+  heart.click();
+  assert.equal(clicks, 1);
+  assert.equal(heart.getAttribute('aria-pressed'), 'false');
+  card.update({ wishlistSelected: true, wishlistBusy: true, wishlistDisabled: true });
+  assert.equal(heart.getAttribute('aria-label'), 'Remove Zero product from wishlist');
+  assert.equal(heart.getAttribute('aria-pressed'), 'true');
+  assert.equal(heart.getAttribute('aria-busy'), 'true');
+  assert.equal(heart.disabled, true);
+  card.disconnect();
+  heart.dispatchEvent(new Event('click'));
+  assert.equal(clicks, 1);
+  ['full', 'summary', 'recommendation'].forEach((presentation) => {
+    assert.equal(fixture(presentation).node.querySelector('.product-card-view-heart'), null);
+  });
+});
+
+test('compact Wishlist presentation omits descriptions/highlights and preserves hearts, reviews and removal', () => {
+  const { document, Event } = parseHTML('<html><body></body></html>');
+  let removed = 0;
+  const card = createProductCard({
+    ...product,
+    description: 'Long description',
+    highlights: ['OLED display', 'Lightweight'],
+    rating: 4.5,
+    reviewCount: 0,
+  }, {
+    document,
+    source: 'local',
+    presentation: 'wishlist',
+    priceText: '$0.00',
+    onAdd() {},
+    onRemove() { removed += 1; },
+    addLabel: 'Add to Cart',
+    removeLabel: 'Remove',
+  });
+  document.body.append(card.element);
+  const heart = card.element.querySelector('.product-card-view-heart');
+  const remove = card.element.querySelector('.product-card-view-remove');
+  assert.equal(heart.getAttribute('aria-pressed'), 'true');
+  assert.equal(card.element.querySelectorAll('.ds-rating-star').length, 5);
+  assert.equal(card.element.querySelector('.product-card-view-review-count').textContent, '(0)');
+  assert.equal(card.element.querySelector('.product-card-view-highlights'), null);
+  assert.equal(card.element.querySelector('.product-card-view-description'), null);
+  heart.click(); remove.click();
+  assert.equal(removed, 2);
+  card.update({ removeDisabled: true, removeBusy: true });
+  assert.equal(heart.disabled, true);
+  assert.equal(remove.disabled, true);
+  assert.equal(heart.getAttribute('aria-busy'), 'true');
+  card.disconnect();
+  heart.dispatchEvent(new Event('click'));
+  assert.equal(removed, 2);
+});
+
 test('full cards preserve optional fields and update controls without replacing focused nodes', () => {
   let adds = 0;
   let comparisons = 0;
@@ -96,6 +156,7 @@ test('summary cards reconcile cached and failed images on reconnect without remo
     complete: { get: () => true },
     naturalWidth: { get: () => width },
   });
+
   image.dispatchEvent(new Event('load'));
   assert.equal(fallback.hidden, true);
   width = 0;
@@ -109,6 +170,21 @@ test('summary cards reconcile cached and failed images on reconnect without remo
   assert.equal(image.hidden, false);
   assert.equal(fallback.hidden, true);
   assert.equal(node.querySelector('button, input'), null);
+});
+
+test('pending Add to Cart is accessible without replacing controls or blocking comparison', () => {
+  const { card, node } = fixture('full', { onAdd() {}, onCompare() {} });
+  const button = node.querySelector('button');
+  const comparison = node.querySelector('input');
+  card.update({ addBusy: true, addDisabled: true });
+  assert.equal(node.querySelector('button'), button);
+  assert.equal(button.getAttribute('aria-busy'), 'true');
+  assert.equal(button.disabled, true);
+  assert.equal(comparison.disabled, false);
+  card.update({ addBusy: false, addDisabled: false });
+  assert.equal(button.getAttribute('aria-busy'), 'false');
+  assert.equal(button.disabled, false);
+  card.disconnect();
 });
 
 test('full cards retain eager loading and remove failed images; absent images keep the placeholder', () => {

@@ -5,6 +5,151 @@
   list-style: none;
 }
 
+.product-card-view[data-presentation='wishlist'] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-color-surface);
+  color: var(--ds-color-text);
+  gap: var(--ds-space-4);
+  padding: var(--ds-space-4);
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-media {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  height: 160px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-image {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-image-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--ds-color-muted);
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-title {
+  margin: 0;
+  font-size: var(--ds-font-size-product-title-compact);
+  line-height: var(--ds-line-height-title);
+  overflow-wrap: anywhere;
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-link {
+  color: var(--ds-color-text);
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-availability {
+  margin: 0;
+  font-size: var(--ds-font-size-supporting);
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-rating {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+
+.product-card-view[data-presentation='wishlist'] .ds-rating-star {
+  background: linear-gradient(90deg, var(--ds-color-action-primary) var(--star-fill), var(--ds-color-divider) var(--star-fill));
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-review-count {
+  color: var(--ds-color-muted);
+  font-size: var(--ds-font-size-supporting);
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-price {
+  margin: 0;
+  font-size: var(--ds-font-size-price-card);
+  font-weight: var(--ds-font-weight-bold);
+  line-height: var(--ds-line-height-price);
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-availability[data-available='true'] {
+  color: var(--ds-color-success);
+}
+
+.product-card-view[data-presentation='wishlist'] :is(.product-card-view-add, .product-card-view-remove) {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+}
+
+.product-card-view[data-presentation='wishlist'] .product-card-view-actions {
+  display: grid;
+  gap: var(--ds-space-2);
+  margin-top: auto;
+}
+
+.product-card-view:has(> .product-card-view-heart) {
+  position: relative;
+}
+
+.product-card-view .product-card-view-heart {
+  position: absolute;
+  top: var(--ds-space-2);
+  right: var(--ds-space-2);
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-color-surface);
+  color: var(--ds-color-action-primary);
+}
+
+.product-card-view .product-card-view-heart::before {
+  width: 22px;
+  height: 22px;
+  background: currentcolor;
+  content: '';
+  mask: url('../../icons/heart.svg') center / contain no-repeat;
+}
+
+.product-card-view .product-card-view-heart[aria-pressed='true']::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21l-8.5-8.2C-2 7.4 5.8-.4 12 5.5c6.2-5.9 14 1.9 8.5 7.3Z'/%3E%3C/svg%3E");
+}
+
+.product-card-view .product-card-view-heart:focus-visible {
+  outline: var(--ds-focus-ring);
+  outline-offset: var(--ds-focus-offset);
+}
+
+.product-card-view[data-presentation='wishlist'] :is(a, button):focus-visible {
+  outline: var(--ds-focus-ring);
+  outline-offset: var(--ds-focus-offset);
+}
+
 .product-card-view[hidden],
 .product-card-view [hidden] {
   display: none !important;

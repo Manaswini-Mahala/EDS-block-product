@@ -420,7 +420,7 @@ export default function decorate(block) {
       if (header) resizeObserver.observe(header);
       win.addEventListener('resize', layout);
     }
-    off = getOrderContext(doc).subscribe(render);
+    off = getOrderContext(doc).subscribeView(render);
     observer = new win.MutationObserver(() => {
       if (!block.isConnected || !block.contains(content)) disconnect();
     });

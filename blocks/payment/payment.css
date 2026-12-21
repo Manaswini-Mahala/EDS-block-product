@@ -14,6 +14,44 @@
   display: none !important;
 }
 
+.payment .payment-cod-verification {
+  display: grid;
+  gap: var(--ds-space-3);
+  min-width: 0;
+  padding: var(--ds-space-4);
+  margin: 0;
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-control);
+}
+
+.payment .payment-cod-label {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+
+.payment .payment-cod-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 16rem;
+  min-height: 44px;
+  padding: var(--ds-space-3);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-control);
+  font: inherit;
+}
+
+.payment .payment-cod-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-3);
+}
+
+.payment :is(.payment-cod-timing, .payment-cod-notice) {
+  color: var(--ds-color-commerce-muted);
+  font-size: var(--ds-font-size-supporting);
+}
+
 .payment :is(h2, h3, p) {
   margin: 0;
 }

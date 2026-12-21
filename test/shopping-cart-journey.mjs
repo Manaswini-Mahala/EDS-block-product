@@ -23,7 +23,7 @@ export default async function runCartJourney(browser, { origin = 'http://localho
       const productHTML = await fixture('pdp-journey-product');
       const id = source === 'local' ? 'cart-item' : '1';
       const path = source === 'local' ? '/local/cart' : '/cart';
-      const key = `product-discovery.commerce.v2.${source}`;
+      const key = `product-discovery.commerce.v3.${source}`;
       const legacyKey = `product-discovery.commerce.v1.${source}`;
       const record = {
         id: 'cart-item',
@@ -91,7 +91,12 @@ export default async function runCartJourney(browser, { origin = 'http://localho
       assert((await state()).cart[0].quantity === 2, `${source}: PDP merges`);
       await page.waitForSelector('.nav-cart-count:visible');
       assert(await page.locator('.nav-cart').getAttribute('href') === path, `${source}: header route`);
-      await mutate('setWishlistSelected', [id, true]);
+      await page.evaluate(async (productId) => {
+        const store = await import(new URL('/scripts/state/app-state.js', window.location.href).href);
+        const fixtureURL = new URL('/test/commerce-guest-fixtures.js', window.location.href);
+        const { default: seedHistoricalWishlist } = await import(fixtureURL.href);
+        seedHistoricalWishlist(store, window.localStorage, [productId]);
+      }, id);
       await page.locator('.nav-cart').click();
       await page.waitForSelector('.shopping-cart-item');
       await verified();
@@ -175,7 +180,7 @@ export default async function runCartJourney(browser, { origin = 'http://localho
       await mutate('addToCart', [id, 1]);
       assert(await page.evaluate((storageKey) => localStorage.getItem(storageKey), key) === '{', `${source}: unreadable data protected`);
       await page.locator('.shopping-cart-retry-save').click();
-      assert(JSON.parse(await page.evaluate((storageKey) => localStorage.getItem(storageKey), key)).version === 2, `${source}: explicit recovery`);
+      assert(JSON.parse(await page.evaluate((storageKey) => localStorage.getItem(storageKey), key)).version === 3, `${source}: explicit recovery`);
       const legacy = JSON.stringify({
         version: 1, source, cart: [{ productId: id, quantity: 2 }], wishlistIds: [id],
       });

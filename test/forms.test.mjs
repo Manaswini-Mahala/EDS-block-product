@@ -14,6 +14,21 @@ const field = (overrides = {}) => ({
 });
 const configuration = (fields = [field()], optionSets = {}) => ({ version: 1, fields, optionSets });
 
+test('generic calendar inputs and runtime readonly are backward-compatible validated contracts', () => {
+  const schema = normalizeConfiguration(configuration([field({
+    type: 'date', autocomplete: 'bday', required: false,
+  })]));
+  assert.equal(schema.fields[0].type, 'date');
+  assert.equal(initializeValues(schema).subject, '');
+  assert.equal(normalizeFieldRuntime(schema, { subject: { readOnly: true } }).subject.readOnly, true);
+  assert.throws(() => normalizeFieldRuntime(schema, { subject: { readOnly: 'true' } }));
+  assert.throws(() => normalizeConfiguration(configuration([field({
+    type: 'date', defaultValue: '2000-01-01',
+  })])));
+  const checkbox = normalizeConfiguration(configuration([field({ type: 'checkbox' })]));
+  assert.throws(() => normalizeFieldRuntime(checkbox, { subject: { readOnly: true } }));
+});
+
 test('shared loading does not make shipping presentation a form-field schema', async () => {
   const shipping = JSON.parse(await readFile(new URL('./fixtures/shipping-da-presentation.json', import.meta.url)));
   assert.throws(() => normalizeConfigurationDocuments(shipping));
@@ -62,7 +77,7 @@ test('forms normalize ordered detached immutable configuration and preserve supp
 
 test('forms reject unsupported and malformed field configurations as a whole', () => {
   const invalid = [
-    field({ type: 'password' }), field({ id: 'constructor' }), field({ required: 'true' }),
+    field({ type: 'unsupported' }), field({ id: 'constructor' }), field({ required: 'true' }),
     field({ order: '10' }), field({ order: -1 }), field({ order: 1.5 }), field({ span: 13 }),
     field({ minLength: 10, maxLength: 2 }), field({ maxLength: -1 }),
     field({ pattern: '.*' }), field({ validator: 'script' }),

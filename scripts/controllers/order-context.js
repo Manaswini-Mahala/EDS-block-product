@@ -10,6 +10,13 @@ import { PaymentServiceError } from '../services/payment-service.js';
 import createPaymentRecoveryService from '../services/payment-recovery-service.js';
 import createPaymentWorkflow from '../checkout/payment-workflow.js';
 import { MAX_TIMER_DELAY_MS } from '../constants/runtime-constants.js';
+import { applicationEvents, APPLICATION_EVENTS } from '../events/application-events.js';
+import { commerceViewInputs, sameCommerceInputs } from './commerce-subscriptions.js';
+import getProtectedNavigation from './protected-navigation.js';
+import { authState, captureCustomerAccess } from '../state/auth-state.js';
+import createFulfillment from '../checkout/fulfillment.js';
+import { accountCartPaymentsEnabled } from '../config/payment.js';
+import { getCommerceController } from './commerce-controller.js';
 
 const PAYMENT_READINESS_TIMEOUT_MS = 15000;
 const contexts = new WeakMap();
@@ -20,6 +27,20 @@ const sectionSelectors = {
   summary: '.order-summary',
 };
 const requiredSelector = Object.values(sectionSelectors).join(',');
+
+function reportSubscriberFailure() {
+  try { console.error('Order Context subscriber failed.'); } catch {
+    // Diagnostics must not interrupt notifications or cleanup.
+  }
+}
+
+function notifySubscriber(listener, value) {
+  try {
+    Promise.resolve(listener(value)).catch(reportSubscriberFailure);
+  } catch {
+    reportSubscriberFailure();
+  }
+}
 
 export function resolveCommerceRoute(doc) {
   const metadata = readProductSource(doc);
@@ -42,12 +63,19 @@ export function createOrderContext({
   currencyService = createCurrencyService(),
   paymentRecovery,
   createSubmissionId = () => lifecycle.defaultView.crypto.randomUUID(),
+  access = lifecycle?.documentElement ? getProtectedNavigation(lifecycle) : null,
+  authentication = authState,
+  accountPaymentsEnabled = accountCartPaymentsEnabled,
+  commerceController,
 }) {
   const listeners = new Set();
   let offState;
   let offPricing;
   let offLifecycle;
+  let offAccess;
   let active = false;
+  let publishing = false;
+  let projectionRevision = 0;
   let snapshot;
   let observer;
   let attempted = false;
@@ -60,11 +88,13 @@ export function createOrderContext({
   let paymentPreparationRequest;
   let paymentController;
   let workflow;
+  let workflowScope;
   let getPaymentWorkflow;
   let recoverySnapshot;
   let paymentEntryLoader;
   let entryRequest;
   let entryStatus = 'idle';
+  let codReviewedOrder = null;
   let couponTimer = null;
   let couponDeadline = null;
   const registrations = new Map();
@@ -85,7 +115,8 @@ export function createOrderContext({
       app.checkoutDetails.billingAddress, app.checkoutDetails.billingSameAsDelivery,
       state.getDeliveryAddressSchema('billing'),
       state.getContactSchema(), state.getDeliveryAddressSchema(), app.cart, app.products,
-      app.catalogueRefresh, app.commercePersistence, app.checkout, app.checkoutDraft, price,
+      app.catalogueRefresh, app.commercePersistence, app.commerce,
+      app.checkout, app.checkoutDraft, price,
       paymentEntryLoader?.getStatus(), entryStatus,
       ...Object.entries(authoredSections()).flatMap(([role, elements]) => [
         role, elements.length, ...elements.flatMap((element) => [
@@ -119,7 +150,7 @@ export function createOrderContext({
       });
     }
     const price = pricing.getSnapshot();
-    const order = selectOrder(app, price, app.checkout, currencyService);
+    const order = selectOrder(app, price, app.checkout, currencyService, accountPaymentsEnabled);
     const details = paymentRoute ? validateCheckoutDetails({
       billingRequired: !app.checkoutDetails.billingSameAsDelivery,
       billingSchema: state.getDeliveryAddressSchema('billing'),
@@ -137,7 +168,7 @@ export function createOrderContext({
       && !!details?.checkoutValid && paymentEntryLoader?.getStatus() === 'ready'
       && sectionStatuses(authoredSections()).billing === 'ready'
       && paymentDraftReady(state);
-    const paymentReady = checkoutVerified && details.valid
+    const paymentReady = (!access || access.canAccess('payment')) && checkoutVerified && details.valid
       && paymentDraftReady(state, Date.now(), true);
     return Object.freeze({
       route,
@@ -193,8 +224,31 @@ export function createOrderContext({
       else syncCouponExpiry(state.getState());
     }, Math.min(Math.max(0, deadline - Date.now()), MAX_TIMER_DELAY_MS));
   }
+  function notifySubscribers(value) {
+    [...listeners].forEach((listener) => {
+      if (active && snapshot === value && listeners.has(listener)) listener(value);
+    });
+  }
+  function reviewedOrder(value) {
+    const { order } = value;
+    return JSON.stringify({
+      lines: order.cart.lines.map((line) => [
+        line.productId, line.variantId ?? null, line.quantity, line.product?.price,
+      ]),
+      payable: order.display?.total,
+    });
+  }
+  function codIntentIdentity(value = getSnapshot()) {
+    const app = value.appState;
+    return JSON.stringify([route.source, app.checkoutDetails,
+      app.checkout.shippingMethodId, app.checkout.appliedCoupon?.definition.code ?? null,
+      app.commerce?.mode, app.commerce?.backendRevision,
+      app.cart.map((line) => [line.entryId, line.productId, line.variantId, line.quantity]),
+      value.order && value.pricing?.status === 'ready' ? reviewedOrder(value) : codReviewedOrder]);
+  }
   function update() {
     if (!active) return;
+    const revision = projectionRevision;
     let app = state.getState();
     if (!confirmationRoute && app.status === 'ready') {
       state.initializeCheckoutPreferences(); app = state.getState();
@@ -212,15 +266,32 @@ export function createOrderContext({
         ]),
       ]),
     ];
+    if (!active || revision !== projectionRevision) return;
     if (previousInputs?.length === inputs.length
       && inputs.every((value, index) => value === previousInputs[index])) return;
+    const next = getSnapshot();
+    // A refresh is not a changed financial review until fresh pricing has settled.
+    if (price?.status === 'ready' && next.order) codReviewedOrder = reviewedOrder(next);
+    if (app.payment?.codVerification?.intent
+      && app.payment.codVerification.intent !== codIntentIdentity(next)) {
+      state.clearCodVerification();
+      return;
+    }
+    if (!active || revision !== projectionRevision) return;
     previousInputs = inputs;
-    snapshot = getSnapshot();
-    [...listeners].forEach((listener) => {
-      try { return listener(snapshot); } catch {
-        return undefined;
-      }
-    });
+    snapshot = next;
+    projectionRevision += 1;
+    if (publishing) return;
+    publishing = true;
+    try {
+      let current;
+      do {
+        current = snapshot;
+        notifySubscribers(current);
+      } while (active && current !== snapshot);
+    } finally {
+      publishing = false;
+    }
   }
   function settledChecks(signal) {
     if (signal?.aborted) return Promise.reject(new PaymentServiceError('PAYMENT_DISABLED'));
@@ -257,6 +328,9 @@ export function createOrderContext({
   function requirePayment(signal = paymentController?.signal) {
     if (signal?.aborted || !active || (!checkoutRoute && !paymentRoute)) {
       throw new PaymentServiceError('PAYMENT_DISABLED');
+    }
+    if (access && !access.canAccess(paymentRoute ? 'payment' : 'checkout')) {
+      throw new PaymentServiceError('AUTHENTICATION_REQUIRED');
     }
     if (lifecycle?.documentElement) {
       const current = resolveCommerceRoute(lifecycle);
@@ -321,8 +395,9 @@ export function createOrderContext({
     if (paymentRoute) getPaymentWorkflow().refreshRecovery();
     if (state.getState().status === 'ready') state.initializeCheckoutPreferences(true);
     if (checkoutRoute || paymentRoute) {
+      if (access && !access.canAccess()) return;
       state.initializeCheckoutDraft();
-      state.resumeCommerce();
+      if (state.getState().commerce?.mode === 'guest') state.resumeCommerce();
       if (!paymentRoute) state.refreshProducts().catch(() => {});
     }
     if (paymentRoute) {
@@ -333,12 +408,19 @@ export function createOrderContext({
     }
   }
   function subscribe(listener) {
+    if (typeof listener !== 'function') throw new TypeError('A subscriber must be a function.');
     if (!calculationAvailable) {
-      listener(getSnapshot());
+      notifySubscriber(listener, getSnapshot());
       return () => {};
     }
     let notified = false;
-    const notify = (value) => { notified = true; listener(value); };
+    let lastSnapshot;
+    const notify = (value) => {
+      if (notified && lastSnapshot === value) return;
+      notified = true;
+      lastSnapshot = value;
+      notifySubscriber(listener, value);
+    };
     listeners.add(notify);
     if (!active) {
       active = true;
@@ -346,7 +428,39 @@ export function createOrderContext({
         paymentController = new AbortController();
         getPaymentWorkflow().refreshRecovery();
       }
-      if (checkoutRoute || paymentRoute) state.initializeCheckoutDraft?.();
+      if (access && (checkoutRoute || paymentRoute)) {
+        let epoch = access.getEpoch();
+        let principal = captureCustomerAccess(authentication);
+        offAccess = access.subscribe((decision) => {
+          const allowed = access.canAccess();
+          if (decision.epoch === epoch && allowed && !paymentController?.signal.aborted) return;
+          epoch = decision.epoch;
+          paymentController?.abort();
+          workflow?.retire();
+          workflow = null;
+          workflowScope = null;
+          recoverySnapshot = undefined;
+          entryRequest = null;
+          entryStatus = 'idle';
+          paymentPreparationRequest = null;
+          if (!principal?.isCurrent()) {
+            codReviewedOrder = null;
+            state.resetPayment?.();
+          } else if (['loading', 'sending', 'verifying'].includes(state.getState().payment?.codVerification?.status)) {
+            state.clearCodVerification?.();
+          }
+          if (allowed && paymentRoute) {
+            principal = captureCustomerAccess(authentication);
+            paymentController = new AbortController();
+            getPaymentWorkflow().refreshRecovery();
+            preparePaymentEntry().catch(() => {});
+          }
+          update();
+        });
+      }
+      if ((checkoutRoute || paymentRoute) && (!access || access.canAccess())) {
+        state.initializeCheckoutDraft?.();
+      }
       if (!confirmationRoute) offPricing = pricing.subscribe(update);
       offState = state.subscribe(update);
       if (calculationAvailable && !confirmationRoute) {
@@ -369,13 +483,11 @@ export function createOrderContext({
           lifecycle.defaultView.addEventListener('pageshow', resume);
         }
         if (!confirmationRoute && !paymentRoute) state.refreshProducts().catch(() => {});
-        if (paymentRoute) preparePaymentEntry().catch(() => {});
+        if (paymentRoute && (!access || access.canAccess('payment'))) preparePaymentEntry().catch(() => {});
       }
     }
     update();
-    if (!notified) {
-      try { notify(snapshot ?? getSnapshot()); } catch { notified = true; }
-    }
+    if (!notified) notify(snapshot ?? getSnapshot());
     let subscribed = true;
     return () => {
       if (!subscribed) return;
@@ -383,6 +495,7 @@ export function createOrderContext({
       listeners.delete(notify);
       if (listeners.size) return;
       active = false;
+      projectionRevision += 1;
       if (couponTimer !== null) clearTimeout(couponTimer);
       couponTimer = null;
       couponDeadline = null;
@@ -397,10 +510,62 @@ export function createOrderContext({
       offState?.();
       offPricing?.();
       offLifecycle?.();
+      offAccess?.();
       observer?.disconnect();
       lifecycle?.removeEventListener('visibilitychange', resume);
       lifecycle?.defaultView.removeEventListener('pageshow', resume);
       previousInputs = null;
+      codReviewedOrder = null;
+    };
+  }
+  /**
+   * Named rendering notifications read this Context's live projection. Workflow and
+   * validation subscriptions remain synchronous and independent of event delivery.
+   */
+  function subscribeView(listener, eventNames = [
+    APPLICATION_EVENTS.CART_CHANGED, APPLICATION_EVENTS.SHIPPING_CHANGED,
+  ]) {
+    if (typeof listener !== 'function') throw new TypeError('A subscriber must be a function.');
+    let connected = true;
+    let previousOther;
+    let previousAll;
+    let previousApp;
+    function viewInputs(value, includeEvents) {
+      const app = value.appState;
+      return [
+        ...commerceViewInputs(app, Object.keys(app), eventNames, includeEvents),
+        value.pricing, value.route, value.checking, value.navigationMessage,
+        value.paymentRecovery, value.attempted, value.validationStatus,
+        value.paymentEntry?.status,
+        ...Object.values(value.checkout?.sections ?? {}).map((section) => section.status),
+      ];
+    }
+    function deliver(value) {
+      const inputs = viewInputs(value, true);
+      if (!connected || sameCommerceInputs(previousAll, inputs)) return;
+      previousAll = inputs;
+      notifySubscriber(listener, value);
+    }
+    const cleanups = eventNames.map((name) => applicationEvents.subscribe(name, ({ source }) => {
+      if (connected && route.status === 'selected' && route.source === source) {
+        deliver(getSnapshot());
+      }
+    }));
+    const offProjection = subscribe((value) => {
+      const inputs = viewInputs(value, false);
+      const paymentOnly = eventNames.includes(APPLICATION_EVENTS.PAYMENT_STATE_CHANGED)
+        && previousApp?.payment.status === value.appState.payment.status
+        && previousApp.payment !== value.appState.payment;
+      previousApp = value.appState;
+      if (sameCommerceInputs(previousOther, inputs) && !paymentOnly) return;
+      previousOther = inputs;
+      deliver(value);
+    });
+    return () => {
+      if (!connected) return;
+      connected = false;
+      offProjection();
+      cleanups.forEach((cleanup) => cleanup());
     };
   }
   function registerSection(element, role, handlers = {}) {
@@ -453,15 +618,6 @@ export function createOrderContext({
     }
     return result;
   }
-  function reviewedOrder(value) {
-    const { order } = value;
-    return JSON.stringify({
-      lines: order.cart.lines.map((line) => [
-        line.productId, line.variantId ?? null, line.quantity, line.product?.price,
-      ]),
-      payable: order.display?.total,
-    });
-  }
   async function checkCart() {
     const before = getSnapshot();
     if (route.step !== 'cart' || !before.order?.canProceed) return false;
@@ -487,6 +643,11 @@ export function createOrderContext({
         navigationMessage = 'Prices updated. Review your order, then proceed to Checkout again.';
         return false;
       }
+      if (access) {
+        const navigated = await access.navigate(buildCommerceUrl('checkout', route.source));
+        if (!navigated) navigationMessage = 'Your session could not be verified. Retry before continuing.';
+        return navigated;
+      }
       lifecycle.defaultView.location.assign(buildCommerceUrl('checkout', route.source));
       return true;
     } catch {
@@ -500,6 +661,7 @@ export function createOrderContext({
     return navigationRequest;
   }
   async function checkCheckout() {
+    if (access && !access.canAccess('checkout')) return false;
     if (!active || !checkoutRoute || !attemptValidation()?.validationReady) return false;
     checking = true;
     navigationMessage = 'Checking checkout details...';
@@ -522,6 +684,7 @@ export function createOrderContext({
         navigationMessage = 'Prices updated. Review your order before continuing to Payment.';
         return false;
       }
+      if (access) return access.navigate(buildCommerceUrl('payment', route.source));
       lifecycle.defaultView.location.assign(buildCommerceUrl('payment', route.source));
       return true;
     } catch {
@@ -571,16 +734,37 @@ export function createOrderContext({
       || !paymentDraftReady(state, Date.now(), true)) {
       throw new PaymentServiceError('CHECKOUT_INVALID');
     }
+    const details = app.checkoutDetails;
+    const account = app.commerce?.mode === 'account';
+    if (account && (!accountPaymentsEnabled || !app.commerce.owner
+      || app.commerce.backendRevision === null)) throw new PaymentServiceError('PAYMENT_DISABLED');
     return {
       inputs: validationInputs(app, pricing.getSnapshot()),
       order: {
         source: route.source,
-        items: app.cart.map(({ productId, variantId, quantity }) => ({
-          productId, quantity, ...(variantId === undefined ? {} : { variantId }),
-        })),
+        ...(account ? {
+          version: 2,
+          cart: {
+            revision: app.commerce.backendRevision,
+            entries: app.cart.map((line) => {
+              if (!('entryId' in line)) throw new PaymentServiceError('INVALID_DATA');
+              return {
+                entryId: line.entryId,
+                productId: line.productId,
+                variantId: line.variantId ?? null,
+                quantity: line.quantity,
+              };
+            }),
+          },
+        } : {
+          items: app.cart.map(({ productId, variantId, quantity }) => ({
+            productId, quantity, ...(variantId === undefined ? {} : { variantId }),
+          })),
+        }),
         shippingMethodId: app.checkout.shippingMethodId,
         couponCode: app.checkout.appliedCoupon?.definition.code ?? null,
         expectedMoney: getSnapshot().order.display.total,
+        fulfillment: createFulfillment(details.contact, details.deliveryAddress),
       },
     };
   }
@@ -592,12 +776,22 @@ export function createOrderContext({
     paymentPreparationRequest = request;
     return request;
   }
-  function submitPayment(payment, submissionId, { canSubmit = () => true } = {}) {
+  function submitPayment(payment, submissionId, {
+    canSubmit = () => true, onPrepared = () => {}, onDispatch,
+  } = {}) {
     requirePayment();
     if (paymentRequest) return paymentRequest;
     paymentController ??= new AbortController();
     if (paymentController.signal.aborted) paymentController = new AbortController();
     const { signal } = paymentController;
+    const accessEpoch = access?.getEpoch();
+    const principal = captureCustomerAccess(authentication);
+    const commerceOwner = state.getState().commerce?.owner;
+    const commerceMode = state.getState().commerce?.mode;
+    const authorized = () => !!principal?.isCurrent() && canSubmit() && (!access
+      || (access.getEpoch() === accessEpoch && access.canAccess('payment')))
+      && state.getState().commerce?.mode === commerceMode
+      && state.getState().commerce?.owner === commerceOwner;
     const request = preparePaymentReview().then((prepared) => {
       requirePayment(signal);
       if (prepared.status === 'order_changed') return prepared;
@@ -605,12 +799,19 @@ export function createOrderContext({
       if (!sameInputs(prepared.inputs, validationInputs(current, pricing.getSnapshot()))) {
         throw new PaymentServiceError('ORDER_CHANGED');
       }
-      if (!canSubmit()) throw new PaymentServiceError('PAYMENT_DISABLED');
+      if (!authorized()) throw new PaymentServiceError('PAYMENT_DISABLED');
+      onPrepared('cart' in prepared.order
+        ? prepared.order.cart.entries.map(({ productId, variantId, quantity }) => ({
+          productId, quantity, ...(variantId === null ? {} : { variantId }),
+        })) : prepared.order.items, prepared.order.cart?.revision);
       const { checkoutDraft, checkoutDetails } = current;
       return state.submitPayment({ ...prepared.order, payment }, submissionId, {
         signal,
-        canSubmit,
+        canSubmit: authorized,
+        canDispatch: authorized,
+        ...(onDispatch ? { onDispatch } : {}),
       }).then((result) => {
+        if (!authorized()) throw new PaymentServiceError('PAYMENT_SUPERSEDED', true);
         if (result.status === 'successful') {
           const latest = state.getState();
           const draftAssociated = result.submissionId === submissionId
@@ -634,31 +835,122 @@ export function createOrderContext({
     paymentRequest = request;
     return request;
   }
-  function checkPaymentSubmission(submissionId, { expectedOrderId } = {}) {
-    return state.checkPaymentSubmission(submissionId, {
-      signal: paymentController?.signal, expectedOrderId,
-    });
+  function customerGuard() {
+    const principal = captureCustomerAccess(authentication);
+    const epoch = access?.getEpoch();
+    const { commerce } = state.getState();
+    const canDispatch = () => !!principal?.isCurrent()
+      && (!access || (access.getEpoch() === epoch && access.canAccess()))
+      && state.getState().commerce?.owner === commerce?.owner
+      && state.getState().commerce?.mode === commerce?.mode;
+    if (!canDispatch()) throw new PaymentServiceError('AUTHENTICATION_REQUIRED');
+    return canDispatch;
   }
-  function getCompletedOrder(orderId) {
+  async function checkPaymentSubmission(submissionId, { expectedOrderId, mode = 'legacy' } = {}) {
+    const canDispatch = customerGuard();
+    const result = await state.checkPaymentSubmission(submissionId, {
+      signal: paymentController?.signal, expectedOrderId, canDispatch, mode,
+    });
+    if (!canDispatch()) throw new PaymentServiceError('PAYMENT_SUPERSEDED');
+    return result;
+  }
+  async function getCompletedOrder(orderId) {
     if (!confirmationRoute || route.orderId !== orderId) {
       return Promise.reject(new PaymentServiceError('CHECKOUT_INVALID'));
     }
-    state.initializeCheckoutDraft();
-    return state.loadCompletedOrder(orderId);
+    const canDispatch = customerGuard();
+    const result = await state.loadCompletedOrder(orderId, { canDispatch });
+    if (!canDispatch()) throw new PaymentServiceError('PAYMENT_SUPERSEDED');
+    return result;
   }
   function loadUpiQr() {
-    return state.loadUpiQr({ signal: paymentController?.signal });
+    return state.loadUpiQr({ signal: paymentController?.signal, canDispatch: customerGuard() });
+  }
+  async function sendCodOtp(payment, resend = false) {
+    requirePayment();
+    const canDispatch = customerGuard();
+    const prepared = await preparePaymentReview();
+    if (prepared.status === 'order_changed') throw new PaymentServiceError('ORDER_CHANGED');
+    const intent = codIntentIdentity();
+    return state.requestCodVerification(resend ? 'resend' : 'send', {
+      mode: 'cart' in prepared.order ? 'account-cart' : 'legacy',
+      input: { ...prepared.order, payment },
+    }, { signal: paymentController?.signal, canDispatch, intent });
+  }
+  function verifyCodOtp(code) {
+    requirePayment();
+    const value = state.getState().payment.codVerification;
+    if (!value?.challengeId || value.intent !== codIntentIdentity()) {
+      state.clearCodVerification();
+      throw new PaymentServiceError('COD_VERIFICATION_REQUIRED');
+    }
+    return state.requestCodVerification(
+      'verify',
+      { challengeId: value.challengeId, code },
+      { signal: paymentController?.signal, canDispatch: customerGuard() },
+    );
+  }
+  function loadCodProfile() {
+    return state.loadCodProfile({
+      signal: paymentController?.signal,
+      canDispatch: customerGuard(),
+    });
   }
   getPaymentWorkflow = () => {
+    const principal = captureCustomerAccess(authentication);
+    if (!principal) throw new PaymentServiceError('AUTHENTICATION_REQUIRED');
+    const { commerce } = state.getState();
+    const mode = commerce?.mode === 'account' ? 'account-cart' : 'legacy';
+    const scope = `${principal.customerId}:${principal.epoch}:${access?.getEpoch()}:${mode}:${commerce?.owner?.generation}`;
+    if (scope !== workflowScope) {
+      workflow?.retire();
+      workflow = null;
+      workflowScope = scope;
+    }
+    const epoch = access?.getEpoch();
     workflow ??= createPaymentWorkflow({
       source: route.source,
+      mode,
       recovery: paymentRecovery ?? createPaymentRecoveryService({
-        source: route.source, getStorage: () => lifecycle?.defaultView?.localStorage,
+        source: route.source,
+        customerId: principal.customerId,
+        isCurrent: () => principal.isCurrent()
+          && (!access || (access.getEpoch() === epoch && access.canAccess()))
+          && state.getState().commerce?.owner === commerce?.owner
+          && state.getState().commerce?.mode === commerce?.mode,
+        getStorage: () => lifecycle?.defaultView?.localStorage,
       }),
       createSubmissionId,
       submitPayment,
       checkPaymentSubmission,
+      discoverPaymentSubmission: async () => {
+        const canDispatch = customerGuard();
+        const result = await state.discoverPaymentSubmission({
+          signal: paymentController?.signal, canDispatch, mode,
+        });
+        if (!canDispatch()) throw new PaymentServiceError('PAYMENT_SUPERSEDED');
+        return result;
+      },
       clearPurchasedCartOnce: state.clearPurchasedCartOnce,
+      refreshAccountCart: async (isCurrent) => {
+        if (!isCurrent() || commerce?.mode !== 'account'
+          || state.getState().commerce.owner !== commerce.owner
+          || commerce.source !== route.source) throw new PaymentServiceError('PAYMENT_SUPERSEDED');
+        state.setCommerceLoading(commerce.owner);
+        try {
+          await (commerceController ?? getCommerceController(lifecycle)).refresh();
+          if (!isCurrent() || state.getState().commerce.owner !== commerce.owner) {
+            throw new PaymentServiceError('PAYMENT_SUPERSEDED');
+          }
+        } catch (error) {
+          if (isCurrent() && state.getState().commerce.owner === commerce.owner) {
+            state.setCommerceFailure(commerce.owner, {
+              code: 'ACCOUNT_CART_REFRESH_REQUIRED', uncertain: false, httpStatus: 0, retryAfter: 0,
+            });
+          }
+          throw error;
+        }
+      },
       onRecoveryChange: () => {
         const next = workflow?.getRecovery();
         if (next === recoverySnapshot) return;
@@ -670,6 +962,7 @@ export function createOrderContext({
   };
   return {
     subscribe,
+    subscribeView,
     getSnapshot,
     registerSection,
     attemptValidation,
@@ -682,6 +975,18 @@ export function createOrderContext({
     checkPaymentSubmission,
     getCompletedOrder,
     loadUpiQr,
+    loadCodProfile,
+    sendCodOtp,
+    verifyCodOtp,
+    codIntentIdentity,
+    clearCodVerification: () => state.clearCodVerification(),
+    checkPendingPayment: (owner) => {
+      if (route.status !== 'selected' || route.step !== 'payment'
+        || (lifecycle?.documentElement && resolveCommerceRoute(lifecycle).status !== 'selected')) {
+        return Promise.reject(new PaymentServiceError('SOURCE_MISMATCH'));
+      }
+      return getPaymentWorkflow().checkPendingPayment(owner);
+    },
     recoverOrSubmitPayment: (payment, owner) => {
       requirePayment();
       return getPaymentWorkflow().recoverOrSubmitPayment(payment, owner);
@@ -690,7 +995,9 @@ export function createOrderContext({
       if (!confirmationRoute || order.orderId !== route.orderId || order.source !== route.source) {
         return Promise.reject(new PaymentServiceError('INVALID_DATA'));
       }
-      return getPaymentWorkflow().reconcileCompletedOrder(order, isCurrent);
+      const canDispatch = customerGuard();
+      const canReconcile = () => canDispatch() && isCurrent();
+      return getPaymentWorkflow().reconcileCompletedOrder(order, canReconcile);
     },
   };
 }

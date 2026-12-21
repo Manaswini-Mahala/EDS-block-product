@@ -118,7 +118,7 @@ async function fixture(step) {
     return app;
   }
   const context = {
-    subscribe: (listener) => {
+    subscribeView: (listener) => {
       listeners.add(listener); listener(snapshot()); return () => listeners.delete(listener);
     },
   };

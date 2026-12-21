@@ -190,11 +190,12 @@ export default function decorate(block) {
   function renderVariantOptions(snapshot) {
     const groups = snapshot.variantGroups;
     const modern = snapshot.catalogueProduct.variants?.legacy === false;
-    variantSelector.hidden = !groups.length;
-    variantHelp.hidden = !modern;
-    variantHelp.textContent = modern
+    if (variantSelector.hidden !== !groups.length) variantSelector.hidden = !groups.length;
+    if (variantHelp.hidden !== !modern) variantHelp.hidden = !modern;
+    const helpText = modern
       ? 'Choose any option to change configuration. Conflicting choices are cleared; unavailable options remain selectable.'
       : '';
+    if (variantHelp.textContent !== helpText) variantHelp.textContent = helpText;
     variantViews.forEach(({ view }, id) => {
       if (!groups.some((group) => group.id === id)) {
         view.disconnect();
@@ -262,7 +263,7 @@ export default function decorate(block) {
       price.textContent = PRODUCT_PRICE_UNAVAILABLE_TEXT;
       return;
     }
-    ratingRow.hidden = false;
+    if (ratingRow.hidden) ratingRow.hidden = false;
     const { product } = snapshot;
     if (product !== currentProduct) {
       currentProduct = product;
@@ -341,7 +342,7 @@ export default function decorate(block) {
       ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
     if (price.textContent !== priceText) price.textContent = priceText;
     const { quote } = snapshot.pricing;
-    const priceComparison = typeof product.originalPrice === 'number'
+    const priceComparison = !hasProductDemonstration(product) && typeof product.originalPrice === 'number'
       ? pricing.formatComparisonAmounts(product.price, product.originalPrice, locale) : null;
     const originalText = priceComparison?.original || '';
     const comparisonHidden = priceComparison === null;

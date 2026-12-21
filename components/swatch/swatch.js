@@ -86,13 +86,19 @@ function createChoice(doc, option, name, index, onSelect) {
     element: label,
     /** @param {boolean} selected @param {OptionState} state */
     update(selected, state) {
-      input.checked = selected;
-      input.disabled = state.disabled ?? false;
+      if (input.checked !== selected) input.checked = selected;
+      const disabled = state.disabled ?? false;
+      if (input.disabled !== disabled) input.disabled = disabled;
       const unavailable = state.unavailable ?? false;
-      label.dataset.unavailable = String(unavailable);
-      status.hidden = !unavailable;
-      if (unavailable) input.setAttribute('aria-describedby', status.id);
-      else input.removeAttribute('aria-describedby');
+      if (label.dataset.unavailable !== String(unavailable)) {
+        label.dataset.unavailable = String(unavailable);
+      }
+      if (status.hidden !== !unavailable) status.hidden = !unavailable;
+      if (unavailable && input.getAttribute('aria-describedby') !== status.id) {
+        input.setAttribute('aria-describedby', status.id);
+      } else if (!unavailable && input.hasAttribute('aria-describedby')) {
+        input.removeAttribute('aria-describedby');
+      }
     },
     connect,
     disconnect,

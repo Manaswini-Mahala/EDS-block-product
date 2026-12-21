@@ -72,7 +72,8 @@ const tests = [
     );
     assert(
       getComputedStyle(recommendation.element).fontSize === '14px'
-      && getComputedStyle(recommendation.element.querySelector('h3')).fontSize === '20px',
+      && getComputedStyle(recommendation.element.querySelector('h3')).fontSize
+        === getComputedStyle(recommendation.element).getPropertyValue('--ds-font-size-heading-s').trim(),
       'Recommendation typography is component-owned.',
     );
     assert(

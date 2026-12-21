@@ -4,6 +4,30 @@ The existing Payment block demonstrates simulated Card, UPI and Cash on Delivery
 No real payment is taken. Card and both UPI choices call the configured external
 MockAPI from the backend; COD is accepted locally.
 
+## Phase 8G.3: customer transport and recovery
+
+Browser payment now uses the unified customer runtime on localhost **3003**:
+`POST /v1/customer/orders`, owned submission/order GETs, `/v1/customer/upi/qr`
+and GET-only unresolved discovery `/v1/customer/submissions?source=local|dummyjson`.
+No anonymous fallback or hosted customer payment enablement exists.
+See [current architecture, contracts, inventory and validation](../../README.md#phase-8g3-customer-payment-integration).
+
+The shared Customer HTTP Service preserves credentialed requests, single-use CSRF,
+timeouts/cancellation, bounded responses and final guards. Payment Service keeps payment
+validation and sanitized errors; the existing workflow retains fresh checkout/pricing/
+stock/coupon/billing checks. Only fixed validated synthetic fulfilment reaches the backend.
+Customer identity is never supplied as ownership authority, and card/CVV/UPI credentials
+remain browser-only. Backend ownership attestations detect stale cross-tab cookie identity.
+
+Owner/source v2 references preserve original purchased-line provenance. Unknown payments
+remain locked and GET-only across logout, refresh and switching. Network errors, missing
+references and cancellation cannot prove failure; no login/restoration event replays POST.
+Confirmation is protected and historical; COD is accepted, not paid. Without matching
+original provenance, confirmed orders display cart cleanup pending.
+
+Older anonymous endpoint/raw-marker descriptions below are historical Block 13 contracts,
+not current browser integration or permission to bypass customer authorization.
+
 ## Payment UI
 
 Method cards use accessible radios, purple selected styling and inline SVG icons.

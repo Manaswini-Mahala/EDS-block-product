@@ -28,6 +28,34 @@ References: [DA sheet editor](https://www.aem.live/docs/ew/authoring/editing-she
 [preview/publish](https://www.aem.live/docs/ew/authoring/publishing), and
 [EDS sheet JSON](https://www.aem.live/developer/spreadsheets).
 
+## Authentication extensions (Phase 8D)
+
+The generic engine additionally supports native `password` fields and the
+`username`, `current-password` and `new-password` autocomplete tokens. Password
+defaults must be empty; required password checks preserve whitespace exactly.
+Visibility controls use native buttons, accessible Show/Hide labels and
+`aria-controls`, retaining the same input/value and keyboard focus. Optional
+`passwordToggleLabels` supplies the two localized verb labels. Destroy clears
+password controls and releases retained values/listeners.
+
+The adjacent [authentication validator](./auth-validation.js) is a domain-specific
+caller of this core, not a generic rule extension. It owns password requirements,
+Unicode/byte bounds and cross-field confirmation. The generic engine still has no
+submission, persistence, authentication state, token or HTTP responsibilities.
+Authentication values must never be connected to generic checkout drafts.
+
+## Account UI extensions (Gate 9C)
+
+Native `date` fields and `bday` autocomplete are supported. Nonempty date defaults
+are forbidden. The engine preserves calendar strings without timezone conversion;
+customer DOB rules remain in the shared customer validator.
+
+Runtime `readOnly` is a boolean override for text, email, tel, password and date
+inputs only. Native read-only controls reject change callbacks and cannot update
+the engine's editing values through input/change events. This does not exempt fields
+from validation or provide authorization. Static schemas and existing form behavior
+remain unchanged; runtime readOnly is rejected on checkbox, select and radio.
+
 ## Configuration Contract
 
 The local JSON envelope is exactly `{version: 1, fields: [...], optionSets?: {...}}`.
@@ -40,13 +68,13 @@ Field IDs and orders must be unique; arrays must be dense. At most 64 fields,
 | --- | --- | --- |
 | `id` | Yes | Stable, case-sensitive ID: `[A-Za-z][A-Za-z0-9_-]{0,63}`. |
 | `label` | Yes | Nonblank text, at most 200 characters. |
-| `type` | Yes | `text`, `email`, `tel`, `select`, `checkbox`, or `radio`. |
+| `type` | Yes | `text`, `email`, `tel`, `password`, `date`, `select`, `checkbox`, or `radio`. |
 | `required` | Yes | JSON boolean; sheet boolean or exact lowercase `true`/`false`. Required checkbox means checked. |
 | `order` | Yes | Unique nonnegative safe integer. Determines DOM and keyboard order. |
 | `placeholder` | No | Text/select only; at most 500 characters. Select defaults to "Select an option". |
 | `defaultValue` | No | String up to 500 characters, or boolean for checkbox. Initializes missing values only. |
-| `minLength` | No | Text/email/tel only; integer 0-10000, not greater than maxLength. |
-| `maxLength` | No | Text/email/tel only; integer 0-10000. Length uses UTF-16 units, matching native controls. |
+| `minLength` | No | Text/email/tel/password only; integer 0-10000, not greater than maxLength. |
+| `maxLength` | No | Text/email/tel/password only; integer 0-10000. Length uses UTF-16 units, matching native controls. Authentication uses separate Unicode/byte checks. |
 | `validator` | No | Registered identifier `email` or `digits`, for text/email/tel fields. |
 | `validatorParams` | No | Exact rule parameter object; JSON text in a sheet cell. Requires a validator. |
 | `requiredMessage` | No | Nonblank plain text, at most 500 characters. |
@@ -64,7 +92,8 @@ the entire configuration. No partial form or fallback definition is produced.
 
 Autocomplete tokens: `on`, `off`, `name`, `given-name`, `family-name`, `organization`,
 `email`, `tel`, `tel-national`, `tel-country-code`, `street-address`, `address-line1`,
-`address-line2`, `country`, `country-name`, `address-level1`, `address-level2`, `postal-code`.
+`address-line2`, `country`, `country-name`, `address-level1`, `address-level2`, `postal-code`,
+`username`, `current-password`, `new-password`, `bday`.
 
 Empty/default-false values are permitted for required fields so users can fill them.
 Nonempty defaults must pass their field rules even when conditionally hidden. Nonempty

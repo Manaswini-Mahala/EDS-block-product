@@ -5,12 +5,22 @@ import createCheckoutDetailsCommands from '../scripts/state/internal/checkout-de
 import { normalizeConfigurationDocuments } from '../scripts/forms/loader.js';
 import { dialCountryOptions } from '../scripts/config/countries.js';
 import { addressOptionProviders } from '../scripts/config/address-geography.js';
+import { seedLocationOptions } from './fixtures/location-options.js';
 
 const contactRaw = JSON.parse(await readFile(new URL('./fixtures/forms-da-contact.json', import.meta.url)));
 const addressRaw = JSON.parse(await readFile(new URL('./fixtures/forms-da-address.json', import.meta.url)));
 const contact = normalizeConfigurationDocuments(contactRaw, undefined, 1, dialCountryOptions);
 const address = normalizeConfigurationDocuments(addressRaw, undefined, 1, addressOptionProviders);
-const key = 'product-discovery.checkout-draft.v3.local';
+const key = 'product-discovery.checkout-draft.v4.local';
+const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const resolvedAddress = {
+  addressLine1: '1 Synthetic Street',
+  addressLine2: '',
+  country: 'US',
+  state: 'California',
+  city: 'San Francisco',
+  postalCode: '94105',
+};
 
 function fixture(context, { saved, source = 'local' } = {}) {
   const values = new Map(saved ? [[key, JSON.stringify(saved)]] : []);
@@ -94,7 +104,8 @@ function fixture(context, { saved, source = 'local' } = {}) {
 
 function savedDraft(createdAt = Date.now()) {
   return {
-    version: 3,
+    version: 4,
+    ownerCustomerId: customerId,
     source: 'local',
     checkoutId: 'saved-order',
     createdAt,
@@ -115,6 +126,64 @@ function savedDraft(createdAt = Date.now()) {
   };
 }
 
+test('contact prefill preserves same-value clears and later edits without adding storage writes', async (t) => {
+  await seedLocationOptions();
+  const setup = fixture(t);
+  setup.commands.initializeCheckoutDraft(customerId);
+  setup.commands.initializeContactDetails(contact, Symbol('contact'));
+  const target = setup.commands.captureContactTarget();
+  setup.commands.setContactDetails({ email: '' });
+  const before = setup.counts().accesses;
+  assert.equal(setup.commands.populateContactDetails({
+    firstName: 'Ada',
+    lastName: 'Lovelace',
+    email: 'ada@example.test',
+    dialCountry: 'IN',
+    mobile: '9876543210',
+  }, target), 'applied');
+  assert.equal(setup.getState().checkoutDetails.contact.email, '');
+  assert.equal(setup.getState().checkoutDetails.contact.mobile, '9876543210');
+  assert.equal(setup.counts().accesses, before);
+  setup.commands.setContactDetails({ firstName: 'Manual', mobile: '' });
+  setup.commands.populateContactDetails({
+    firstName: 'Delayed', email: 'delayed@example.test', dialCountry: 'US', mobile: '4155552671',
+  }, target);
+  assert.equal(setup.getState().checkoutDetails.contact.firstName, 'Manual');
+  assert.equal(setup.getState().checkoutDetails.contact.email, '');
+  assert.equal(setup.getState().checkoutDetails.contact.mobile, '');
+  assert.equal(setup.getState().checkoutDetails.contact.dialCountry, 'IN');
+  setup.commands.clearCustomerCheckoutData();
+});
+
+test('contact prefill preserves restored blank fields and retires suspended or released targets', (t) => {
+  const saved = {
+    ...savedDraft(),
+    contact: {
+      fieldTypes: { firstName: 'text', email: 'email' },
+      values: { firstName: 'Draft', email: '' },
+    },
+  };
+  const setup = fixture(t, { saved });
+  setup.commands.initializeCheckoutDraft(customerId);
+  const owner = Symbol('contact');
+  setup.commands.initializeContactDetails(contact, owner);
+  const target = setup.commands.captureContactTarget();
+  setup.commands.populateContactDetails({
+    firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.test',
+  }, target);
+  assert.equal(setup.getState().checkoutDetails.contact.firstName, 'Draft');
+  assert.equal(setup.getState().checkoutDetails.contact.email, '');
+  assert.equal(setup.getState().checkoutDetails.contact.lastName, 'Lovelace');
+  setup.commands.suspendCheckoutDraft();
+  setup.commands.initializeCheckoutDraft(customerId);
+  assert.equal(setup.commands.populateContactDetails({ email: 'other@example.test' }, target), 'retired');
+  const live = setup.commands.captureContactTarget();
+  setup.commands.releaseContactDetails(owner);
+  assert.equal(setup.commands.populateContactDetails({ email: 'other@example.test' }, live), 'retired');
+  assert.throws(() => setup.commands.populateContactDetails({}, { isCurrent: () => true }));
+  setup.commands.clearCustomerCheckoutData();
+});
+
 test('construction is inert and source/storage resolution remains command-driven', (context) => {
   const timers = context.mock.method(globalThis, 'setTimeout');
   const network = context.mock.method(globalThis, 'fetch');
@@ -126,12 +195,96 @@ test('construction is inert and source/storage resolution remains command-driven
   assert.equal(setup.counts().resolutions, 1);
   assert.equal(setup.counts().accesses, 0);
   assert.equal(timers.mock.callCount(), 0);
-  setup.commands.initializeCheckoutDraft();
+  setup.commands.initializeCheckoutDraft(customerId);
   assert.equal(setup.counts().resolutions, 2);
-  setup.commands.initializeCheckoutDraft();
+  setup.commands.initializeCheckoutDraft(customerId);
   assert.equal(setup.counts().resolutions, 2);
   assert.equal(timers.mock.callCount(), 0);
   assert.equal(network.mock.callCount(), 0);
+});
+
+test('resolved delivery replacement is atomic and preserves contact and independent billing', async (t) => {
+  await seedLocationOptions();
+  const setup = fixture(t);
+  setup.commands.initializeCheckoutDraft(customerId);
+  setup.commands.initializeContactDetails(contact, Symbol('contact'));
+  setup.commands.setContactDetails({ email: 'synthetic@example.test' });
+  setup.commands.initializeDeliveryAddressDetails(address, Symbol('delivery'));
+  setup.commands.initializeDeliveryAddressDetails(address, Symbol('billing'), 'billing');
+  setup.commands.setBillingSameAsDelivery(false);
+  const before = setup.getState().checkoutDetails;
+  const target = setup.commands.captureDeliveryAddressTarget();
+  assert.equal(target.canPopulateDefault, true);
+  const observed = [];
+  setup.onPublish((changes) => {
+    if (changes.checkoutDetails) observed.push(changes.checkoutDetails.deliveryAddress);
+  });
+  assert.equal(setup.commands.replaceDeliveryAddressDetails(resolvedAddress, target, true), 'applied');
+  assert.deepEqual(observed, [resolvedAddress]);
+  const after = setup.getState().checkoutDetails;
+  assert.equal(after.contact, before.contact);
+  assert.equal(after.billingAddress, before.billingAddress);
+  assert.equal(after.billingSameAsDelivery, false);
+  assert.equal(setup.commands.associateOrderDraft('old-order'), true);
+  const next = setup.commands.captureDeliveryAddressTarget();
+  setup.commands.replaceDeliveryAddressDetails({ ...resolvedAddress, addressLine1: '2 Synthetic Street' }, next);
+  assert.equal(setup.commands.getConfirmedDeliveryDetails('old-order'), null);
+  setup.commands.clearCustomerCheckoutData();
+});
+
+test('partial and empty existing delivery drafts are never eligible for automatic population', (t) => {
+  for (const values of [{ addressLine1: 'Partial draft' }, {}]) {
+    const saved = {
+      ...savedDraft(),
+      deliveryAddress: {
+        fieldTypes: Object.fromEntries(Object.keys(values).map((id) => [id, 'text'])), values,
+      },
+    };
+    const setup = fixture(t, { saved });
+    setup.commands.initializeCheckoutDraft(customerId);
+    setup.commands.initializeDeliveryAddressDetails(address, Symbol('delivery'));
+    assert.equal(setup.commands.captureDeliveryAddressTarget().canPopulateDefault, false);
+    setup.commands.clearCustomerCheckoutData();
+  }
+});
+
+test('editing and clearing all fields retains manual intent and retires delayed targets', (t) => {
+  const setup = fixture(t);
+  setup.commands.initializeCheckoutDraft(customerId);
+  setup.commands.initializeDeliveryAddressDetails(address, Symbol('delivery'));
+  const target = setup.commands.captureDeliveryAddressTarget();
+  setup.commands.setDeliveryAddressDetails({ addressLine1: 'Manual' });
+  setup.commands.setDeliveryAddressDetails({ addressLine1: '' });
+  assert.equal(target.isCurrent(), false);
+  assert.equal(setup.commands.captureDeliveryAddressTarget().canPopulateDefault, false);
+  assert.equal(setup.commands.replaceDeliveryAddressDetails(resolvedAddress, target, true), 'retired');
+  setup.commands.clearCustomerCheckoutData();
+});
+
+test('same-value editing intent preserves snapshot identity but excludes automatic default', (t) => {
+  const setup = fixture(t);
+  setup.commands.initializeCheckoutDraft(customerId);
+  setup.commands.initializeDeliveryAddressDetails(address, Symbol('delivery'));
+  const before = setup.getState();
+  setup.commands.setDeliveryAddressDetails({ addressLine1: '' });
+  assert.equal(setup.getState(), before);
+  assert.equal(setup.commands.captureDeliveryAddressTarget().canPopulateDefault, false);
+  setup.commands.clearCustomerCheckoutData();
+});
+
+test('customer retirement, suspension and schema release invalidate captured delivery targets', (t) => {
+  for (const action of ['suspend', 'clear', 'release']) {
+    const setup = fixture(t);
+    setup.commands.initializeCheckoutDraft(customerId);
+    const owner = Symbol('delivery');
+    setup.commands.initializeDeliveryAddressDetails(address, owner);
+    const target = setup.commands.captureDeliveryAddressTarget();
+    if (action === 'suspend') setup.commands.suspendCheckoutDraft();
+    if (action === 'clear') setup.commands.clearCustomerCheckoutData();
+    if (action === 'release') setup.commands.releaseDeliveryAddressDetails(owner);
+    assert.equal(target.isCurrent(), false);
+    setup.commands.clearCustomerCheckoutData();
+  }
 });
 
 test('commands use live state, publish only details/draft and retain no-op snapshot identity', (context) => {
@@ -186,7 +339,7 @@ test('factories independently own schema registrations, releases and draft bookk
   first.initializeDeliveryAddressDetails(changedAddress, owner);
   first.releaseDeliveryAddressDetails(other, 'billing');
   assert.notEqual(first.getDeliveryAddressSchema(), first.getDeliveryAddressSchema('billing'));
-  first.initializeCheckoutDraft();
+  first.initializeCheckoutDraft(customerId);
   first.setContactDetails({ firstName: 'First' });
   assert.equal(first.associateOrderDraft('first-order'), true);
   assert.equal(second.associateOrderDraft('second-order'), false);
@@ -203,7 +356,7 @@ for (const timing of ['before', 'after']) {
       setup.commands.initializeDeliveryAddressDetails(address, Symbol('billing'), 'billing');
     };
     if (timing === 'after') register();
-    setup.commands.initializeCheckoutDraft();
+    setup.commands.initializeCheckoutDraft(customerId);
     assert.equal(setup.commands.getConfirmedDeliveryDetails('unrelated-order'), null);
     assert.deepEqual(setup.commands.getConfirmedContactDetails('saved-order'), { fullName: 'Legacy Example' });
     if (timing === 'before') register();
@@ -220,6 +373,36 @@ for (const timing of ['before', 'after']) {
   });
 }
 
+test('uncertain authentication suspends draft writes and confirmed cleanup preserves guest commerce', (context) => {
+  const setup = fixture(context, { saved: savedDraft() });
+  setup.commands.initializeCheckoutDraft(customerId);
+  setup.commands.initializeContactDetails(contact, Symbol('contact'));
+  const commerce = setup.getState();
+  const stored = setup.values.get(key);
+  setup.commands.suspendCheckoutDraft();
+  assert.throws(() => setup.commands.setContactDetails({ firstName: 'Late customer edit' }), /verification required/);
+  assert.equal(setup.commands.getConfirmedContactDetails('saved-order'), null);
+  assert.equal(setup.values.get(key), stored);
+  setup.values.set('product-discovery.checkout-draft.v4.dummyjson', stored);
+  const cleared = setup.commands.clearCustomerCheckoutData();
+  assert.equal(setup.values.size, 0);
+  assert.equal(cleared.checkoutDraft.writeStatus, 'success');
+  assert.deepEqual(cleared.checkoutDetails.contact, {});
+  for (const branch of ['cart', 'checkout', 'payment']) assert.equal(cleared[branch], commerce[branch]);
+});
+
+test('customer cleanup fails explicitly without returning or reviving retained draft values', (context) => {
+  const setup = fixture(context, { saved: savedDraft() });
+  setup.commands.initializeCheckoutDraft(customerId);
+  setup.setFailure('clear');
+  const cleared = setup.commands.clearCustomerCheckoutData();
+  assert.equal(cleared.checkoutDraft.writeStatus, 'storage-error');
+  assert.deepEqual(cleared.checkoutDetails.contact, {});
+  setup.commands.initializeCheckoutDraft('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+  assert.equal(setup.getState().checkoutDraft.readStatus, 'storage-error');
+  assert.deepEqual(setup.getState().checkoutDetails.contact, {});
+});
+
 test('restoration never replaces newer contact, delivery or billing-preference edits', (context) => {
   const saved = { ...savedDraft(), billingSameAsDelivery: true };
   const setup = fixture(context, { saved });
@@ -228,7 +411,7 @@ test('restoration never replaces newer contact, delivery or billing-preference e
   setup.commands.setContactDetails({ email: 'newer@' });
   setup.commands.setDeliveryAddressDetails({ addressLine1: 'Newer example' });
   setup.commands.setBillingSameAsDelivery(false);
-  setup.commands.initializeCheckoutDraft();
+  setup.commands.initializeCheckoutDraft(customerId);
   assert.equal(setup.getState().checkoutDetails.contact.email, 'newer@');
   assert.equal(setup.getState().checkoutDetails.deliveryAddress.addressLine1, 'Newer example');
   assert.equal(setup.getState().checkoutDetails.deliveryAddress.country, '');
@@ -241,7 +424,7 @@ test('draft expiry retains its original deadline across edits and retires order 
   context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1700000000000 });
   const saved = savedDraft(Date.now() - 1000);
   const setup = fixture(context, { saved });
-  setup.commands.initializeCheckoutDraft();
+  setup.commands.initializeCheckoutDraft(customerId);
   setup.commands.initializeContactDetails(contact, Symbol('contact'));
   context.mock.timers.tick(1798999);
   setup.commands.setContactDetails({ email: 'edited@' });
@@ -259,8 +442,8 @@ test('draft expiry retains its original deadline across edits and retires order 
 
 test('genuine edits invalidate association before publication even when persistence fails', (context) => {
   const setup = fixture(context);
-  const commands = setup.commands;
-  commands.initializeCheckoutDraft();
+  const { commands } = setup;
+  commands.initializeCheckoutDraft(customerId);
   commands.initializeContactDetails(contact, Symbol('contact'));
   commands.setContactDetails({ firstName: 'Original', lastName: 'Example' });
   assert.equal(commands.associateOrderDraft('original-order'), true);
@@ -295,7 +478,7 @@ test('genuine edits invalidate association before publication even when persiste
 test('denied storage reads and failed clears retain explicit retry and clear semantics', (context) => {
   const setup = fixture(context);
   setup.setFailure('access');
-  setup.commands.initializeCheckoutDraft();
+  setup.commands.initializeCheckoutDraft(customerId);
   assert.equal(setup.getState().checkoutDraft.readStatus, 'storage-error');
   setup.setFailure('');
   setup.commands.retryCheckoutDraft();

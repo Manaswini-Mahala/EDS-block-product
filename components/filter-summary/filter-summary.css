@@ -1,0 +1,37 @@
+.filter-summary {
+  min-width: 0;
+  font-family: var(--ds-font-family-body, sans-serif);
+}
+
+.filter-summary [hidden] {
+  display: none !important;
+}
+
+.filter-summary .filter-summary-active {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2, 8px);
+  margin-block: var(--ds-space-3, 12px);
+}
+
+.filter-summary .filter-summary-active button {
+  --ds-button-background: var(--ds-color-surface-soft);
+  --ds-button-text: var(--ds-color-action-primary);
+  --ds-button-border: var(--ds-color-action-primary);
+
+  border-radius: var(--ds-radius-pill, 999px);
+}
+
+.filter-summary .filter-summary-remove {
+  flex: none;
+  font-weight: var(--ds-font-weight-bold, 700);
+}
+
+.filter-summary .filter-summary-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

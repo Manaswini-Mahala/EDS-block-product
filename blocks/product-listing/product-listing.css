@@ -1,4 +1,5 @@
 @import url('../../components/product-card/product-card.css');
+@import url('../../components/result-count/result-count.css');
 
 .product-listing {
   --listing-border: var(--product-divider);
@@ -59,9 +60,6 @@
 
 .product-listing .product-listing-count {
   flex: 1 1 120px;
-  margin: 0;
-  font-weight: var(--ds-font-weight-medium);
-  line-height: var(--ds-line-height-control);
 }
 
 .product-listing .product-listing-sort {

@@ -50,7 +50,7 @@ const tests = [
     equal(block.querySelector('button').textContent, 'An authored action');
     equal(block.querySelectorAll('li').length, 24);
     equal(block.querySelector('li').textContent, 'Suggestion 1 Extra authored cell');
-    assert(!block.querySelector('li[role="button"], li[tabindex]'));
+    equal(block.querySelectorAll('li[role="button"][tabindex="0"]').length, 24);
   }],
   ['desktop, tablet, mobile and long authored values remain contained and responsive', async () => {
     const frame = element('iframe');
@@ -123,7 +123,7 @@ const tests = [
     assert(contrast([255, 255, 255], [133, 0, 223]) >= 4.5);
     assert(contrast([74, 50, 100], [255, 255, 255]) >= 4.5);
   }],
-  ['renders all authored labels and suggestions without a form or interactive chips', async () => {
+  ['renders authored labels and keyboard-accessible suggestions without a form', async () => {
     const block = fixture();
     decorate(block);
     equal(block.querySelector('h2').textContent, authored[0]);
@@ -132,24 +132,29 @@ const tests = [
     equal(block.querySelector('.ai-product-recommendation-suggestions p').textContent, authored[3]);
     equal([...block.querySelectorAll('li')].map((chip) => chip.textContent), authored.slice(4));
     assert(!block.querySelector('form'));
-    assert(!block.querySelector('li button, li a, li[tabindex]'));
+    assert(!block.querySelector('li button, li a'));
+    equal(block.querySelectorAll('li[role="button"][tabindex="0"]').length, 4);
+    equal(block.querySelector('.ai-product-recommendation-results').getAttribute('aria-live'), 'polite');
   }],
-  ['input and unavailable button have accessible names and keyboard focus', async () => {
+  ['input and query-dependent button have accessible names and keyboard focus', async () => {
     const block = fixture();
     decorate(block);
     const input = block.querySelector('input');
     const button = block.querySelector('button');
     equal(input.getAttribute('aria-label'), authored[1]);
     equal(button.type, 'button');
-    equal(button.getAttribute('aria-disabled'), 'true');
+    assert(button.disabled);
+    input.value = 'student';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    equal(button.getAttribute('aria-disabled'), 'false');
     assert(!button.disabled);
     const style = getComputedStyle(button);
     equal(style.fontSize, '14px');
-    equal(style.fontWeight, '600');
+    equal(style.fontWeight, '500');
     equal(style.paddingTop, '8px');
     equal(style.paddingRight, '12px');
     equal(style.borderRadius, '6px');
-    equal(style.cursor, 'not-allowed');
+    equal(style.cursor, 'pointer');
     input.focus();
     assert(document.activeElement === input);
     button.focus();
@@ -158,30 +163,55 @@ const tests = [
       assert(!icon.querySelector('button, input, a'));
     });
   }],
-  ['typing, activation and suggestion clicks have no business behavior or requests', async () => {
-    const originalFetch = window.fetch;
-    let requests = 0;
-    window.fetch = async () => { requests += 1; throw new Error('Unexpected request'); };
-    const block = fixture();
-    const originalUrl = window.location.href;
+  ['typing stays local; Enter, Search and suggestions reuse the shared catalogue', async () => {
+    const frame = element('iframe');
+    frame.title = 'Isolated recommendation interaction test';
+    frame.style.cssText = 'width:1100px;height:900px';
+    const loaded = new Promise((resolve) => { frame.onload = resolve; });
+    const source = new URLSearchParams(window.location.search).get('source') || 'local';
+    frame.src = `./product-listing.html?fixture&source=${source}`;
+    document.body.append(frame);
+    await loaded;
     try {
-      decorate(block);
+      const win = frame.contentWindow;
+      const result = await win.setupListing([
+        { id: source === 'local' ? 'one' : '1', name: 'Student laptop', price: 20 },
+        {
+          id: source === 'local' ? 'two' : '2', name: 'Desk lamp', price: 10, description: 'Student desk',
+        },
+      ], { noListing: true });
+      const block = await result.mountRecommendation([
+        ...authored.slice(0, 4), 'student under $25', ...authored.slice(5),
+      ]);
+      const originalUrl = win.location.href;
+      const waitForCards = (count) => result.waitFor(
+        () => block.querySelectorAll('article').length === count
+          && !block.querySelector('.ai-product-recommendation-loading'),
+        `Recommendations did not reach ${count} cards`,
+      );
       const input = block.querySelector('input');
-      input.value = 'A lightweight laptop';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      input.value = 'student';
+      input.dispatchEvent(new win.Event('input', { bubbles: true }));
+      equal(result.control.calls, 0);
+      input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await waitForCards(2);
+      input.value = 'laptop';
+      input.dispatchEvent(new win.Event('input', { bubbles: true }));
       block.querySelector('button').click();
-      block.querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      await waitForCards(1);
+      equal(block.querySelector('h3').textContent, 'Student laptop');
       block.querySelector('li').click();
-      await Promise.resolve();
-      equal(requests, 0);
-      equal(input.value, 'A lightweight laptop');
-      equal(window.location.href, originalUrl);
+      await waitForCards(2);
+      equal(result.control.calls, 1);
+      equal(result.control.unexpected, []);
+      equal(input.value, 'student under $25');
+      equal(win.location.href, originalUrl);
       equal(block.querySelectorAll('input').length, 1);
       equal(block.querySelectorAll('ul').length, 1);
-      assert(!block.querySelector('[role="status"], [aria-live], form'));
+      equal(block.querySelector('[aria-live]').getAttribute('aria-live'), 'polite');
+      assert(!block.querySelector('form'));
     } finally {
-      window.fetch = originalFetch;
+      frame.remove();
     }
   }],
   ['empty and optional content remains absent without invented fallback copy', async () => {

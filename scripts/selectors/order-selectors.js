@@ -101,8 +101,14 @@ export function calculateDisplayTotals(lines, totals, quote, currencyService) {
  * @param {import('../models/currency').OrderPricingInput | null | undefined} pricing
  * @param {import('../models/order').OrderSelectionPreferences} preferences
  * @param {Pick<CurrencyService, 'convertMoney'>} currencyService */
-export function selectOrder(snapshot, pricing, preferences, currencyService) {
-  const cart = selectCart(snapshot, pricing);
+export function selectOrder(
+  snapshot,
+  pricing,
+  preferences,
+  currencyService,
+  accountPaymentsEnabled = false,
+) {
+  const cart = selectCart(snapshot, pricing, accountPaymentsEnabled);
   const { coupon, appliedCoupon } = preferences;
   const calculation = calculateOrderTotals(
     snapshot,
@@ -127,7 +133,8 @@ export function selectOrder(snapshot, pricing, preferences, currencyService) {
     } catch { reasons.push('Display prices cannot be calculated safely.'); }
   }
   if (!display) reasons.push('Current order prices are unavailable.');
-  const diagnostics = [snapshot.commercePersistence, preferences.persistence];
+  const diagnostics = snapshot.commerce?.mode === 'account'
+    ? [preferences.persistence] : [snapshot.commercePersistence, preferences.persistence];
   const persistenceReady = diagnostics.every((value) => (
     value.writeStatus === 'success' || (['empty', 'success'].includes(value.readStatus)
     && value.writeStatus === 'idle')

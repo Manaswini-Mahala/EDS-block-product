@@ -1,5 +1,57 @@
 # Checkout And Payment (Blocks 13.1-13.4)
 
+## Phase 8G.3: current customer payment boundary
+
+Use the [current integration and exact file inventory](../../README.md#phase-8g3-customer-payment-integration).
+Authentication and browser payments share credentialed customer HTTP transport on
+localhost **3003**. Fresh catalogue/stock/coupon/financial and billing validation remain
+in the existing Order Context. Fixed fulfilment mapping permits only validated synthetic
+recipient name, email/mobile and delivery address, not arbitrary authored values,
+billing addresses, ownership fields or payment credentials.
+
+Checkout, Payment and Confirmation are verified-customer pages. There is no anonymous
+recovery/Confirmation exception or anonymous payment fallback. Identity/session-rotation
+and activation guards span preparation, CSRF, final dispatch and GET recovery. Payment
+401 or verified response-owner mismatch requests the existing auth reconciliation.
+Timeout/cancellation/unavailability never prove logout or payment cancellation.
+
+Owner/source v2 recovery references retain original purchased-line provenance across
+logout/refresh/switching without exposing another scope. Unknown/processing allow GET
+only and block new submission IDs for that customer's source. Lost references use the
+approved unresolved-discovery GET; null cannot establish previous payment failure.
+Confirmed pre-admission rejections can release only their new marker, never retry
+automatically. Original provenance must be durable before POST.
+
+Confirmation uses the authorized immutable backend snapshot, not a current-catalogue
+recalculation or unrelated customer draft. COD remains due on delivery. Journaled cart
+cleanup requires matching order/submission/owner/source/original purchased quantities
+and live access; standalone/historical entries show cleanup pending and do not modify
+the cart. Preserve unrelated products, variants and extra quantities.
+
+The sections below describe earlier accepted stages. Their anonymous API/raw recovery
+and blanket "no customer network data" exclusions are historical, superseded by this
+bounded fixed synthetic fulfilment contract. Hosted payments, provider reconciliation,
+cross-tab cart transactions and production privacy policies remain out of scope.
+
+## Phase 8F: verified customer access and draft ownership
+
+Checkout/new Payment are centrally gated before Eager initialization. See the
+[Phase 8F contract](../../README.md#phase-8f-header-authentication-and-protected-navigation).
+Order Context rechecks authentication and activation epoch after asynchronous preparation
+and at actual dispatch. Recovery-only access uses `checkPendingPayment`, never POSTs or
+initializes payment/billing forms. Public legacy Confirmation hides customer recipient
+details unless the current verified customer owns the associated draft.
+
+Use draft v4 with `ownerCustomerId`, never an auth snapshot or session credential.
+`initializeCheckoutDraft(customerId)` requires a verified UUID; further initialization
+without an argument reuses an established scope only. Legacy/unowned/mismatched drafts
+are discarded. Uncertain authentication suspends sensitive writes/getters; confirmed
+logout/identity change clears customer details in both sources and fails closed on errors.
+Guest commerce/preferences, payment references and completed-cart journals are preserved.
+Existing payment/order endpoints remain unowned; Phase 8G is mandatory before secure
+customer checkout/order history. Foreground/BFCache revalidation is implemented, not
+immediate cross-tab invalidation.
+
 ## Contact Names And Form Layout (Stage 3)
 
 The Contact profile now requires `firstName` and `lastName` text fields with
@@ -18,8 +70,8 @@ Disabled controls do not display errors or `aria-invalid=true`; validators still
 report missing/unverified mandatory geography and block checkout. State/City no longer
 show prerequisite instructions; API-loading/error/retry feedback is retained.
 
-Draft v3 additionally allows firstName/text and lastName/text without changing keys
-or expiry. An original fullName is preserved verbatim in the draft and shown as
+Owned draft v4 allows firstName/text and lastName/text with the fixed expiry.
+An original fullName inside an owned draft is preserved verbatim and shown as
 reference until both new fields are completed; it is never split or used to satisfy
 the new mandatory fields. Confirmation derives fullName from completed trimmed names,
 falling back to retained legacy data for existing orders. Payment eligibility validates
@@ -69,11 +121,11 @@ exactly one mounted billing-configured Address and validates its effective value
 all methods through Order Context, revealing/focusing independent errors on submission.
 Checkout's existing delivery-only composition is unchanged.
 
-Writes now use `product-discovery.checkout-draft.v3.<source>` with exact envelope
-`{version:3,source,checkoutId,createdAt,expiresAt,contact,deliveryAddress,billingAddress,billingSameAsDelivery}`.
-Address branches share the existing positive ID/type allowlist. Read valid v1/v2 only when
-v3 is absent, defaulting billing to empty/true and checkoutId to null; restoration never
-writes or renews expiry. The POC Payment flow associates the current order ID through
+Writes now use `product-discovery.checkout-draft.v4.<source>` with exact envelope
+`{version:4,ownerCustomerId,source,checkoutId,createdAt,expiresAt,contact,deliveryAddress,billingAddress,billingSameAsDelivery}`.
+Address branches share the existing positive ID/type allowlist. Read only matching
+verified owners; discard v1/v2/v3 rather than migrating unowned customer values.
+Restoration never writes or renews expiry. The POC Payment flow associates the current order ID through
 the existing source-scoped draft reference without adding PII.
 Invalid newer drafts cannot fall back to older versions. Clear/expiry removes all versions.
 Retain the fixed 30-minute lifetime,
@@ -682,3 +734,29 @@ navigation, Payment/Billing, gateways/backend/QR/COD, order creation/Confirmatio
 analytics/customer requests, DA writes/deployment or dependencies were added.
 Checkout preferences v1 and commerce v2 keys/payloads remain unchanged. No live
 Shipping authoring cleanup, commits or branches are part of this block.
+
+## Gate 9D saved-address selection
+
+Delivery Address on Checkout reuses Account Controller's authoritative saved-address
+list. It does not save, edit, delete or set defaults in the address book. Billing and
+contact values are independent; profile mobile is not copied into Checkout contact.
+
+`createCheckoutAddressSelection` owns one automatic attempt per connected Checkout
+activation and consumer-local cancellation. Account refreshes update choices without
+applying another default. Enter Manually preserves delivery values and cancels pending
+selection. Selecting a saved address explicitly confirms replacement of existing
+fields. Failed account reads preserve authenticated manual entry.
+
+`captureDeliveryAddressTarget` captures private owner, schema, draft and editing guards.
+`replaceDeliveryAddressDetails` validates the resolved delivery fields and publishes
+one complete immutable delivery snapshot, preserving billing/contact references and
+retiring prior order association. Manual intent survives clearing every field; stale
+targets cannot commit. Existing draft envelopes and their limits/expiry are unchanged.
+
+`resolveDeliveryAddressValues` resolves country/state/city names through the existing
+Location Service. Unknown names are not guessed or installed as verified options.
+Cancelled consumers settle without cancelling shared provider requests. Geography
+failure remains retryable and never bypasses existing Checkout validation.
+
+Saved Addresses and Profile are separate account pages. See the
+[Saved Addresses authoring contract](../../blocks/saved-addresses/README.md).

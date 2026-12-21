@@ -112,3 +112,28 @@
   flex: 0 0 auto;
   accent-color: var(--ds-color-action-primary);
 }
+
+.delivery-address .delivery-address-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-3);
+  align-items: center;
+  min-width: 0;
+  margin: 0 0 var(--ds-space-6);
+  padding: 0;
+  border: 0;
+}
+
+.delivery-address .delivery-address-selection-label,
+.delivery-address .delivery-address-selection-status {
+  flex: 1 0 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.delivery-address .delivery-address-selection-input {
+  flex: 1 1 200px;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ds-control-height);
+}

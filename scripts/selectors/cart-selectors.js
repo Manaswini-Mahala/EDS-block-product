@@ -3,6 +3,8 @@ import {
   resolveProductVariant, resolveEffectiveProduct, variantSelectionSummary,
 } from './product-variant-selectors.js';
 import { skuCommerceEnabled } from '../config/checkout.js';
+import { selectCommerceReadiness, selectCartCapabilities, selectAccountCartCheckout } from './commerce-selectors.js';
+import { accountCartPaymentsEnabled } from '../config/payment.js';
 
 /** @param {string} productId @param {string | undefined} variantId */
 export function cartIdentity(productId, variantId) {
@@ -122,7 +124,8 @@ export function selectAddCapacity(snapshot, product, variantId) {
 }
 
 /** @template {import('../models/currency').CartPricingInput | null | undefined} Pricing
- * @param {Pick<import('../models/commerce').CartSelectionInput, 'products' | 'cart'>} snapshot
+ * @param {Pick<import('../models/commerce').CartSelectionInput,
+ * 'products' | 'cart' | 'commerce'>} snapshot
  * @param {Pricing} pricing */
 export function selectCartLines(snapshot, pricing) {
   const products = new Map(snapshot.products.map((product) => [product.id, product]));
@@ -161,6 +164,7 @@ export function selectCartLines(snapshot, pricing) {
     const currentPriceMinor = canonicalPriceMinor(product?.price);
     return Object.freeze({
       ...entry,
+      ...selectCartCapabilities(snapshot, entry),
       product,
       selectionSummary: product ? cartSelectionSummary(product, entry.variantId) : '',
       unitPrice,
@@ -175,8 +179,9 @@ export function selectCartLines(snapshot, pricing) {
 
 /** @template {import('../models/currency').CartPricingInput | null | undefined} Pricing
  * @param {import('../models/commerce').CartSelectionInput} snapshot
- * @param {Pricing} pricing */
-export function selectCart(snapshot, pricing) {
+ * @param {Pricing} pricing @param {boolean} [accountPaymentsEnabled] */
+export function selectCart(snapshot, pricing, accountPaymentsEnabled = accountCartPaymentsEnabled) {
+  const commerce = selectCommerceReadiness(snapshot);
   const products = new Map(snapshot.products.map((product) => [product.id, product]));
   const lines = selectCartLines(snapshot, pricing).map((line) => (
     line.product && !canPurchaseProduct(line.product) ? Object.freeze({
@@ -200,11 +205,16 @@ export function selectCart(snapshot, pricing) {
         ...entry,
         product,
         selectionSummary: product ? cartSelectionSummary(product, entry.variantId) : '',
-        canRestore: Boolean(product && canPurchaseProduct(product)
+        canRemove: commerce.canMutate,
+        canRestore: commerce.canMutate && Boolean(product && canPurchaseProduct(product)
           && selectAddCapacity(snapshot, product, entry.variantId) > 0),
       });
     })),
-    canCheckout: verified && lines.length > 0 && lines.every((line) => !line.issues.length),
+    canCheckout: (commerce.canUseLegacyCheckout
+      || selectAccountCartCheckout(snapshot, accountPaymentsEnabled))
+      && verified && lines.length > 0
+      && lines.every((line) => !line.issues.length),
+    commerce,
     verified,
   });
 }

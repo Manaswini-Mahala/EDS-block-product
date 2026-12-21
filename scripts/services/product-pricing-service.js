@@ -1,5 +1,6 @@
 import currencyConfig from '../config/currency.js';
-import createProductCurrencyLoader from '../config/product-currency.js';
+import createProductCurrencyLoader, { parseHomepageCurrency } from '../config/product-currency.js';
+import * as appState from '../state/app-state.js';
 import createCurrencyService from './currency-service.js';
 import {
   cartPriceKey, resolveCartProduct, selectCartUnitPrice,
@@ -13,6 +14,36 @@ import { MAX_TIMER_DELAY_MS } from '../constants/runtime-constants.js';
 /** @typedef {import('../models/product-discovery').ProductDiscoveryState} ProductDiscoveryState */
 
 const emptyAmounts = Object.freeze({});
+/** @type {WeakMap<Document,
+ * import('../models/product-discovery').ProductPricingServiceContract>} */
+const documentPricing = new WeakMap();
+
+/** @param {Document | HTMLElement} [section] */
+export function getDiscoveryPricing(section = document) {
+  const doc = 'documentElement' in section ? section : section.ownerDocument;
+  const win = doc.defaultView;
+  if (!win) throw new Error('Discovery pricing requires a browser window.');
+  let pricing = documentPricing.get(doc);
+  if (!pricing) {
+    pricing = createProductPricingService({
+      store: appState,
+      lifecycle: doc,
+      loadCurrency: createProductCurrencyLoader({
+        origin: () => doc.location.origin,
+        fetchImpl: (...args) => win.fetch(...args),
+        parse: (html) => parseHomepageCurrency(html, doc),
+      }),
+    });
+    documentPricing.set(doc, pricing);
+  }
+  return pricing;
+}
+
+function reportSubscriberFailure() {
+  try { console.error('Product Pricing subscriber failed.'); } catch {
+    // Diagnostics must not interrupt notifications or cleanup.
+  }
+}
 
 /**
  * @param {object} options
@@ -64,12 +95,8 @@ export default function createProductPricingService({
     snapshot = published;
     [...listeners].forEach((listener) => {
       if (snapshot !== published || !listeners.has(listener)) return false;
-      try {
-        listener(published);
-        return true;
-      } catch {
-        return false;
-      }
+      listener(published);
+      return true;
     });
   }
 
@@ -221,8 +248,19 @@ export default function createProductPricingService({
 
   /** @param {(value: ProductPricingSnapshot) => void} listener */
   function subscribe(listener) {
-    const initial = getSnapshot();
-    listeners.add(listener);
+    if (typeof listener !== 'function') throw new TypeError('A subscriber must be a function.');
+    getSnapshot();
+    let notified = false;
+    /** @param {ProductPricingSnapshot} value */
+    const subscriber = (value) => {
+      notified = true;
+      try {
+        Promise.resolve(listener(value)).catch(reportSubscriberFailure);
+      } catch {
+        reportSubscriberFailure();
+      }
+    };
+    listeners.add(subscriber);
     if (!unsubscribe && !connecting) {
       lifecycle?.addEventListener('visibilitychange', onResume);
       lifecycle?.defaultView?.addEventListener('pageshow', onPageShow);
@@ -232,9 +270,9 @@ export default function createProductPricingService({
       if (listeners.size) unsubscribe = off;
       else off();
     }
-    if (snapshot === initial) listener(snapshot);
+    if (!notified) subscriber(snapshot);
     return () => {
-      if (!listeners.delete(listener) || listeners.size) return;
+      if (!listeners.delete(subscriber) || listeners.size) return;
       unsubscribe?.();
       unsubscribe = null;
       lifecycle?.removeEventListener('visibilitychange', onResume);

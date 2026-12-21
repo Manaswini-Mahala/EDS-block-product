@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { SourceTextModule, SyntheticModule } from 'node:vm';
+import { PAYMENT_ADMISSION_REJECTION_CODES } from '../scripts/constants/payment-constants.js';
 import createPaymentCommands from '../scripts/state/internal/payment-commands.js';
 import { PaymentServiceError } from '../scripts/services/payment-service.js';
 
@@ -10,29 +11,50 @@ const id = '11111111-1111-4111-8111-111111111111';
 const orderId = '22222222-2222-4222-8222-222222222222';
 const money = Object.freeze({ currency: 'USD', fractionDigits: 2, minorUnits: 100 });
 const input = {
-  source: 'local', items: [{ productId: 'P001', quantity: 1 }],
-  shippingMethodId: 'standard', couponCode: null, expectedMoney: money,
+  source: 'local',
+  items: [{ productId: 'P001', quantity: 1 }],
+  shippingMethodId: 'standard',
+  couponCode: null,
+  expectedMoney: money,
   payment: { method: 'card', outcome: 'success' },
 };
 const emptyPayment = () => Object.freeze({
-  upiQr: null, status: 'idle', method: null, submissionId: null,
-  orderId: null, order: null, errorCode: null,
+  upiQr: null,
+  status: 'idle',
+  method: null,
+  submissionId: null,
+  orderId: null,
+  order: null,
+  errorCode: null,
 });
 const totals = {
-  subtotal: money, total: money,
-  discount: { ...money, minorUnits: 0 }, tax: { ...money, minorUnits: 0 },
+  subtotal: money,
+  total: money,
+  discount: { ...money, minorUnits: 0 },
+  tax: { ...money, minorUnits: 0 },
   shipping: { ...money, minorUnits: 0 },
 };
 const completedOrder = (reference = orderId) => ({
-  orderId: reference, source: 'local', orderReference: 'ORD-222222222222',
+  orderId: reference,
+  source: 'local',
+  orderReference: 'ORD-222222222222',
   completedAt: new Date(1000).toISOString(),
-  lines: [{ productId: 'P001', name: 'Product', quantity: 1, unitPrice: money, lineTotal: money }],
-  canonicalTotals: totals, displayedTotals: totals,
-  shippingMethodId: 'standard', couponCode: null, paymentMethod: 'card', outcome: 'simulated',
+  lines: [{
+    productId: 'P001', name: 'Product', quantity: 1, unitPrice: money, lineTotal: money,
+  }],
+  canonicalTotals: totals,
+  displayedTotals: totals,
+  shippingMethodId: 'standard',
+  couponCode: null,
+  paymentMethod: 'card',
+  outcome: 'simulated',
 });
 const result = (reference = orderId) => ({
-  status: 'successful', submissionId: id, orderId: reference,
-  order: completedOrder(reference), updatedAt: 1000,
+  status: 'successful',
+  submissionId: id,
+  orderId: reference,
+  order: completedOrder(reference),
+  updatedAt: 1000,
 });
 function deferred() {
   let resolve;
@@ -52,11 +74,16 @@ function fixture({
   let reads = 0;
   let sourceReads = 0;
   const commands = factory({
+    getCustomerAccess: () => ({ customerId: id, epoch: 1, isCurrent: () => true }),
     canSubmitItems,
     getState: () => { reads += 1; return state; },
     publishPayment: (payment) => {
       assert(Object.isFrozen(payment));
-      assert.deepEqual(Object.keys(payment).sort(), Object.keys(emptyPayment()).sort());
+      assert.deepEqual(Object.keys(payment).sort(), Object.keys({
+        ...emptyPayment(),
+        ...(Object.hasOwn(payment, 'codVerification') ? { codVerification: null } : {}),
+      }).sort());
+      if (payment.codVerification) assert(Object.isFrozen(payment.codVerification));
       state = Object.freeze({ ...state, payment });
       publications.push(payment);
       onPublish(payment);
@@ -68,7 +95,8 @@ function fixture({
     },
   });
   return {
-    commands, publications,
+    commands,
+    publications,
     snapshot: () => state,
     reads: () => ({ state: reads, source: sourceReads }),
     replace: (changes) => { state = Object.freeze({ ...state, ...changes }); },
@@ -87,9 +115,60 @@ test('SKU admission preserves dispatched idempotent promises while rejecting a n
   await assert.rejects(commands.submitPayment(input, orderId, { service }), {
     code: 'PAYMENT_DISABLED',
   });
+
   assert.equal(calls, 1);
   pending.resolve(result());
   assert.equal((await first).orderId, orderId);
+});
+
+test('COD evidence is immutable and in-memory; newer intents and authentication reset retire stale responses', async () => {
+  const f = fixture();
+  const pending = [deferred(), deferred()];
+  let calls = 0;
+  const service = { codVerification: () => { const next = pending[calls]; calls += 1; return next.promise; } };
+  const response = {
+    challengeId: id,
+    maskedMobile: '********0100',
+    expiresAt: Date.now() + 300000,
+    resendAt: Date.now() + 30000,
+    verified: false,
+  };
+  const first = f.commands.requestCodVerification('send', {}, { service, intent: 'old-intent' });
+  const second = f.commands.requestCodVerification('send', {}, { service, intent: 'new-intent' });
+  pending[1].resolve(response);
+  await second;
+  pending[0].resolve(response);
+  await assert.rejects(first, { code: 'PAYMENT_SUPERSEDED' });
+  assert.equal(f.snapshot().payment.codVerification.intent, 'new-intent');
+  assert.equal(f.snapshot().payment.codVerification.status, 'pending');
+  const verification = deferred();
+  service.codVerification = () => verification.promise;
+  const lostOwner = f.commands.requestCodVerification('verify', {
+    challengeId: id, code: '012345',
+  }, { service, intent: 'new-intent' });
+  assert.equal(JSON.stringify(f.snapshot()).includes('012345'), false);
+  f.commands.resetPayment();
+  verification.resolve({ ...response, verified: true });
+  await assert.rejects(lostOwner, { code: 'PAYMENT_SUPERSEDED' });
+  assert.equal(f.snapshot().payment.codVerification, undefined);
+  assert.equal(f.publications.some((state) => JSON.stringify(state).includes('012345')), false);
+});
+
+test('authoritative admission retires COD evidence without requiring OTP for payment recovery', async () => {
+  const f = fixture();
+  const service = {
+    codVerification: async () => ({ challengeId: id, maskedMobile: '********0100',
+      expiresAt: Date.now() + 300000, resendAt: Date.now() + 30000, verified: true }),
+    submitOrder: async () => ({ status: 'processing', submissionId: id, orderId: null, updatedAt: 1000 }),
+  };
+  await f.commands.requestCodVerification('verify', { challengeId: id, code: '012345' },
+    { service, intent: 'checkout-intent' });
+  assert.equal(f.snapshot().payment.codVerification.status, 'verified');
+  await f.commands.submitPayment({ ...input, payment: { method: 'cod', outcome: 'success' } }, id, { service });
+  assert.equal(f.snapshot().payment.status, 'processing');
+  assert.equal(f.snapshot().payment.codVerification.status, 'idle');
+  assert.equal(f.snapshot().payment.codVerification.challengeId, undefined);
+  assert.equal(f.snapshot().payment.codVerification.maskedMobile, '********0100');
 });
 
 test('SKU admission rechecks after processing publication before dispatch', async () => {
@@ -112,6 +191,16 @@ test('factory construction is inert and default client initialization stays lazy
   let requests = 0;
   const module = new SourceTextModule(source, { identifier: url.href });
   await module.link((specifier) => {
+    if (specifier === '../../services/account-service.js') {
+      return new SyntheticModule(['default'], function evaluate() {
+        this.setExport('default', () => { throw new Error('Unexpected profile request'); });
+      });
+    }
+    if (specifier === '../../constants/payment-constants.js') {
+      return new SyntheticModule(['PAYMENT_ADMISSION_REJECTION_CODES'], function evaluate() {
+        this.setExport('PAYMENT_ADMISSION_REJECTION_CODES', PAYMENT_ADMISSION_REJECTION_CODES);
+      });
+    }
     assert.equal(specifier, '../../services/payment-service.js');
     return new SyntheticModule(['default', 'PaymentServiceError'], function evaluate() {
       this.setExport('PaymentServiceError', PaymentServiceError);
@@ -135,7 +224,7 @@ test('factory construction is inert and default client initialization stays lazy
   await setup.commands.loadUpiQr();
   assert.equal(clients, 1);
   assert.equal(requests, 2);
-  assert.equal(setup.reads().source, 0);
+  assert.equal(setup.reads().source, 2);
 });
 
 test('completion reads the live payment branch and publishes no unrelated application branches', async () => {
@@ -258,15 +347,15 @@ for (const outcome of ['successful', 'failed', 'rejected']) {
     const observed = request.then((value) => ({ value }), (error) => ({ error }));
     const processing = setup.snapshot();
     const response = outcome === 'successful' ? result('old-order')
-      : { submissionId: id, status: 'failed', orderId: null, updatedAt: 1000 };
+      : {
+        submissionId: id, status: 'failed', orderId: null, updatedAt: 1000,
+      };
     const error = new PaymentServiceError('REQUEST_TIMEOUT', true);
     if (outcome === 'rejected') old.reject(error);
     else old.resolve(response);
     assert.deepEqual(await observed, outcome === 'rejected' ? { error } : { value: response });
     assert.equal(setup.snapshot(), processing);
-    assert.equal(
-      setup.commands.submitPayment(replacementInput, id, { service }), replacement,
-    );
+    assert.equal(setup.commands.submitPayment(replacementInput, id, { service }), replacement);
     const completed = result('replacement-order');
     current.resolve(completed);
     assert.equal(await replacement, completed);

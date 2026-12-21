@@ -6,8 +6,12 @@ export interface CheckoutDraftBranch {
   readonly fieldTypes: Readonly<Record<string, FieldType>>;
   readonly values: FormValues;
 }
+export interface CheckoutContactTarget {
+  isCurrent(): boolean;
+}
 export interface CheckoutDraft {
-  readonly version: 3;
+  readonly version: 4;
+  readonly ownerCustomerId: string;
   readonly source: ProductSource;
   readonly checkoutId: string | null;
   readonly createdAt: number;
@@ -99,7 +103,7 @@ export interface PaymentEntryState {
   getState(): Pick<import('./product-discovery').ProductDiscoveryState, 'checkoutDraft' | 'checkoutDetails'>;
   getContactSchema(): FormSchema | null;
   getDeliveryAddressSchema(type?: 'delivery' | 'billing'): FormSchema | null;
-  initializeCheckoutDraft(): unknown;
+  initializeCheckoutDraft(customerId?: string): unknown;
   initializeContactDetails(schema: FormSchema, owner: symbol): unknown;
   initializeDeliveryAddressDetails(schema: FormSchema, owner: symbol): unknown;
   releaseContactDetails(owner: symbol): void;
@@ -112,4 +116,16 @@ export interface PaymentEntryOptions {
   readonly fetchImpl?: typeof fetch;
   readonly loadFields?: typeof import('../forms/loader').default;
   readonly loadShipping?: typeof import('../config/shipping-presentation').default;
+}
+export interface CheckoutAddressTarget {
+  readonly canPopulateDefault: boolean;
+  readonly isCurrent: () => boolean;
+}
+
+export interface CheckoutAddressSelectionView {
+  readonly status: 'idle' | 'loading' | 'resolving' | 'ready' | 'error' | 'retired';
+  readonly addresses: readonly import('./account').SavedAddress[];
+  readonly selectedAddressId: string | null;
+  readonly disabled: boolean;
+  readonly message: string;
 }

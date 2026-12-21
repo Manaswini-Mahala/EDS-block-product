@@ -2,6 +2,7 @@
 import { normalizeConfiguration } from './schema.js';
 import { initializeValues, isRecord, visibleFields } from './validation.js';
 import normalizeFieldRuntime from './runtime.js';
+import { PASSWORD_TOGGLE_LABELS } from '../constants/form-constants.js';
 
 /** @typedef {import('../models/forms').FormSchema} FormSchema */
 /** @typedef {import('../models/forms').FormField} FormField */
@@ -12,7 +13,7 @@ import normalizeFieldRuntime from './runtime.js';
 /** @typedef {{field: FormField, wrapper: HTMLElement, controls: Control[],
  * choices: HTMLElement, error: HTMLElement, errorItem: HTMLLIElement,
  * errorLink: HTMLAnchorElement, help: HTMLElement, optionKey: string,
- * events: AbortController}} FieldView */
+ * events: AbortController, toggle: HTMLButtonElement | null}} FieldView */
 
 /** @type {WeakMap<HTMLElement, {schema: FormSchema, content: HTMLElement, api: FieldMount,
  * setChange: (callback: MountOptions['onChange']) => void}>} */
@@ -30,6 +31,10 @@ export function mountFields(root, source, options) {
     return previous.api;
   }
   const schema = normalizeConfiguration(source, options.optionProviders);
+  const toggleLabels = options.passwordToggleLabels ?? PASSWORD_TOGGLE_LABELS;
+  if (!toggleLabels.show?.trim() || !toggleLabels.hide?.trim()) {
+    throw new TypeError('Password visibility labels are required.');
+  }
   let values = initializeValues(schema, options.values);
   let errors = readErrors(options.errors ?? {}, schema);
   let runtime = normalizeFieldRuntime(schema, options.runtime);
@@ -82,9 +87,10 @@ export function mountFields(root, source, options) {
 
   /** @param {FieldView} view @param {Control} control */
   function listen(view, control) {
-    const eventName = ['text', 'email', 'tel'].includes(view.field.type) ? 'input' : 'change';
+    const eventName = ['text', 'email', 'tel', 'password'].includes(view.field.type) ? 'input' : 'change';
     control.addEventListener(eventName, () => {
-      if (destroyed || !root.isConnected || control.disabled) return;
+      if (destroyed || !root.isConnected || control.disabled
+        || (isInput(control) && control.readOnly)) return;
       if (view.field.type === 'radio'
         && isInput(control) && !control.checked) return;
       const value = view.field.type === 'checkbox'
@@ -171,6 +177,7 @@ export function mountFields(root, source, options) {
       help,
       optionKey: '',
       events: new AbortController(),
+      toggle: /** @type {HTMLButtonElement | null} */ (null),
     };
     views.set(field.id, view);
     errorLink.addEventListener('click', (event) => {
@@ -200,6 +207,24 @@ export function mountFields(root, source, options) {
         wrapper.append(choices, help, error);
       } else {
         choices.append(control);
+        if (field.type === 'password') {
+          choices.classList.add('generic-form-password');
+          const toggle = element('button', 'generic-form-password-toggle', `${toggleLabels.show} ${field.label}`);
+          toggle.type = 'button';
+          toggle.setAttribute('aria-controls', control.id);
+          toggle.addEventListener('click', () => {
+            if (control.disabled || destroyed || !isInput(control)) return;
+            const { selectionStart, selectionEnd } = control;
+            control.type = control.type === 'password' ? 'text' : 'password';
+            toggle.textContent = `${control.type === 'password' ? toggleLabels.show : toggleLabels.hide} ${field.label}`;
+            toggle.dataset.visible = String(control.type === 'text');
+            if (selectionStart !== null && selectionEnd !== null) {
+              control.setSelectionRange(selectionStart, selectionEnd);
+            }
+          }, { signal: lifetime.signal });
+          view.toggle = toggle;
+          choices.append(toggle);
+        }
         wrapper.append(label, choices, help, error);
       }
     } else {
@@ -233,6 +258,15 @@ export function mountFields(root, source, options) {
       if (message) messages.push(view.errorLink.textContent);
       view.controls.forEach((control) => {
         control.disabled = !active || runtime[id]?.disabled === true;
+        if (isInput(control)) control.readOnly = runtime[id]?.readOnly === true;
+        if (view.toggle) view.toggle.disabled = control.disabled;
+        if (isInput(control) && view.field.type === 'password' && values[id] === '') {
+          control.type = 'password';
+          if (view.toggle) {
+            view.toggle.textContent = `${toggleLabels.show} ${view.field.label}`;
+            view.toggle.dataset.visible = 'false';
+          }
+        }
         control.setAttribute('aria-invalid', String(!!message));
         const describedBy = [view.help.hidden ? '' : view.help.id, message ? view.error.id : '']
           .filter(Boolean).join(' ');
@@ -280,7 +314,11 @@ export function mountFields(root, source, options) {
       if (destroyed) return;
       destroyed = true;
       lifetime.abort();
-      views.forEach((view) => view.events.abort());
+      views.forEach((view) => {
+        view.events.abort();
+        if (view.field.type === 'password') view.controls.forEach((control) => { control.value = ''; });
+      });
+      values = initializeValues(currentSchema);
       views.clear();
       content.remove();
       if (mounts.get(root)?.api === api) mounts.delete(root);

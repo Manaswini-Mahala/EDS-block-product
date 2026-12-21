@@ -11,6 +11,8 @@ import {
   PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
 } from '../../scripts/constants/product-constants.js';
 import { isProductSource } from '../../scripts/config/product-sources.js';
+import subscribeCommerceView from '../../scripts/controllers/commerce-subscriptions.js';
+import { APPLICATION_EVENTS } from '../../scripts/events/application-events.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -223,12 +225,14 @@ export default function decorate(block) {
       block.dataset.shippingStatus = 'ready';
       pricing = getDiscoveryPricing(doc);
       offPricing = pricing.subscribe(renderPricing);
-      offState = store.subscribe((snapshot) => {
+      offState = subscribeCommerceView((snapshot) => {
         if (!current(revision)) return;
-        const initialized = snapshot.status === 'ready'
-          ? store.initializeCheckoutPreferences() : snapshot;
-        renderState(initialized);
-      });
+        if (snapshot.status === 'ready' && snapshot.checkout.persistence.readStatus === 'idle') {
+          store.initializeCheckoutPreferences();
+          return;
+        }
+        renderState(snapshot);
+      }, ['status', 'checkout'], [APPLICATION_EVENTS.SHIPPING_CHANGED]);
       initialize();
     } catch {
       if (!current(revision)) return;

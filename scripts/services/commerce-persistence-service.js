@@ -114,10 +114,12 @@ function validate(value, source, expectedVersion = 3) {
 /**
  * @param {object} [options]
  * @param {() => CommerceStorage | null | undefined} [options.getStorage]
+ * @param {(source: CommerceSource) => boolean} [options.canWrite]
  * @returns {import('../models/services').CommercePersistenceServiceContract}
  */
 export default function createCommercePersistenceService({
   getStorage = () => window.localStorage,
+  canWrite = () => true,
 } = {}) {
   /** @param {CommerceSource} source @returns {import('../models/services').CommerceReadResult} */
   function read(source) {
@@ -163,6 +165,7 @@ export default function createCommercePersistenceService({
    */
   function write(source, value) {
     if (!isSource(source)) return Object.freeze({ status: 'invalid-data' });
+    if (!canWrite(source)) return Object.freeze({ status: 'coordination-unavailable' });
     let serialized;
     try {
       const data = validate(value, source);

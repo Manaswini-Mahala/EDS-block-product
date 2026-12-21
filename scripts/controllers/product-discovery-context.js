@@ -1,17 +1,30 @@
 import * as store from '../state/app-state.js';
-import createProductPricingService from '../services/product-pricing-service.js';
+import { getDiscoveryPricing } from '../services/product-pricing-service.js';
 import createProductDetailContext from './product-detail-context.js';
 import readProductSource from '../config/product-source.js';
-import createProductCurrencyLoader, { parseHomepageCurrency } from '../config/product-currency.js';
 import { cartSourceForPath } from '../utils/product-navigation.js';
 
 const sections = new WeakMap();
-const documentPricing = new WeakMap();
 const detailContexts = new WeakMap();
 const commerceLifecycles = new WeakMap();
 const registrations = new Set();
 const blocks = new WeakMap();
 let observer;
+let scopeSequence = 0;
+
+function reportCallbackFailure() {
+  try { console.error('Discovery Context callback failed.'); } catch {
+    // Diagnostics must not interrupt notifications or cleanup.
+  }
+}
+
+function notifyCallback(options, name, ...args) {
+  try {
+    Promise.resolve(options[name]?.(...args)).catch(reportCallbackFailure);
+  } catch {
+    reportCallbackFailure();
+  }
+}
 
 export function registerCommerceLifecycle(doc) {
   if (!commerceLifecycles.has(doc)) {
@@ -23,7 +36,9 @@ export function registerCommerceLifecycle(doc) {
       const selection = store.getProductSourceSelection();
       if (expected && (metadata.count !== 1 || metadata.value !== expected
         || !selection?.explicit || selection.source !== expected)) return;
-      if (event.type === 'pageshow') store.resumeCommerce();
+      if (event.type === 'pageshow' && store.getState().commerce.mode === 'guest') {
+        store.resumeCommerce();
+      }
       if (expected) store.refreshProducts().catch(() => {});
     };
     doc.addEventListener('visibilitychange', resume);
@@ -53,21 +68,7 @@ export function createPriceFormatter(currency = '') {
   }
 }
 
-export function getDiscoveryPricing(section = document) {
-  const doc = section.ownerDocument || section;
-  if (!documentPricing.has(doc)) {
-    documentPricing.set(doc, createProductPricingService({
-      store,
-      lifecycle: doc,
-      loadCurrency: createProductCurrencyLoader({
-        origin: () => doc.location.origin,
-        fetchImpl: (...args) => doc.defaultView.fetch(...args),
-        parse: (html) => parseHomepageCurrency(html, doc),
-      }),
-    }));
-  }
-  return documentPricing.get(doc);
-}
+export { getDiscoveryPricing };
 
 function contextFor(section, group) {
   if (!sections.has(section)) sections.set(section, new Map());
@@ -139,6 +140,9 @@ function updateLayout(context, snapshot) {
 }
 
 function notify(context) {
+  scopeSequence += 1;
+  const scopeId = `discovery-${scopeSequence}`;
+  context.scopeId = scopeId;
   const entries = [...context.entries];
   const listings = entries.filter((entry) => entry.options.role === 'listing');
   const filters = entries.filter((entry) => entry.options.role === 'filter');
@@ -146,6 +150,7 @@ function notify(context) {
   const ambiguous = listings.length > 1 || filters.length > 1;
   const paired = listings.length === 1 && filters.length === 1;
   const snapshot = {
+    scopeId,
     pricing: context.pricing,
     listingFormatter: listings.length === 1 ? listings[0].options.formatter : null,
     listingWarning: listings.length > 1
@@ -160,7 +165,11 @@ function notify(context) {
       ? 'Use one Filter and one Product Listing per Discovery group in this section.' : '',
   };
   updateLayout(context, snapshot);
-  entries.forEach((entry) => entry.options.onContext?.(snapshot));
+  entries.forEach((entry) => {
+    if (context.scopeId === scopeId && context.entries.has(entry)) {
+      notifyCallback(entry.options, 'onContext', snapshot);
+    }
+  });
 }
 
 function detach(entry) {
@@ -200,11 +209,14 @@ export function registerDiscovery(block, options) {
   entry.dispose = () => {
     if (!registrations.delete(entry)) return;
     if (blocks.get(block) === entry) blocks.delete(block);
-    detach(entry);
-    options.onDisconnect?.();
-    if (!registrations.size) {
-      observer?.disconnect();
-      observer = null;
+    try {
+      detach(entry);
+    } finally {
+      notifyCallback(options, 'onDisconnect');
+      if (!registrations.size) {
+        observer?.disconnect();
+        observer = null;
+      }
     }
   };
   blocks.set(block, entry);

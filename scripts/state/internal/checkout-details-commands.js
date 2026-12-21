@@ -1,5 +1,6 @@
 import { draftFieldTypes, draftLifetimeMs } from '../../config/checkout.js';
 import createCheckoutDraftService from '../../services/checkout-draft-service.js';
+import { productSources, isProductSource } from '../../config/product-sources.js';
 import { initializeValues, isRecord } from '../../forms/validation.js';
 import { formSchemaKey } from '../../forms/schema.js';
 import {
@@ -47,6 +48,17 @@ export default function createCheckoutDetailsCommands({
   let draftSuppressed = false;
   let lastDraft = '';
   let draftClearPending = false;
+  let ownerCustomerId = '';
+  let accessManaged = false;
+  let accessSuspended = false;
+  let deliveryRevision = 0;
+  let contactRevision = 0;
+  /** @type {Set<string>} */
+  const editedContactFields = new Set();
+  /** @type {WeakSet<import('../../models/checkout').CheckoutContactTarget>} */
+  const contactTargets = new WeakSet();
+  /** @type {WeakSet<import('../../models/checkout').CheckoutAddressTarget>} */
+  const deliveryTargets = new WeakSet();
   /** @type {Set<DetailBranch>} */
   const restoredBranches = new Set();
   /** @type {Set<DetailBranch | 'billingSameAsDelivery'>} */
@@ -124,13 +136,14 @@ export default function createCheckoutDetailsCommands({
 
   /** @param {string | null} [associatedOrderId] */
   function saveCustomerDraft(associatedOrderId) {
-    if (!draftSource || draftSuppressed) return;
+    if (!draftSource || draftSuppressed || !ownerCustomerId || accessSuspended) return;
     expireDraft();
     if (associatedOrderId !== undefined && draftCreatedAt === null) return;
     const orderId = associatedOrderId === undefined ? draftOrderId : associatedOrderId;
     if (draftCreatedAt === null) draftCreatedAt = Date.now();
     const value = {
-      version: /** @type {const} */ (3),
+      version: /** @type {const} */ (4),
+      ownerCustomerId,
       source: draftSource,
       checkoutId: orderId,
       createdAt: draftCreatedAt,
@@ -152,12 +165,25 @@ export default function createCheckoutDetailsCommands({
     draftDiagnostic({ writeStatus: result.status, expiresAt: value.expiresAt });
   }
 
-  function initializeCheckoutDraft() {
+  /** @param {string} [customerId] */
+  function initializeCheckoutDraft(customerId) {
+    if (customerId !== undefined) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(customerId)) {
+        throw new TypeError('Verified Checkout customer required.');
+      }
+      if (ownerCustomerId && ownerCustomerId !== customerId) {
+        throw new TypeError('Clear Checkout details before changing customer.');
+      }
+      ownerCustomerId = customerId;
+      accessManaged = true;
+      accessSuspended = false;
+    }
+    if (!ownerCustomerId || accessSuspended) return getState();
     if (draftSource) { expireDraft(); return getState(); }
     const selection = resolveSourceSelection();
     if (!selection.explicit) throw new Error('Explicit source required for Checkout recovery.');
     draftSource = selection.source;
-    const result = draftPersistence.read(draftSource);
+    const result = draftPersistence.read(draftSource, ownerCustomerId);
     pendingDraft = result.data;
     legacyContactName = typeof pendingDraft?.contact?.values.fullName === 'string'
       ? pendingDraft.contact.values.fullName : '';
@@ -198,7 +224,8 @@ export default function createCheckoutDetailsCommands({
   /** @param {string} orderId */
   function associateOrderDraft(orderId) {
     if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(orderId)) return false;
-    if (!draftSource || draftCreatedAt === null) return false;
+    if (accessSuspended || !ownerCustomerId || !draftSource
+      || draftCreatedAt === null) return false;
     expireDraft();
     if (draftCreatedAt === null) return false;
     if (draftOrderId === orderId) return true;
@@ -208,7 +235,8 @@ export default function createCheckoutDetailsCommands({
 
   /** @param {string} orderId */
   function getConfirmedDeliveryDetails(orderId) {
-    if (!draftSource || draftOrderId !== orderId || draftCreatedAt === null) return null;
+    if (accessSuspended || !ownerCustomerId || !draftSource
+      || draftOrderId !== orderId || draftCreatedAt === null) return null;
     expireDraft();
     if (draftCreatedAt === null) return null;
     const branch = addressConfigurations.delivery.schema
@@ -219,7 +247,8 @@ export default function createCheckoutDetailsCommands({
 
   /** @param {string} orderId */
   function getConfirmedContactDetails(orderId) {
-    if (!draftSource || draftOrderId !== orderId || draftCreatedAt === null) return null;
+    if (accessSuspended || !ownerCustomerId || !draftSource
+      || draftOrderId !== orderId || draftCreatedAt === null) return null;
     expireDraft();
     if (draftCreatedAt === null) return null;
     const branch = contactSchema ? draftBranch('contact', contactSchema) : pendingDraft?.contact;
@@ -228,11 +257,18 @@ export default function createCheckoutDetailsCommands({
   }
 
   function getLegacyContactName() {
-    return legacyContactName;
+    return accessSuspended ? '' : legacyContactName;
+  }
+
+  function requireAccess() {
+    if (accessManaged && accessSuspended && !draftSuppressed) {
+      throw new Error('Checkout session verification required.');
+    }
   }
 
   /** @param {FormSchema} source @param {symbol} owner */
   function initializeContactDetails(source, owner) {
+    requireAccess();
     if (typeof owner !== 'symbol') throw new TypeError('A Contact instance token is required.');
     if (!resolveSourceSelection().explicit) {
       throw new TypeError('Contact requires an explicit catalogue source.');
@@ -274,6 +310,7 @@ export default function createCheckoutDetailsCommands({
 
   /** @param {FormValues} patch */
   function setContactDetails(patch) {
+    requireAccess();
     if (!contactSchema) throw new Error('Initialize Contact configuration first.');
     if (!isRecord(patch)) throw new TypeError('Contact updates must be a value record.');
     if (Reflect.ownKeys(patch).some((id) => typeof id !== 'string'
@@ -282,6 +319,7 @@ export default function createCheckoutDetailsCommands({
     }
     const previous = getState().checkoutDetails.contact;
     const values = initializeValues(contactSchema, { ...previous, ...patch });
+    if (!draftSuppressed) Object.keys(patch).forEach((id) => editedContactFields.add(id));
     if (Object.keys(values).every((id) => values[id] === previous[id])) return getState();
     if (!draftSuppressed) draftOrderId = null;
     publish({
@@ -297,8 +335,54 @@ export default function createCheckoutDetailsCommands({
     return setContactDetails(initializeValues(contactSchema));
   }
 
+  /** @returns {import('../../models/checkout').CheckoutContactTarget} */
+  function captureContactTarget() {
+    const schema = contactSchema;
+    const customer = ownerCustomerId;
+    const source = draftSource;
+    const revision = contactRevision;
+    const target = Object.freeze({
+      isCurrent: () => !!customer && !!source && !!schema && !accessSuspended
+        && ownerCustomerId === customer && draftSource === source && contactSchema === schema
+        && contactRevision === revision && contactOwners.size > 0,
+    });
+    contactTargets.add(target);
+    return target;
+  }
+
+  /** @param {FormValues} patch
+   * @param {import('../../models/checkout').CheckoutContactTarget} target
+   * @returns {'applied' | 'preserved' | 'retired'} */
+  function populateContactDetails(patch, target) {
+    if (!contactTargets.has(target)) throw new TypeError('Capture a Contact target first.');
+    if (!target.isCurrent()) return 'retired';
+    requireAccess();
+    if (!contactSchema || !isRecord(patch)
+      || Object.keys(patch).some((id) => !contactSchema?.fields.some((field) => field.id === id))) {
+      throw new TypeError('Invalid Contact prefill.');
+    }
+    if (!restoredBranches.has('contact')
+      || ['storage-error', 'storage-unavailable', 'invalid-data'].includes(
+        getState().checkoutDraft.readStatus,
+      )) return 'preserved';
+    const previous = getState().checkoutDetails.contact;
+    const available = (/** @type {string} */ id) => !editedContactFields.has(id)
+      && !Object.hasOwn(pendingDraft?.contact?.values ?? {}, id) && !previous[id];
+    const phoneAvailable = ['dialCountry', 'mobile'].every(available);
+    const candidate = Object.fromEntries(Object.entries(patch).filter(([id, value]) => value
+      && available(id) && (!['dialCountry', 'mobile'].includes(id) || phoneAvailable)));
+    const { errors } = validateContactDetails({ ...previous, ...candidate }, contactSchema);
+    const valid = Object.fromEntries(Object.entries(candidate).filter(([id]) => !errors[id]
+      && (!['dialCountry', 'mobile'].includes(id) || (!errors.dialCountry && !errors.mobile))));
+    if (!Object.keys(valid).length) return 'preserved';
+    const values = initializeValues(contactSchema, { ...previous, ...valid });
+    publish({ checkoutDetails: Object.freeze({ ...getState().checkoutDetails, contact: values }) });
+    return 'applied';
+  }
+
   /** @param {FormSchema} source @param {symbol} owner @param {string} [type] */
   function initializeDeliveryAddressDetails(source, owner, type = 'delivery') {
+    requireAccess();
     const configuration = addressConfiguration(type);
     const { branch, owners, schema: previousSchema } = configuration;
     if (typeof owner !== 'symbol') throw new TypeError('An Address instance token is required.');
@@ -342,10 +426,15 @@ export default function createCheckoutDetailsCommands({
 
   /** @param {FormValues} patch @param {string} [type] */
   function setDeliveryAddressDetails(patch, type = 'delivery') {
+    requireAccess();
     const { branch, schema } = addressConfiguration(type);
     if (!schema) throw new Error('Initialize Address configuration first.');
     const previous = getState().checkoutDetails[branch];
     const values = applyAddressPatch(schema, previous, patch, !draftSuppressed);
+    if (!draftSuppressed) {
+      editedBranches.add(branch);
+      if (type === 'delivery') deliveryRevision += 1;
+    }
     if (Object.keys(values).every((id) => values[id] === previous[id])) return getState();
     if (!draftSuppressed) draftOrderId = null;
     publish({
@@ -353,6 +442,63 @@ export default function createCheckoutDetailsCommands({
     });
     if (!draftSuppressed) { editedBranches.add(branch); saveCustomerDraft(); }
     return getState();
+  }
+
+  /** @returns {import('../../models/checkout').CheckoutAddressTarget} */
+  function captureDeliveryAddressTarget() {
+    const { schema } = addressConfigurations.delivery;
+    const revision = deliveryRevision;
+    const customer = ownerCustomerId;
+    const source = draftSource;
+    const isCurrent = () => !!customer && !!source && !accessSuspended
+      && ownerCustomerId === customer && draftSource === source && deliveryRevision === revision
+      && addressConfigurations.delivery.schema === schema
+      && addressConfigurations.delivery.owners.size > 0;
+    const canPopulateDefault = isCurrent() && restoredBranches.has('deliveryAddress')
+      && !pendingDraft?.deliveryAddress && !editedBranches.has('deliveryAddress')
+      && ['addressLine1', 'addressLine2', 'country', 'state', 'city', 'postalCode'].every(
+        (id) => !getState().checkoutDetails.deliveryAddress[id],
+      ) && !['storage-error', 'storage-unavailable', 'invalid-data'].includes(
+      getState().checkoutDraft.readStatus,
+    );
+    const target = Object.freeze({ canPopulateDefault, isCurrent });
+    deliveryTargets.add(target);
+    return target;
+  }
+
+  /** @param {FormValues} replacement
+   * @param {import('../../models/checkout').CheckoutAddressTarget} target
+   * @param {boolean} [defaultOnly] @returns {'applied' | 'preserved' | 'retired'} */
+  function replaceDeliveryAddressDetails(replacement, target, defaultOnly = false) {
+    requireAccess();
+    if (!deliveryTargets.has(target)) throw new TypeError('Capture an Address target first.');
+    if (!target.isCurrent()) return 'retired';
+    if (defaultOnly && !target.canPopulateDefault) return 'preserved';
+    const { schema } = addressConfigurations.delivery;
+    if (!schema || !isRecord(replacement)) throw new TypeError('Invalid Address replacement.');
+    if (Reflect.ownKeys(replacement).some((id) => typeof id !== 'string'
+      || !schema.fields.some((field) => field.id === id))
+      || ['addressLine1', 'country', 'state', 'city', 'postalCode'].some(
+        (id) => !Object.hasOwn(replacement, id),
+      )) {
+      throw new TypeError('Address replacement requires the complete delivery fields.');
+    }
+    const previous = getState().checkoutDetails.deliveryAddress;
+    const values = initializeValues(schema, { ...previous, ...replacement });
+    assertAddressGeography(values);
+    const result = validateAddressDetails(values, schema);
+    if (Object.keys(result.errors).some((id) => Object.hasOwn(replacement, id))) {
+      throw new TypeError('Address replacement contains invalid delivery fields.');
+    }
+    deliveryRevision += 1;
+    editedBranches.add('deliveryAddress');
+    if (Object.keys(values).every((id) => values[id] === previous[id])) return 'applied';
+    draftOrderId = null;
+    publish({
+      checkoutDetails: Object.freeze({ ...getState().checkoutDetails, deliveryAddress: values }),
+    });
+    saveCustomerDraft();
+    return 'applied';
   }
 
   /** @param {string} [type] */
@@ -363,6 +509,7 @@ export default function createCheckoutDetailsCommands({
 
   /** @param {boolean} value */
   function setBillingSameAsDelivery(value) {
+    requireAccess();
     if (typeof value !== 'boolean') throw new TypeError('Billing preference must be boolean.');
     if (value === getState().checkoutDetails.billingSameAsDelivery) return getState();
     if (!draftSuppressed) draftOrderId = null;
@@ -419,6 +566,8 @@ export default function createCheckoutDetailsCommands({
   function clearCheckoutDetails() {
     if (!draftSource) return getState();
     draftOrderId = null;
+    deliveryRevision += 1;
+    contactRevision += 1;
     draftSuppressed = true;
     try {
       resetContactDetails(); resetDeliveryAddressDetails(); resetDeliveryAddressDetails('billing');
@@ -431,13 +580,57 @@ export default function createCheckoutDetailsCommands({
     draftOrderId = null;
     lastDraft = '';
     editedBranches.clear();
+    editedContactFields.clear();
     const result = draftPersistence.clear(draftSource);
     draftClearPending = result.status !== 'success';
     return draftDiagnostic({ readStatus: 'empty', writeStatus: result.status, expiresAt: null });
   }
 
+  function suspendCheckoutDraft() {
+    deliveryRevision += 1;
+    contactRevision += 1;
+    accessManaged = true;
+    accessSuspended = true;
+  }
+
+  function clearCustomerCheckoutData() {
+    deliveryRevision += 1;
+    contactRevision += 1;
+    editedContactFields.clear();
+    clearTimeout(draftTimer);
+    pendingDraft = null;
+    draftCreatedAt = null;
+    draftOrderId = null;
+    draftSource = null;
+    legacyContactName = '';
+    lastDraft = '';
+    ownerCustomerId = '';
+    accessManaged = true;
+    accessSuspended = true;
+    restoredBranches.clear();
+    editedBranches.clear();
+    let status = 'success';
+    Object.keys(productSources).forEach((source) => {
+      if (!isProductSource(source)) return;
+      const result = draftPersistence.clear(source);
+      if (result.status !== 'success') status = result.status;
+    });
+    draftClearPending = false;
+    return publish({
+      checkoutDetails: Object.freeze({
+        contact: Object.freeze({}),
+        deliveryAddress: Object.freeze({}),
+        billingAddress: Object.freeze({}),
+        billingSameAsDelivery: true,
+      }),
+      checkoutDraft: Object.freeze({ readStatus: 'empty', writeStatus: status, expiresAt: null }),
+    });
+  }
+
   return {
     initializeCheckoutDraft,
+    suspendCheckoutDraft,
+    clearCustomerCheckoutData,
     retryCheckoutDraft,
     associateOrderDraft,
     getConfirmedDeliveryDetails,
@@ -447,11 +640,15 @@ export default function createCheckoutDetailsCommands({
     releaseContactDetails,
     getContactSchema,
     setContactDetails,
+    captureContactTarget,
+    populateContactDetails,
     resetContactDetails,
     initializeDeliveryAddressDetails,
     releaseDeliveryAddressDetails,
     getDeliveryAddressSchema,
     setDeliveryAddressDetails,
+    captureDeliveryAddressTarget,
+    replaceDeliveryAddressDetails,
     resetDeliveryAddressDetails,
     setBillingSameAsDelivery,
     clearCheckoutDetails,

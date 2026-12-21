@@ -83,6 +83,48 @@ async function fixture(options = {}) {
 }
 
 const tests = [
+  ['Event Bus: reverse decoration routes mobile requests by scope and restores focus', async (use) => {
+    const result = await use({ noListing: true });
+    const filter = await result.mountFilter();
+    const isolated = await result.mountFilter({ 'Discovery group': 'isolated' });
+    const listing = result.mount();
+    const doc = listing.ownerDocument;
+    result.store.setComparisonSelected(one, true);
+    result.store.setComparisonSelected(two, true);
+    await result.waitForPrices();
+    await resize(result.frame, 375);
+    const filterTrigger = listing.querySelector('.product-listing-filter-action');
+    assert(!filterTrigger.disabled);
+    filterTrigger.focus();
+    filterTrigger.click();
+    assert(filter.querySelector('.advanced-search-filter-dialog').open);
+    assert(!isolated.querySelector('.advanced-search-filter-dialog').open);
+    filter.querySelector('.advanced-search-filter-close').click();
+    await tick();
+    assert(doc.activeElement === filterTrigger);
+    const comparisonTrigger = listing.querySelector('.product-listing-comparison-action');
+    assert(!comparisonTrigger.hidden);
+    comparisonTrigger.focus();
+    comparisonTrigger.click();
+    const dialog = result.comparison.querySelector('.product-comparison-dialog');
+    assert(dialog.open);
+    assert(dialog.contains(doc.activeElement));
+    result.comparison.querySelector('.product-comparison-close').click();
+    await tick();
+    assert(!dialog.open);
+    assert(doc.activeElement === comparisonTrigger);
+    const parent = result.comparison.parentElement;
+    result.comparison.remove();
+    await tick();
+    assert(comparisonTrigger.hidden);
+    parent.append(result.comparison);
+    await result.redecorateComparison(result.comparison);
+    await result.redecorateComparison(result.comparison);
+    equal(result.comparison.querySelectorAll('.product-comparison-dialog').length, 1);
+    comparisonTrigger.click();
+    assert(dialog.open);
+    result.comparison.querySelector('.product-comparison-close').click();
+  }],
   ['heading typography and spacing match discovery components at all widths', async (use) => {
     const result = await use();
     const { comparison, frame } = result;
@@ -106,14 +148,19 @@ const tests = [
       await resize(frame, width);
       siblingHeadings.forEach((title) => equal(typography(heading), typography(title)));
       const style = frame.contentWindow.getComputedStyle(comparison);
-      equal(style.paddingTop, style.getPropertyValue('--product-space-l').trim());
+      equal(style.paddingTop, width < 1065 ? '0px' : style.getPropertyValue('--product-space-l').trim());
       const description = comparison.querySelector('.product-comparison-status');
       const descriptionStyle = frame.contentWindow.getComputedStyle(description);
       equal(descriptionStyle.marginTop, style.getPropertyValue('--product-space-xs').trim());
       equal(descriptionStyle.marginBottom, style.getPropertyValue('--product-space-m').trim());
+      equal(comparison.querySelector('.product-comparison-panel').hidden, width < 1065);
+      result.store.setComparisonSelected(one, true);
+      if (width < 1065) {
+        comparison.querySelector('.product-comparison-expand').click();
+        assert(comparison.querySelector('dialog').open);
+      }
       assert(heading.getBoundingClientRect().height > 0);
       assert(description.getBoundingClientRect().top >= heading.getBoundingClientRect().bottom);
-      result.store.setComparisonSelected(one, true);
       const table = comparison.querySelector('table');
       assert(table.getBoundingClientRect().top >= description.getBoundingClientRect().bottom);
       equal(table.querySelector('.product-comparison-name').tagName, 'H3');
@@ -132,7 +179,7 @@ const tests = [
     equal(style.borderTopWidth, '1px');
     equal(style.borderRadius, '6px');
     equal(style.fontSize, '14px');
-    equal(style.fontWeight, '600');
+    equal(style.fontWeight, '500');
     equal(style.color, 'rgb(133, 0, 223)');
     assert(button.getBoundingClientRect().height >= 44);
     button.click();
@@ -156,9 +203,14 @@ const tests = [
     await [320, 375, 768, 900, 1024, 1280].reduce(async (previous, width) => {
       await previous;
       await resize(frame, width);
+      if (width === 320) {
+        comparison.querySelector('.product-comparison-expand').click();
+        assert(comparison.querySelector('dialog').open);
+        remove.focus();
+      }
       assert(comparison.querySelector('table') === table);
       assert(comparison.querySelector(`[data-remove-id="${two}"]`) === remove);
-      assert(doc.activeElement === remove);
+      assert(doc.activeElement === (width < 1065 ? remove : region));
       equal(comparison.querySelectorAll('article, dl').length, 0);
       equal(table.querySelectorAll('thead th').length, 3);
       equal(new Set(headers.map((cell) => cell.getBoundingClientRect().top)).size, 1);
@@ -297,7 +349,7 @@ const tests = [
     result.comparison.replaceChildren();
     await result.redecorateComparison(result.comparison);
     equal(ids(result.comparison), [one]);
-    const remove = result.comparison.querySelector('button');
+    const remove = result.comparison.querySelector('[data-remove-id]');
     remove.focus();
     remove.click();
     assert(doc.activeElement === result.comparison.querySelector('.product-comparison-status'));
@@ -369,10 +421,12 @@ const tests = [
     const result = await use();
     result.store.setComparisonSelected(one, true);
     result.store.setComparisonSelected(two, true);
-    const remove = result.comparison.querySelector('button');
+    const remove = result.comparison.querySelector('[data-remove-id]');
     remove.focus();
+    assert(result.comparison.ownerDocument.activeElement === remove);
     result.store.applyFilters({ searchQuery: 'no matches', maxPrice: 0 });
     result.store.setSort('name-desc');
+    await Promise.resolve();
     equal(ids(result.comparison), [one, two]);
     assert(result.comparison.ownerDocument.activeElement === remove);
     equal(result.control.calls, 1);
@@ -595,7 +649,9 @@ const tests = [
 async function runTests() {
   const summary = { passed: 0, failed: 0, failures: [] };
   const list = document.getElementById('test-results');
-  await tests.reduce(async (previous, [name, run]) => {
+  const only = new URLSearchParams(window.location.search).get('only');
+  const selected = only ? tests.filter(([name]) => name.includes(only)) : tests;
+  await selected.reduce(async (previous, [name, run]) => {
     await previous;
     const frames = [];
     const controls = [];

@@ -1,0 +1,211 @@
+.account-navigation .account-navigation-card {
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  padding: var(--ds-space-4);
+  background: var(--ds-color-surface);
+  color: var(--ds-color-commerce-text);
+  font-size: var(--ds-font-size-product);
+}
+
+.account-navigation h2 {
+  margin: 0 0 var(--ds-space-6);
+  font-size: var(--ds-font-size-heading-s);
+}
+
+.account-navigation .account-navigation-identity {
+  display: flex;
+  gap: var(--ds-space-3);
+  align-items: center;
+  margin-bottom: var(--ds-space-6);
+}
+
+.account-navigation .account-navigation-identity > div {
+  min-width: 0;
+}
+
+.account-navigation .account-navigation-email {
+  display: block;
+  font-size: var(--ds-font-size-caption);
+  overflow-wrap: anywhere;
+}
+
+.account-navigation strong {
+  overflow-wrap: anywhere;
+}
+
+.account-navigation .account-navigation-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 48px;
+  height: 48px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-color-surface-soft);
+  color: var(--ds-color-action-primary);
+  font-weight: var(--ds-font-weight-bold);
+}
+
+.account-navigation .account-navigation-links {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.account-navigation .account-navigation-links a {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-height: var(--ds-control-height);
+  padding-inline: var(--ds-space-3);
+  border-radius: var(--ds-radius-control);
+  color: var(--ds-color-commerce-text);
+}
+
+.account-navigation a[aria-current="page"] {
+  background: var(--ds-color-selected);
+  font-weight: var(--ds-font-weight-bold);
+}
+
+.account-navigation .account-navigation-logout {
+  margin-top: var(--ds-space-4);
+  width: 100%;
+  justify-content: flex-start;
+  border-top: 1px solid var(--ds-color-divider);
+  border-radius: 0;
+  gap: var(--ds-space-3);
+  color: var(--ds-color-commerce-text);
+}
+
+.account-navigation .account-navigation-icon {
+  width: var(--ds-icon-size);
+  height: var(--ds-icon-size);
+  flex: 0 0 var(--ds-icon-size);
+  background: currentcolor;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+}
+
+.account-navigation .account-navigation-icon-user {
+  mask-image: url('../../icons/user.svg');
+}
+
+.account-navigation .account-navigation-icon-logout {
+  mask-image: url('../../icons/logout.svg');
+}
+
+.account-navigation .account-navigation-icon-location {
+  mask-image: url('../../icons/location.svg');
+}
+
+.account-navigation .account-navigation-icon-package {
+  mask-image: url('../../icons/package.svg');
+}
+
+.account-navigation .account-navigation-icon-heart {
+  mask-image: url('../../icons/heart.svg');
+}
+
+.account-navigation .account-navigation-icon-arrow-right {
+  mask-image: url('../../icons/arrow-right.svg');
+  transform: rotate(180deg);
+}
+
+.account-navigation :is(.account-navigation-trigger, .account-navigation-greeting, .account-navigation-mobile-label) {
+  display: none;
+}
+
+.account-navigation [hidden] {
+  display: none !important;
+}
+
+@media (width < 900px) {
+  .account-navigation .account-navigation-card {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .account-navigation :is(h2, .account-navigation-name, .account-navigation-email) {
+    display: none;
+  }
+
+  .account-navigation .account-navigation-identity {
+    margin-bottom: var(--ds-space-3);
+  }
+
+  .account-navigation .account-navigation-avatar {
+    flex-basis: 44px;
+    height: 44px;
+  }
+
+  .account-navigation :is(.account-navigation-greeting, .account-navigation-mobile-label) {
+    display: block;
+  }
+
+  .account-navigation .account-navigation-greeting {
+    font-weight: var(--ds-font-weight-bold);
+    overflow-wrap: anywhere;
+  }
+
+  .account-navigation .account-navigation-mobile-label {
+    color: var(--ds-color-muted);
+    font-size: var(--ds-font-size-supporting);
+  }
+
+  .account-navigation .account-navigation-trigger {
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    gap: var(--ds-space-3);
+    width: 100%;
+    min-height: 44px;
+    padding: var(--ds-space-3);
+    border: 1px solid var(--ds-color-divider);
+    border-radius: var(--ds-radius-card);
+    background: var(--ds-color-surface);
+    color: var(--ds-color-commerce-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .account-navigation .account-navigation-trigger-label {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .account-navigation .account-navigation-chevron {
+    mask-image: url('../../icons/chevron-down.svg');
+  }
+
+  .account-navigation [aria-expanded='true'] .account-navigation-chevron {
+    transform: rotate(180deg);
+  }
+
+  .account-navigation .account-navigation-panel {
+    margin-top: var(--ds-space-2);
+    padding: var(--ds-space-3);
+    border: 1px solid var(--ds-color-divider);
+    border-radius: var(--ds-radius-card);
+    background: var(--ds-color-surface);
+  }
+
+  .account-navigation .account-navigation-links a {
+    color: var(--ds-color-commerce-text);
+    overflow-wrap: anywhere;
+  }
+
+  .account-navigation .account-navigation-links .account-navigation-icon {
+    color: var(--ds-color-action-primary);
+  }
+
+  .account-navigation .account-navigation-logout {
+    padding-top: var(--ds-space-3);
+  }
+
+  .account-navigation :is(button, a):focus-visible {
+    outline: var(--ds-focus-ring);
+    outline-offset: var(--ds-focus-offset);
+  }
+}

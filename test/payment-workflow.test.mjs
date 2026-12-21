@@ -1,366 +1,184 @@
-/* eslint-env node */
+/* eslint-env node, es2021 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import createWorkflow from '../scripts/checkout/payment-workflow.js';
 import createRecovery from '../scripts/services/payment-recovery-service.js';
+import { customerId, submissionId, purchasedLines, recoveryKey, recoveryRaw, customerResult } from './customer-payment-fixtures.mjs';
 
-const id = '11111111-1111-4111-8111-111111111111';
-const nextId = '22222222-2222-4222-8222-222222222222';
-const key = 'product-discovery.payment-submission.v1.local';
+const nextId = '33333333-3333-4333-8333-333333333333';
 const payment = { method: 'card', outcome: 'success' };
-const order = { orderId: 'completed-order', source: 'local', lines: [{ productId: 'P001', quantity: 1 }] };
-const result = (submissionId = id, status = 'successful') => ({
-  submissionId, status, orderId: status === 'successful' ? order.orderId : null,
-  ...(status === 'successful' ? { order } : {}),
-});
 const owner = (overrides = {}) => ({ isCurrent: () => true, authorizeSubmission: () => true, ...overrides });
 const error = (code, uncertain = false) => Object.assign(new Error(code), { code, uncertain });
-
-function fixture({
-  check, submit, reconcile = () => true, changed = () => {},
-  storageDenied = false, createSubmissionId = () => nextId,
-} = {}) {
+const result = (id = submissionId, status = 'successful') => ({ ...customerResult(status), submissionId: id });
+function fixture({ check, discover = async () => null, submit, reconcile = () => true, changed = () => {},
+  storageDenied = false } = {}) {
   const values = new Map();
-  let removeDenied = false;
-  const recovery = createRecovery({ source: 'local', getStorage: () => {
-    if (storageDenied) throw new Error('Storage denied');
-    return {
-      getItem: (name) => values.get(name) ?? null,
-      setItem: (name, value) => values.set(name, value),
-      removeItem: (name) => {
-        if (removeDenied) throw new Error('Denied');
-        values.delete(name);
-      },
-    };
-  } });
-  const calls = { submissions: [], checks: [], reconciliations: [] };
+  let current = true;
+  const recovery = createRecovery({ source: 'local', customerId, isCurrent: () => current,
+    getStorage: () => {
+      if (storageDenied) throw new Error('Storage denied');
+      return { getItem: (key) => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
+    } });
+  const calls = { submissions: [], checks: [], discoveries: 0, reconciliations: [] };
   const workflow = createWorkflow({
-    source: 'local', recovery, createSubmissionId,
-    checkPaymentSubmission: async (value) => {
-      calls.checks.push(value);
-      return check ? check(value) : result(value);
-    },
-    submitPayment: async (choice, value, options) => {
-      calls.submissions.push({ choice, value });
-      return submit ? submit(choice, value, options) : result(value);
+    source: 'local', recovery, createSubmissionId: () => nextId,
+    discoverPaymentSubmission: async () => { calls.discoveries += 1; return discover(); },
+    checkPaymentSubmission: async (id) => { calls.checks.push(id); return check ? check(id) : result(id); },
+    submitPayment: async (choice, id, options) => {
+      options.onPrepared(purchasedLines);
+      if (!options.canSubmit() || !options.onDispatch()) throw error('PAYMENT_SUPERSEDED');
+      calls.submissions.push({ choice, id });
+      return submit ? submit(choice, id, options) : result(id);
     },
     clearPurchasedCartOnce: (...args) => { calls.reconciliations.push(args); return reconcile(...args); },
     onRecoveryChange: changed,
   });
-  return { workflow, recovery, calls, values, denyRemove: (value) => { removeDenied = value; } };
+  return { workflow, recovery, calls, values, retire: () => { current = false; workflow.retire(); } };
 }
 
-test('whole workflow registers ownership before reentrant publication and coalesces compatible callers', async () => {
-  let nested;
-  let setup;
-  setup = fixture({ changed: () => {
-    nested ??= setup.workflow.recoverOrSubmitPayment(payment, owner());
-  } });
-  const request = setup.workflow.recoverOrSubmitPayment(payment, owner());
-  assert.equal((await request).kind, 'successful');
-  assert.equal(nested, request);
-  assert.equal(setup.calls.submissions.length, 1);
+test('explicit new payment discovers unresolved work first and persists original lines before one dispatch', async () => {
+  const f = fixture();
+  const outcome = await f.workflow.recoverOrSubmitPayment(payment, owner());
+  assert.equal(outcome.kind, 'successful');
+  assert.equal(outcome.cart, 'reconciled');
+  assert.equal(outcome.recovery, 'retained');
+  assert.equal(f.calls.discoveries, 1);
+  assert.equal(f.calls.submissions.length, 1);
+  assert.equal(f.values.get(recoveryKey()), recoveryRaw(nextId));
+  assert.deepEqual(f.calls.reconciliations[0][1], purchasedLines);
+  const confirmed = await f.workflow.reconcileCompletedOrder(outcome.order, () => true);
+  assert.equal(confirmed.recovery, 'cleared');
+  assert.equal(f.values.has(recoveryKey()), false);
 });
 
-test('conflicting payment choices cannot inherit authorization or queue another POST', async () => {
+test('compatible reentrant callers coalesce and conflicting payment methods cannot inherit authorization', async () => {
   const gate = Promise.withResolvers();
-  const setup = fixture({ submit: () => gate.promise });
-  const request = setup.workflow.recoverOrSubmitPayment(payment, owner());
-  const rejected = await setup.workflow.recoverOrSubmitPayment({ method: 'cod', outcome: 'success' }, owner({
-    authorizeSubmission: () => assert.fail('Conflicting owner was authorized'),
-  }));
-  assert.deepEqual(rejected, { kind: 'blocked', code: 'PAYMENT_BUSY' });
+  const f = fixture({ submit: () => gate.promise });
+  const first = f.workflow.recoverOrSubmitPayment(payment, owner());
+  const second = f.workflow.recoverOrSubmitPayment(payment, owner());
+  assert.equal(first, second);
+  assert.equal((await f.workflow.recoverOrSubmitPayment({ method: 'cod', outcome: 'success' }, owner())).code, 'PAYMENT_BUSY');
   gate.resolve(result(nextId));
-  await request;
-  assert.equal(setup.calls.submissions.length, 1);
+  await first;
+  assert.equal(f.calls.submissions.length, 1);
 });
 
-test('successful recovery needs neither new-payment authorization nor a second POST', async () => {
-  const setup = fixture();
-  setup.values.set(key, id);
-  const completed = await setup.workflow.recoverOrSubmitPayment(payment, owner({
-    authorizeSubmission: () => assert.fail('Recovery must bypass new-payment input validation'),
-  }));
-  assert.equal(completed.kind, 'successful');
-  assert.equal(completed.origin, 'recovered');
-  assert.equal(completed.cart, 'reconciled');
-  assert.equal(setup.calls.submissions.length, 0);
-  assert.equal(setup.values.has(key), false);
+for (const status of ['processing', 'unknown', 'failed', 'timed_out', 'successful']) {
+  test(`saved ${status} recovery is GET-only and never resubmits in the same action`, async () => {
+    const f = fixture({ check: (id) => result(id, status) });
+    f.values.set(recoveryKey(), recoveryRaw());
+    const outcome = await f.workflow.recoverOrSubmitPayment(payment, owner({
+      authorizeSubmission: () => assert.fail('Recovery does not authorize another POST'),
+    }));
+    assert.equal(outcome.kind, status);
+    assert.equal(f.calls.submissions.length, 0);
+    assert.equal(f.calls.discoveries, 0);
+    assert.equal(f.values.has(recoveryKey()), !['failed', 'timed_out'].includes(status));
+  });
+}
+
+for (const code of ['NOT_FOUND', 'REQUEST_TIMEOUT', 'PAYMENT_UNAVAILABLE', 'INVALID_SESSION']) {
+  test(`recovery ${code} is not evidence of failure and retains the reference`, async () => {
+    const f = fixture({ check: () => { throw error(code); } });
+    f.values.set(recoveryKey(), recoveryRaw());
+    const outcome = await f.workflow.recoverOrSubmitPayment(payment, owner());
+    assert.equal(outcome.kind, 'recovery_failed');
+    assert.equal(outcome.code, code);
+    assert.equal(f.calls.submissions.length, 0);
+    assert.equal(f.values.get(recoveryKey()), recoveryRaw());
+  });
+}
+
+test('lost local references discover only the current owner/source lock without cart-cleanup authority', async () => {
+  const f = fixture({ discover: async () => result(submissionId, 'unknown') });
+  assert.equal((await f.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'unknown');
+  assert.equal(f.calls.submissions.length, 0);
+  assert.equal(f.values.get(recoveryKey()), recoveryRaw(submissionId, null));
+  const confirmed = await f.workflow.reconcileCompletedOrder(result().order, () => true);
+  assert.equal(confirmed.cart, 'pending');
+  assert.equal(f.calls.reconciliations.length, 0);
 });
 
-for (const failure of ['cart', 'throw', 'acknowledgement']) {
-  test(`successful payment remains recoverable after ${failure} cleanup failure`, async () => {
-    let failed = true;
-    const setup = fixture({ reconcile: () => {
-      if (failed && failure === 'throw') throw new Error('Storage unavailable');
-      return !failed || failure === 'acknowledgement';
-    } });
-    setup.values.set(key, id);
-    setup.denyRemove(failure === 'acknowledgement');
-    const first = await setup.workflow.recoverOrSubmitPayment(payment, owner());
-    assert.equal(first.kind, 'successful');
-    assert.equal(first.recovery, 'retained');
-    assert.equal(first.cart, failure === 'acknowledgement' ? 'reconciled' : 'pending');
-    assert.equal(setup.values.get(key), id);
-    failed = false;
-    setup.denyRemove(false);
-    const retry = await setup.workflow.recoverOrSubmitPayment(payment, owner());
-    assert.equal(retry.kind, 'successful');
-    assert.equal(retry.recovery, 'cleared');
-    assert.equal(setup.calls.submissions.length, 0);
+test('backend unresolved lock races replace only the rejected new reference with GET-discovered work, never POST again', async () => {
+  let discovery = 0;
+  const f = fixture({
+    discover: async () => (++discovery === 1 ? null : result(submissionId, 'unknown')),
+    submit: () => { throw error('PAYMENT_UNRESOLVED'); },
   });
-}
-
-for (const status of ['processing', 'unknown', 'failed', 'timed_out']) {
-  test(`recovery preserves ${status} retry decisions`, async () => {
-    const setup = fixture({ check: () => result(id, status) });
-    setup.values.set(key, id);
-    const outcome = await setup.workflow.recoverOrSubmitPayment(payment, owner());
-    assert.equal(outcome.kind, status === 'processing' ? 'processing'
-      : status === 'unknown' ? 'review_required' : 'successful');
-    assert.equal(setup.calls.submissions.length, ['failed', 'timed_out'].includes(status) ? 1 : 0);
-    if (status === 'unknown') {
-      assert.equal(outcome.code, 'RECOVERED_UNKNOWN');
-      assert.equal(setup.values.has(key), false);
-    }
-    if (status === 'processing') assert.equal(setup.values.get(key), id);
-  });
-}
-
-for (const status of ['failed', 'timed_out']) {
-  for (const origin of ['submitted', 'recovered']) {
-    test(`storage-denied ${origin} ${status} permits only a newly authorized attempt`, async () => {
-      let generated = 0;
-      let submitted = 0;
-      const setup = fixture({
-        storageDenied: true,
-        createSubmissionId: () => [id, nextId][generated++],
-        submit: (choice, value) => {
-          submitted += 1;
-          return result(value, submitted === 1 ? (origin === 'recovered' ? 'unknown' : status) : 'successful');
-        },
-        check: (value) => result(value, value === id ? status : 'successful'),
-      });
-      const first = await setup.workflow.recoverOrSubmitPayment(payment, owner());
-      assert.equal(first.kind, origin === 'recovered' ? 'unknown' : status);
-      assert.equal(setup.recovery.peek().durable, false);
-      const blocked = await setup.workflow.recoverOrSubmitPayment(payment, owner({
-        authorizeSubmission: () => false,
-      }));
-      assert.equal(blocked.kind, 'blocked');
-      assert.equal(setup.calls.submissions.length, 1);
-      assert.deepEqual(setup.calls.checks, origin === 'recovered' ? [id] : []);
-      assert.equal(setup.recovery.peek().ticket, null);
-      const retry = await setup.workflow.recoverOrSubmitPayment(payment, owner());
-      assert.equal(retry.kind, 'successful');
-      assert.deepEqual(setup.calls.submissions.map(({ value }) => value), [id, nextId]);
-      assert.equal(retry.recovery, 'retained');
-      assert.equal(setup.recovery.peek().ticket.submissionId, nextId);
-      const recovered = await setup.workflow.recoverOrSubmitPayment(payment, owner({
-        authorizeSubmission: () => assert.fail('Successful recovery must not authorize another payment'),
-      }));
-      assert.equal(recovered.kind, 'successful');
-      assert.equal(recovered.origin, 'recovered');
-      assert.equal(setup.calls.submissions.length, 2);
-    });
-  }
-}
-
-test('NOT_FOUND reuses the saved submission ID only with current authorization', async () => {
-  const setup = fixture({ check: () => { throw error('NOT_FOUND'); } });
-  setup.values.set(key, id);
-  const blocked = await setup.workflow.recoverOrSubmitPayment(payment, owner({ authorizeSubmission: () => false }));
-  assert.equal(blocked.kind, 'blocked');
-  assert.equal(setup.calls.submissions.length, 0);
-  await setup.workflow.recoverOrSubmitPayment(payment, owner());
-  assert.equal(setup.calls.submissions[0].value, id);
+  const outcome = await f.workflow.recoverOrSubmitPayment(payment, owner());
+  assert.equal(outcome.kind, 'unknown');
+  assert.equal(f.calls.submissions.length, 1);
+  assert.equal(f.calls.discoveries, 2);
+  assert.equal(f.values.get(recoveryKey()), recoveryRaw(submissionId, null));
 });
 
-for (const code of ['REQUEST_TIMEOUT', 'INVALID_DATA', 'SOURCE_MISMATCH']) {
-  test(`lookup ${code} retains evidence and cannot become another payment`, async () => {
-    const setup = fixture({ check: () => { throw error(code); } });
-    setup.values.set(key, id);
-    assert.equal((await setup.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'recovery_failed');
-    assert.equal(setup.values.get(key), id);
-    assert.equal(setup.calls.submissions.length, 0);
-  });
-}
+test('null discovery is not a failed payment and read-only checks cannot start a payment', async () => {
+  const f = fixture();
+  assert.deepEqual(await f.workflow.checkPendingPayment({ isCurrent: () => true }),
+    { kind: 'blocked', code: 'NO_SAVED_SUBMISSION' });
+  assert.equal(f.calls.submissions.length, 0);
+  assert.equal(f.calls.reconciliations.length, 0);
+});
 
-for (const mismatch of ['submission', 'order', 'source']) {
-  test(`inconsistent recovered ${mismatch} cannot reconcile or acknowledge`, async () => {
-    const invalid = { ...result(), ...(mismatch === 'submission' ? { submissionId: nextId } : {}),
-      order: { ...order, ...(mismatch === 'order' ? { orderId: 'other' } : {}),
-        ...(mismatch === 'source' ? { source: 'dummyjson' } : {}) } };
-    const setup = fixture({ check: () => invalid });
-    setup.values.set(key, id);
-    assert.equal((await setup.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'recovery_failed');
-    assert.equal(setup.calls.reconciliations.length, 0);
-    assert.equal(setup.values.get(key), id);
-  });
-}
+test('unavailable discovery and denied recovery persistence fail closed before provider dispatch', async () => {
+  const offline = fixture({ discover: () => { throw error('PAYMENT_UNAVAILABLE'); } });
+  assert.equal((await offline.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'recovery_failed');
+  assert.equal(offline.calls.submissions.length, 0);
+  const denied = fixture({ storageDenied: true });
+  assert.equal((await denied.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'blocked');
+  assert.equal(denied.calls.submissions.length, 0);
+});
 
-test('detached owner cannot dispatch after asynchronous preparation; replacement must authorize itself', async () => {
+test('logout/customer switching after dispatch retires late success without cleanup or loss of the admitted reference', async () => {
   const gate = Promise.withResolvers();
-  let current = true;
-  const setup = fixture({ submit: async (choice, value, options) => {
-    await gate.promise;
-    if (!options.canSubmit()) throw error('PAYMENT_DISABLED');
-    return result(value);
-  } });
-  const retired = setup.workflow.recoverOrSubmitPayment(payment, owner({ isCurrent: () => current }));
-  await new Promise(setImmediate);
-  current = false;
-  let authorizations = 0;
-  const replacement = setup.workflow.recoverOrSubmitPayment(payment, owner({
-    authorizeSubmission: () => { authorizations += 1; return true; },
-  }));
-  gate.resolve();
-  await retired;
-  assert.equal((await replacement).kind, 'successful');
-  assert.equal(authorizations, 0, 'replacement recovers the saved attempt instead of authorizing a new POST');
-  assert.equal(setup.calls.submissions.length, 1);
-});
-
-test('a compatible replacement authorizes its own intent immediately before dispatch', async () => {
-  const gate = Promise.withResolvers();
-  let originalCurrent = true;
-  let replacementCurrent = true;
-  let replacementAuthorizations = 0;
-  let dispatched = 0;
-  const setup = fixture({ submit: async (choice, value, options) => {
-    await gate.promise;
-    if (!options.canSubmit()) throw error('PAYMENT_DISABLED');
-    dispatched += 1;
-    return result(value);
-  } });
-  const first = setup.workflow.recoverOrSubmitPayment(payment, owner({ isCurrent: () => originalCurrent }));
-  await new Promise(setImmediate);
-  const replacement = setup.workflow.recoverOrSubmitPayment({ outcome: 'success', method: 'card' }, owner({
-    isCurrent: () => replacementCurrent,
-    authorizeSubmission: () => { replacementAuthorizations += 1; return false; },
-  }));
-  assert.equal(first, replacement);
-  originalCurrent = false;
-  gate.resolve();
-  assert.equal((await replacement).kind, 'blocked');
-  assert.equal(dispatched, 0);
-  assert.equal(replacementAuthorizations, 1);
-  assert.equal(setup.values.get(key), nextId);
-  replacementCurrent = false;
-});
-
-test('retirement during preparation prevents dispatch without replacement authorization', async () => {
-  const gate = Promise.withResolvers();
-  let current = true;
-  let dispatched = 0;
-  const setup = fixture({ submit: async (choice, value, options) => {
-    await gate.promise;
-    if (!options.canSubmit()) throw error('PAYMENT_DISABLED');
-    dispatched += 1;
-    return result(value);
-  } });
-  const request = setup.workflow.recoverOrSubmitPayment(payment, owner({ isCurrent: () => current }));
-  await new Promise(setImmediate);
-  current = false;
-  gate.resolve();
+  const entered = Promise.withResolvers();
+  const f = fixture({ submit: () => { entered.resolve(); return gate.promise; } });
+  const request = f.workflow.recoverOrSubmitPayment(payment, owner());
+  await entered.promise;
+  f.retire();
+  gate.resolve(result(nextId));
   assert.equal((await request).kind, 'retired');
-  assert.equal(dispatched, 0);
-  assert.equal(setup.values.get(key), nextId);
+  assert.equal(f.calls.reconciliations.length, 0);
+  assert.equal(f.values.get(recoveryKey()), recoveryRaw(nextId));
+  assert.equal(f.recovery.peek().ticket, null);
 });
 
-test('retired successful operation retains evidence for a subsequent recovery', async () => {
-  const gate = Promise.withResolvers();
-  let current = true;
-  const setup = fixture({ submit: () => gate.promise });
-  const retired = setup.workflow.recoverOrSubmitPayment(payment, owner({ isCurrent: () => current }));
-  await new Promise(setImmediate);
-  current = false;
-  setup.workflow.retire();
-  gate.resolve(result(nextId));
-  assert.equal((await retired).kind, 'successful');
-  assert.equal(setup.calls.reconciliations.length, 0);
-  assert.equal(setup.values.get(key), nextId);
-  assert.equal((await setup.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'successful');
-  assert.equal(setup.calls.submissions.length, 1);
+test('unknown transport results remain GET-only across repeated explicit actions', async () => {
+  const f = fixture({ submit: () => { throw error('REQUEST_TIMEOUT', true); }, check: (id) => result(id, 'unknown') });
+  assert.equal((await f.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'unknown');
+  assert.equal((await f.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'unknown');
+  assert.equal(f.calls.submissions.length, 1);
+  assert.equal(f.values.has(recoveryKey()), true);
 });
 
-test('newer persisted evidence cannot be removed by an older successful operation', async () => {
-  const gate = Promise.withResolvers();
-  const setup = fixture({ submit: () => gate.promise });
-  const request = setup.workflow.recoverOrSubmitPayment(payment, owner());
-  await new Promise(setImmediate);
-  setup.values.set(key, id);
-  gate.resolve(result(nextId));
-  assert.equal((await request).recovery, 'superseded');
-  assert.equal(setup.calls.reconciliations.length, 0);
-  assert.equal(setup.values.get(key), id);
+for (const [code, httpStatus] of [['ORDER_CHANGED', 409], ['MERCHANDISE_UNAVAILABLE', 409],
+  ['FORBIDDEN', 403], ['PAYMENT_PROVIDER_UNAVAILABLE', 503]]) {
+  test(`confirmed ${code} rejects admission and retires only the new reference without automatically retrying`, async () => {
+    const f = fixture({ submit: () => { throw Object.assign(error(code, httpStatus >= 500), { httpStatus }); } });
+    const outcome = await f.workflow.recoverOrSubmitPayment(payment, owner());
+    assert.equal(outcome.kind, code === 'ORDER_CHANGED' ? 'review_required' : 'blocked');
+    assert.equal(f.calls.submissions.length, 1);
+    assert.equal(f.values.has(recoveryKey()), false);
+    assert.equal(f.calls.reconciliations.length, 0);
+  });
+}
+
+test('historical and mismatched Confirmation orders cannot touch cart without original owner/submission/line provenance', async () => {
+  const f = fixture();
+  assert.equal((await f.workflow.reconcileCompletedOrder(result().order, () => true)).cart, 'pending');
+  f.values.set(recoveryKey(), recoveryRaw());
+  const order = { ...result().order, lines: [{ ...result().order.lines[0], quantity: 1 }] };
+  assert.equal((await f.workflow.reconcileCompletedOrder(order, () => true)).cart, 'pending');
+  assert.equal(f.calls.reconciliations.length, 0);
+  assert.equal(f.values.has(recoveryKey()), true);
 });
 
-test('Confirmation remains usable when optional marker lookup fails', async () => {
-  const setup = fixture({ check: () => { throw new Error('Offline'); } });
-  setup.values.set(key, id);
-  const completed = await setup.workflow.reconcileCompletedOrder(order, () => true);
-  assert.equal(completed.cart, 'reconciled');
-  assert.equal(completed.recovery, 'retained');
-  assert.equal(completed.cleanupCode, 'RECOVERY_UNAVAILABLE');
-  assert.equal(setup.values.get(key), id);
-  assert.equal(setup.calls.submissions.length, 0);
-});
-
-test('Confirmation retains recovery evidence when its cart reconciliation fails', async () => {
-  const setup = fixture({ reconcile: () => false });
-  setup.values.set(key, id);
-  const completed = await setup.workflow.reconcileCompletedOrder(order, () => true);
+test('Confirmation verifies submission/order binding before journal cleanup and preserves confirmed status on failure', async () => {
+  const f = fixture({ check: () => { throw error('NOT_FOUND'); } });
+  f.values.set(recoveryKey(), recoveryRaw());
+  const completed = await f.workflow.reconcileCompletedOrder(result().order, () => true);
   assert.equal(completed.cart, 'pending');
-  assert.equal(completed.recovery, 'retained');
-  assert.equal(setup.calls.checks.length, 0);
-  assert.equal(setup.values.get(key), id);
-});
-test('Confirmation acknowledges only a verified submission mapping to the same order', async () => {
-  const setup = fixture();
-  setup.values.set(key, id);
-  const completed = await setup.workflow.reconcileCompletedOrder(order, () => true);
-  assert.equal(completed.recovery, 'cleared');
-  assert.deepEqual(setup.calls.checks, [id]);
-  assert.equal(setup.calls.submissions.length, 0);
-});
-
-for (const mismatch of ['order', 'source', 'submission', 'new-marker', 'retired']) {
-  test(`Confirmation retains evidence on optional lookup ${mismatch}`, async () => {
-    let current = true;
-    let setup;
-    setup = fixture({ check: () => {
-      if (mismatch === 'new-marker') setup.values.set(key, nextId);
-      if (mismatch === 'retired') current = false;
-      return { ...result(),
-        ...(mismatch === 'submission' ? { submissionId: nextId } : {}),
-        ...(mismatch === 'order' ? { orderId: 'other-order', order: { ...order, orderId: 'other-order' } } : {}),
-        ...(mismatch === 'source' ? { order: { ...order, source: 'dummyjson' } } : {}) };
-    } });
-    setup.values.set(key, id);
-    const completed = await setup.workflow.reconcileCompletedOrder(order, () => current);
-    assert.equal(completed.cart, 'reconciled');
-    assert.equal(completed.recovery, 'retained');
-    assert.equal(setup.values.get(key), mismatch === 'new-marker' ? nextId : id);
-    assert.equal(setup.calls.submissions.length, 0);
-  });
-}
-for (const changed of [false, true]) {
-  test(`changed payable review (${changed ? 'exception' : 'result'}) never retries automatically`, async () => {
-    const setup = fixture({ submit: () => {
-      if (changed) throw error('ORDER_CHANGED');
-      return { status: 'order_changed' };
-    } });
-    assert.equal((await setup.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'review_required');
-    assert.equal(setup.values.has(key), false);
-    assert.equal(setup.calls.submissions.length, 1);
-  });
-}
-
-test('uncertain submission retains evidence and recovers before another POST', async () => {
-  const setup = fixture({ submit: () => { throw error('REQUEST_TIMEOUT', true); } });
-  assert.equal((await setup.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'unknown');
-  assert.equal(setup.values.get(key), nextId);
-  assert.equal((await setup.workflow.recoverOrSubmitPayment(payment, owner())).kind, 'successful');
-  assert.equal(setup.calls.submissions.length, 1);
+  assert.equal(completed.order.orderId, result().order.orderId);
+  assert.equal(f.calls.reconciliations.length, 0);
 });

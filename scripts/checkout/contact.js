@@ -3,6 +3,8 @@ import { validateValues } from '../forms/validation.js';
 import { countries, dialCountryOptions } from '../config/countries.js';
 import assertFieldPurposes from './field-policy.js';
 import locationService from '../services/location-service.js';
+import { nationalMobilePatterns } from '../config/customer-details.js';
+import { isProfileMobile } from '../forms/customer-details-validation.js';
 
 export { formSchemaKey as contactSchemaKey } from '../forms/schema.js';
 
@@ -20,6 +22,22 @@ const contactAutocomplete = { email: 'email', tel: 'tel-national' };
 const spans = {
   firstName: 6, lastName: 6, email: 6, dialCountry: 2, mobile: 4,
 };
+
+/** @param {Pick<import('../models/account').AccountProfile, 'fullName' | 'email'>} customer
+ * @param {string | null} [mobile] */
+export function customerContactValues(customer, mobile = null) {
+  const [firstName = '', ...remaining] = customer.fullName.trim().split(/\s+/);
+  const country = mobile && isProfileMobile(mobile)
+    ? countries.find((item) => mobile.startsWith(item.dialCode)) : null;
+  return {
+    firstName,
+    lastName: remaining.join(' '),
+    email: customer.email,
+    ...(country && mobile ? {
+      dialCountry: country.id, mobile: mobile.slice(country.dialCode.length),
+    } : {}),
+  };
+}
 
 /** @param {FormSchema} source @returns {FormSchema} */
 export function prepareContactSchema(source) {
@@ -109,7 +127,7 @@ export function validateContactDetails(values, schema) {
   }
   const { mobile } = values;
   if (typeof mobile === 'string' && mobile.trim() && country) {
-    const pattern = country.id === 'IN' ? /^[6-9][0-9]{9}$/ : /^[2-9][0-9]{2}[2-9][0-9]{6}$/;
+    const pattern = country.id === 'IN' ? nationalMobilePatterns.IN : nationalMobilePatterns.US;
     if (!pattern.test(mobile)) {
       errors.mobile = country.id === 'IN'
         ? 'Enter ten national digits beginning with 6, 7, 8 or 9.'

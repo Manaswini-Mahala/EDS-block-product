@@ -1,4 +1,11 @@
-import { addToCart, setWishlistSelected } from '../../scripts/state/app-state.js';
+import { getState } from '../../scripts/state/app-state.js';
+import { getCommerceController } from '../../scripts/controllers/commerce-controller.js';
+import { selectCommerceReadiness } from '../../scripts/selectors/commerce-selectors.js';
+import createCommerceInteraction, {
+  commerceInteractionScope, commerceResultSuffix, commerceToastPosition,
+} from '../../scripts/utils/commerce-interaction.js';
+import createToastNotification from '../../scripts/utils/toast-notification.js';
+import { commerceNotice } from '../../scripts/config/commerce.js';
 import { UNKNOWN_STOCK_MESSAGE } from '../../scripts/constants/product-constants.js';
 import {
   selectAddCapacity, selectProductCartQuantity, canPurchaseProduct,
@@ -128,6 +135,11 @@ export default function decorate(block) {
   let currentProduct;
   let remaining = 0;
   let edited = false;
+  let interaction;
+  let commandError = '';
+  let owner;
+  let mode;
+  let toast;
 
   function quantityError() {
     const value = input.valueAsNumber;
@@ -146,8 +158,11 @@ export default function decorate(block) {
 
   function updateControls() {
     const ready = snapshot?.status === 'ready';
-    const inCart = ready
-      ? selectProductCartQuantity(snapshot.appState.cart, snapshot.product.id) : 0;
+    const active = getState();
+    const commerce = selectCommerceReadiness(active);
+    const visible = ready && commerce.ready && commerce.mode !== 'blocked';
+    const inCart = visible
+      ? selectProductCartQuantity(active.cart, snapshot.product.id) : null;
     const product = ready ? snapshot.product : null;
     variantNotice.textContent = ready && snapshot.selectionSummary
       ? `Selected ${snapshot.selectionSummary}` : '';
@@ -155,25 +170,47 @@ export default function decorate(block) {
     const purchasable = ready && snapshot.canPurchase;
     remaining = purchasable
       ? selectAddCapacity(snapshot.appState, product, snapshot.selectedSkuId ?? undefined) : 0;
-    quantity.disabled = !ready || remaining === 0;
+    const adding = Boolean(interaction?.isPending('add'));
+    const wishing = Boolean(interaction?.isPending('wishlist'));
+    quantity.disabled = !ready || !commerce.canMutate || adding || remaining === 0;
     input.max = String(Math.max(1, remaining));
     const invalid = quantityError();
     input.setAttribute('aria-invalid', String(ready && remaining > 0 && Boolean(invalid)));
     decrease.disabled = !Number.isSafeInteger(input.valueAsNumber) || input.valueAsNumber <= 1;
     increase.disabled = Boolean(invalid) || input.valueAsNumber >= remaining;
-    add.disabled = !ready || remaining === 0 || Boolean(invalid);
-    wishlist.disabled = !ready;
-    const selected = ready && snapshot.appState.wishlistIds.includes(product.id);
+    add.disabled = quantity.disabled || Boolean(invalid);
+    add.setAttribute('aria-busy', String(adding));
+    wishlist.disabled = !ready || !commerce.canMutate || wishing;
+    wishlist.setAttribute('aria-busy', String(wishing));
+    const selected = visible && active.wishlistIds.includes(product.id);
     wishlist.textContent = selected ? 'Remove from wishlist' : 'Add to wishlist';
     wishlist.setAttribute('aria-pressed', String(selected));
-    cart.textContent = `In cart: ${inCart}`;
+    cart.textContent = inCart === null ? '' : `In cart: ${inCart}`;
     capacity.textContent = ready && !canPurchaseProduct(product)
       ? 'Purchasing SKU configurations is not available yet.' : capacityMessage(product);
-    error.textContent = edited ? invalid : '';
+    error.textContent = commandError || (edited ? invalid : '');
+  }
+
+  function connectInteraction() {
+    if (interaction) return;
+    toast = createToastNotification(doc, { getPosition: () => commerceToastPosition(doc) });
+    interaction = createCommerceInteraction({
+      toast,
+      isCurrent: () => block.isConnected && block.contains(content),
+      getScope: () => commerceInteractionScope(getState()),
+      changed: () => updateControls(),
+    });
   }
 
   function render(next) {
     snapshot = next;
+    const active = getState().commerce;
+    if (owner !== active.owner || mode !== active.mode) {
+      feedback.textContent = '';
+      commandError = '';
+      owner = active.owner;
+      mode = active.mode;
+    }
     block.dataset.productStatus = snapshot.status;
     block.setAttribute('aria-busy', String(snapshot.status === 'loading'));
     status.textContent = productDetailMessage(snapshot);
@@ -224,11 +261,6 @@ export default function decorate(block) {
     updateControls();
   }
 
-  function announce(message, result) {
-    feedback.textContent = result.commercePersistence.writeStatus === 'success' ? message
-      : `${message} Changes are available in this session only.`;
-  }
-
   function changeQuantity(event, difference) {
     if (!block.isConnected || quantity.disabled) return;
     const keyboard = event.detail === 0 && doc.activeElement === event.currentTarget;
@@ -242,6 +274,7 @@ export default function decorate(block) {
   }
 
   input.addEventListener('input', () => {
+    commandError = '';
     edited = true;
     feedback.textContent = '';
     updateControls();
@@ -262,31 +295,53 @@ export default function decorate(block) {
     const value = input.valueAsNumber;
     const focused = doc.activeElement === add || doc.activeElement === input;
     edited = false;
+    commandError = '';
     error.textContent = '';
-    try {
-      const { id } = snapshot.product;
-      const result = addToCart(id, value, snapshot.selectedSkuId ?? undefined);
-      const total = selectProductCartQuantity(result.cart, id);
-      announce(`Added ${value} to cart. In cart: ${total}.`, result);
-      if (focused && quantity.disabled) wishlist.focus();
-    } catch {
-      feedback.textContent = '';
-      error.textContent = 'Unable to add this product. Check quantity and availability.';
-    }
+    const { id, name } = snapshot.product;
+    interaction.run(
+      'add',
+      () => getCommerceController(doc).addToCart(id, value, snapshot.selectedSkuId ?? undefined),
+      {
+        notice: commerceNotice('add', name),
+        committed: (result) => {
+          feedback.textContent = commerceNotice('add', name).message + commerceResultSuffix(result);
+          if (focused && remaining < 1
+            && [add, input, doc.body].includes(doc.activeElement)) wishlist.focus();
+        },
+        rejected: (message) => {
+          feedback.textContent = ''; commandError = message; error.textContent = message;
+        },
+        returnFocus: () => (add.disabled ? wishlist : add),
+      },
+    );
   });
   wishlist.addEventListener('click', () => {
     if (!block.isConnected || snapshot?.status !== 'ready') return;
-    try {
-      const { id } = snapshot.product;
-      const selected = !snapshot.appState.wishlistIds.includes(id);
-      const result = setWishlistSelected(id, selected);
-      announce(result.wishlistIds.includes(id) ? 'Added to wishlist.' : 'Removed from wishlist.', result);
-    } catch {
-      feedback.textContent = '';
-      error.textContent = 'Unable to update wishlist. Please try again.';
-    }
+    commandError = '';
+    error.textContent = '';
+    feedback.textContent = '';
+    const { id, name } = snapshot.product;
+    const selected = !getState().wishlistIds.includes(id);
+    const notice = commerceNotice(selected ? 'wishlist-add' : 'wishlist-remove', name);
+    interaction.run('wishlist', () => getCommerceController(doc).setWishlistSelected(id, selected), {
+      notice,
+      committed: () => { feedback.textContent = notice.message; },
+      rejected: (message) => {
+        feedback.textContent = ''; commandError = message; error.textContent = message;
+      },
+      returnFocus: () => wishlist,
+    });
   });
-  const lifecycle = watchProductDetail(block, render, undefined, { disclosure: policyNotice });
+  const detail = watchProductDetail(block, render, () => {
+    interaction?.dispose();
+    toast?.dispose();
+    interaction = null;
+  }, { disclosure: policyNotice });
+  const lifecycle = {
+    connect() { connectInteraction(); detail.connect(); },
+    disconnect() { detail.disconnect(); },
+    retry() { return detail.retry(); },
+  };
   retry.addEventListener('click', () => lifecycle.retry());
   instances.set(block, { content, lifecycle });
   lifecycle.connect();

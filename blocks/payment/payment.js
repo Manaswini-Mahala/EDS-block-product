@@ -2,6 +2,8 @@ import getOrderContext, { resolveCommerceRoute } from '../../scripts/controllers
 import { buildCommerceUrl, buildOrderConfirmationUrl } from '../../scripts/utils/product-navigation.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import { getState } from '../../scripts/state/app-state.js';
+import { APPLICATION_EVENTS } from '../../scripts/events/application-events.js';
+import getProtectedNavigation from '../../scripts/controllers/protected-navigation.js';
 import {
   FICTIONAL_CARD_DETAILS as fictionalCard, FICTIONAL_CARD_INSTRUCTIONS,
   DEMO_UPI_ID_PATTERN as upiPattern, DEMO_UPI_ID_MAX_LENGTH,
@@ -20,6 +22,7 @@ export default function decorate(block) {
   const win = doc.defaultView;
   const route = resolveCommerceRoute(doc);
   const context = getOrderContext(doc);
+  const access = getProtectedNavigation(doc);
   let headingText = 'Payment Method';
   let authoringValid = true;
   const rows = [...block.children];
@@ -171,6 +174,36 @@ export default function decorate(block) {
   panel.append(upiPanel, cardForm);
 
   const codPanel = element('div', 'cod');
+  const codVerification = element('fieldset', 'cod-verification');
+  codVerification.append(element('legend', 'cod-legend', 'Verify registered mobile'));
+  const codMobile = element('p', 'cod-mobile');
+  const otpLabel = element('label', 'cod-label', 'Six-digit verification code');
+  const otpInput = element('input', 'cod-input');
+  otpInput.id = `payment-cod-otp-${sequence}`; otpInput.type = 'text';
+  otpInput.maxLength = 6; otpInput.inputMode = 'numeric'; otpInput.autocomplete = 'one-time-code';
+  otpInput.setAttribute('pattern', '[0-9]{6}'); otpInput.spellcheck = false;
+  otpLabel.htmlFor = otpInput.id; otpLabel.append(otpInput);
+  const otpSend = button('cod-send', 'Send OTP');
+  const otpVerify = button('cod-verify', 'Verify OTP', true);
+  const otpResend = button('cod-resend', 'Resend OTP');
+  const otpActions = element('div', 'cod-actions'); otpActions.append(otpSend, otpVerify, otpResend);
+  const otpStatus = element('p', 'cod-status'); otpStatus.setAttribute('role', 'status');
+  const otpTiming = element('p', 'cod-timing');
+  otpStatus.id = `payment-cod-status-${sequence}`;
+  otpTiming.id = `payment-cod-timing-${sequence}`;
+  otpInput.setAttribute('aria-describedby', `${otpStatus.id} ${otpTiming.id}`);
+  const profileLink = element('a', 'cod-profile', 'Add a mobile number in My Profile');
+  profileLink.href = '/account/profile';
+  codVerification.append(
+    codMobile,
+    otpLabel,
+    otpActions,
+    otpStatus,
+    otpTiming,
+    profileLink,
+    element('p', 'cod-notice', 'Simulated OTP only. Retrieve it from the protected synthetic-demo inbox. No SMS is sent.'),
+  );
+  panel.append(codVerification);
   const contactCheck = simulationOptions('simulation-outcome-cod', [
     ['pass', 'Success (contact check passes)'], ['fail', 'Failure (contact check fails)'],
   ]);
@@ -227,6 +260,8 @@ export default function decorate(block) {
   let qrFailed = false;
   let render;
   let hide;
+  let codTimer;
+  let otpChallenge = null;
 
   function paymentFieldErrors() {
     if (method === 'card') {
@@ -273,6 +308,22 @@ export default function decorate(block) {
       RECOVERY_INVALID: 'The saved payment reference could not be verified. No new payment was submitted.',
       RECOVERY_REPLACED: 'A newer payment reference is saved. Click Pay again to check it.',
       RECOVERY_RETAINED: 'The saved payment reference could not be cleared. Check its status again before retrying.',
+      RECOVERY_STORAGE_REQUIRED: 'Enable local storage to save a recovery reference before paying. No new payment was submitted.',
+      PAYMENT_UNRESOLVED: 'An unresolved payment blocks another payment for this catalogue. Check Payment; do not pay again.',
+      INVALID_SESSION: 'Your session needs verification. Sign in to check the saved payment; do not pay again.',
+      AUTHENTICATION_REQUIRED: 'Verify your session before continuing. No new payment was submitted.',
+      PAYMENT_PROVIDER_UNAVAILABLE: 'The simulated provider is unavailable. No new payment was admitted.',
+      COD_PROFILE_MOBILE_REQUIRED: 'Add a registered mobile number in My Profile.',
+      COD_VERIFICATION_REQUIRED: 'Verify your registered mobile for this checkout before placing a COD order.',
+      COD_VERIFICATION_UNAVAILABLE: 'Simulated mobile verification is unavailable.',
+      COD_RESEND_COOLDOWN: 'Wait for the resend cooldown before requesting another OTP.',
+      COD_ISSUANCE_LIMIT: 'Too many OTP requests. Try again later.',
+      COD_CODE_INVALID: 'Incorrect OTP. Check the code in the protected demo inbox.',
+      COD_CODE_EXPIRED: 'The OTP expired. Request another code.',
+      COD_ATTEMPT_LIMIT: 'Three incorrect attempts. Request another code after the cooldown.',
+      COD_CHALLENGE_NOT_FOUND: 'This verification is no longer valid. Request another code.',
+      COD_VERIFICATION_USED: 'This verification was already used. Check your payment outcome.',
+      COD_PROFILE_UNAVAILABLE: 'Registered mobile information is unavailable. Retry the lookup.',
     };
     return messages[error?.code] ?? (error?.uncertain
       ? 'The result could not be confirmed. Your details are saved; click Pay again to check the submission.'
@@ -349,6 +400,39 @@ export default function decorate(block) {
     }
     upiPanel.hidden = method !== 'upi';
     codPanel.hidden = method !== 'cod';
+    codVerification.hidden = method !== 'cod';
+    const cod = payment?.codVerification;
+    const expired = !!cod?.expiresAt && Date.now() >= cod.expiresAt;
+    const codVerified = cod?.status === 'verified' && !expired
+      && cod.intent === context.codIntentIdentity();
+    const challenge = cod?.challengeId ?? null;
+    if (challenge !== otpChallenge || codVerified) { otpInput.value = ''; otpChallenge = challenge; }
+    codMobile.textContent = cod?.maskedMobile ? `Registered mobile: ${cod.maskedMobile}` : '';
+    profileLink.hidden = cod?.status !== 'missing' && cod?.errorCode !== 'COD_PROFILE_MOBILE_REQUIRED';
+    otpSend.hidden = !!challenge || !profileLink.hidden;
+    otpSend.textContent = cod?.status === 'error' && !cod.maskedMobile ? 'Retry mobile lookup' : 'Send OTP';
+    otpSend.disabled = busy || !ready || recovering || cod?.status === 'loading';
+    otpVerify.hidden = !challenge || codVerified;
+    otpVerify.disabled = busy || !ready || recovering || expired || codVerified
+      || cod?.errorCode === 'COD_ATTEMPT_LIMIT' || !/^[0-9]{6}$/.test(otpInput.value);
+    otpResend.hidden = !challenge;
+    otpResend.disabled = busy || !ready || recovering || codVerified
+      || Date.now() < (cod?.resendAt ?? Infinity);
+    otpInput.disabled = busy || !ready || recovering || !challenge || expired || codVerified
+      || cod?.errorCode === 'COD_ATTEMPT_LIMIT';
+    otpInput.setAttribute('aria-invalid', String(['COD_CODE_INVALID', 'COD_ATTEMPT_LIMIT'].includes(cod?.errorCode)));
+    if (expired) otpStatus.textContent = 'OTP expired. Resend to continue.';
+    else if (codVerified) otpStatus.textContent = 'Registered mobile verified for this checkout.';
+    else if (cod?.errorCode) otpStatus.textContent = paymentError({ code: cod.errorCode });
+    else if (cod?.status === 'loading') otpStatus.textContent = 'Loading registered mobile...';
+    else if (cod?.status === 'pending') {
+      otpStatus.textContent = 'OTP sent. Retrieve the simulated code from the protected inbox.';
+    } else if (cod?.status === 'missing') otpStatus.textContent = 'A registered profile mobile is required.';
+    else if (cod?.status === 'verifying') otpStatus.textContent = 'Verifying OTP...';
+    else if (cod?.status === 'sending') otpStatus.textContent = 'Sending simulated OTP...';
+    else otpStatus.textContent = '';
+    otpTiming.textContent = challenge && !expired && !codVerified
+      ? `Expires in ${Math.ceil((cod.expiresAt - Date.now()) / 1000)} seconds. Resend available in ${Math.max(0, Math.ceil((cod.resendAt - Date.now()) / 1000))} seconds.` : '';
     cardForm.hidden = method !== 'card';
     outcome.hidden = !['card', 'upi'].includes(method);
     group.disabled = busy;
@@ -375,7 +459,8 @@ export default function decorate(block) {
     const newPaymentReady = (ready || billingEditing) && appState.cart.length
       && snapshot.order?.canProceed && (method !== 'upi' || (amount?.currency === 'INR'
         && (upiOption !== 'qr' || (upiQr && !qrFailed))));
-    pay.disabled = busy || !validRoute || !(recovering || newPaymentReady);
+    pay.disabled = busy || !validRoute || !(recovering || (newPaymentReady
+      && (method !== 'cod' || codVerified)));
     let feedback = message;
     let tone = message ? messageTone : 'info';
     if (!validRoute) {
@@ -401,7 +486,7 @@ export default function decorate(block) {
       feedback = 'The simulated payment timed out. Your cart and details are saved; you can retry.';
       tone = 'warning';
     } else if (!feedback && payment?.status === 'unknown') {
-      feedback = 'The submission result is uncertain. Click Pay to check its status before retrying.';
+      feedback = 'The payment result is unresolved. Check Payment for an update; do not start another payment.';
       tone = 'warning';
     } else if (!feedback && payment?.status === 'processing') {
       feedback = 'Checking the previous simulated submission...';
@@ -451,11 +536,38 @@ export default function decorate(block) {
     }
   }
 
+  function clearCodVerification() {
+    if (context.getSnapshot().payment?.codVerification) context.clearCodVerification();
+  }
   radios.forEach((radio) => radio.addEventListener('change', () => {
     if (!isCurrent(generation)) return;
     method = radio.value; message = ''; messageTone = 'info'; render(context.getSnapshot());
+    otpInput.value = ''; clearCodVerification();
+    if (method === 'cod' && !context.getSnapshot().paymentRecovery?.ticket) run(() => context.loadCodProfile());
     if (method === 'upi' && upiOption === 'qr') loadQr();
   }));
+  otpInput.addEventListener('input', () => render(context.getSnapshot()));
+  const codPayment = () => ({
+    method: 'cod',
+    outcome: contactCheck.querySelector('input:checked').value === 'pass' ? 'success' : 'failure',
+  });
+  otpSend.addEventListener('click', () => {
+    if (!otpSend.disabled) {
+      run(() => (context.getSnapshot().payment?.codVerification?.status === 'error'
+      && !context.getSnapshot().payment.codVerification.maskedMobile
+        ? context.loadCodProfile() : context.sendCodOtp(codPayment())));
+    }
+  });
+  otpResend.addEventListener('click', () => {
+    if (!otpResend.disabled) run(() => context.sendCodOtp(codPayment(), true));
+  });
+  otpVerify.addEventListener('click', () => {
+    if (!otpVerify.disabled) run(() => context.verifyCodOtp(otpInput.value));
+  });
+  contactCheck.addEventListener('change', () => {
+    otpInput.value = ''; clearCodVerification();
+    if (!context.getSnapshot().paymentRecovery?.ticket) run(() => context.loadCodProfile());
+  });
   Object.entries({ ...cardInputs, upiId }).forEach(([name, input]) => {
     input.addEventListener('input', () => {
       if (isCurrent(generation) && !input.disabled) render(context.getSnapshot());
@@ -487,22 +599,24 @@ export default function decorate(block) {
         payment = { method: 'card', outcome: outcome.querySelector('input:checked').value };
       }
       const result = await context.recoverOrSubmitPayment(payment, {
-        isCurrent: () => isCurrent(current),
+        isCurrent: () => isCurrent(current) && access.canAccess('payment'),
         authorizeSubmission: () => {
           if (!isCurrent(current) || !validatePaymentFields()) return false;
           const value = context.getSnapshot();
+          if (method === 'cod' && (value.payment?.codVerification?.status !== 'verified'
+            || Date.now() >= value.payment.codVerification.expiresAt
+            || value.payment.codVerification.intent !== context.codIntentIdentity())) return false;
           if (billingNeedsValidation(value)) return context.validatePaymentBilling();
           return !!value.paymentEntry?.ready && !!value.appState.cart.length
-            && !!value.order?.canProceed && (method !== 'upi'
+            && !!value.order?.canProceed
+            && (method !== 'upi'
               || (value.order.display?.total.currency === 'INR'
                 && (upiOption !== 'qr' || (!!value.appState.payment.upiQr && !qrFailed))));
         },
       });
       if (!isCurrent(current) || result.kind === 'retired') return;
       if (result.kind === 'review_required') {
-        message = result.code === 'RECOVERED_UNKNOWN'
-          ? 'The previous simulated result could not be confirmed. Click Pay again to start a new simulation.'
-          : 'Your payable total changed. Review the updated total, then click Pay again.';
+        message = 'Your payable total changed. Review the updated total, then click Pay again.';
         messageTone = 'warning';
       } else if (result.kind === 'successful') success(result, current);
       else if (result.kind === 'failed' || result.kind === 'timed_out') {
@@ -510,16 +624,20 @@ export default function decorate(block) {
         if (result.kind === 'timed_out') {
           message = 'The simulated payment timed out. Your cart and details are saved; you can retry.';
         } else if (method === 'cod') {
-          message = 'The simulated contact check failed. Your cart and details are saved; retry Place Order.';
+          message = 'The simulated contact check failed. Your cart and details are saved. Verify a new OTP before retrying Place Order.';
         } else {
           message = 'The simulated payment failed. Your cart and details are saved; you can retry.';
         }
       } else if (result.kind === 'unknown') {
-        message = 'The submission result is uncertain. Click Pay to check its status before retrying.';
+        message = 'The payment result is unresolved. Check Payment for an update; do not start another payment.';
         messageTone = 'warning';
       } else if (result.kind === 'processing') {
         message = 'The simulated submission is processing. Click Pay again to check its status.';
         messageTone = 'processing';
+      } else if (result.kind === 'blocked' && result.code === 'PAYMENT_DISABLED'
+        && (billingNeedsValidation(context.getSnapshot())
+          || Object.keys(paymentFieldErrors()).length)) {
+        message = '';
       } else if (result.code) {
         message = paymentError(result);
         messageTone = 'error';
@@ -532,21 +650,32 @@ export default function decorate(block) {
     connected = false;
     generation += 1;
     busy = false; qrLoading = false;
+    otpInput.value = ''; win.clearInterval(codTimer);
+    clearCodVerification();
     off?.(); observer?.disconnect();
     content.append(actionArea);
     win.removeEventListener('pagehide', hide);
   }
-  hide = (event) => { if (!event.persisted) disconnect(); };
+  hide = (event) => {
+    otpInput.value = ''; clearCodVerification();
+    if (!event.persisted) disconnect();
+  };
   function connect() {
     if (connected) return;
     generation += 1;
     connected = true;
-    off = context.subscribe(render);
+    off = context.subscribeView(render, [
+      APPLICATION_EVENTS.CART_CHANGED, APPLICATION_EVENTS.SHIPPING_CHANGED,
+      APPLICATION_EVENTS.PAYMENT_STATE_CHANGED,
+    ]);
     observer = new win.MutationObserver(() => {
       if (!block.isConnected || !block.contains(content)) disconnect();
     });
     observer.observe(doc.body, { childList: true, subtree: true });
     win.addEventListener('pagehide', hide);
+    codTimer = win.setInterval(() => {
+      if (method === 'cod' && isCurrent(generation)) render(context.getSnapshot());
+    }, 1000);
   }
   instances.set(block, { content, connect, disconnect });
   connect();

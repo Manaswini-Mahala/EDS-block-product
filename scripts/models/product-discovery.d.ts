@@ -1,5 +1,6 @@
 import type { CurrencyCode, ExchangeRate, Money, PriceComparison } from './currency';
-import type { CommerceState } from './commerce';
+import type { CommerceState, CommerceLifecycle, CartEntry, AccountCartEntry,
+  SavedForLaterEntry, AccountSavedEntry } from './commerce';
 import type { CheckoutState } from './checkout';
 import type { CheckoutDetails } from './contact';
 import type { Product, ProductSource } from './product';
@@ -68,6 +69,9 @@ export interface ProductFilters {
 }
 
 export interface ProductDiscoveryState extends ProductFilters, CommerceState {
+  readonly cart: readonly (CartEntry | AccountCartEntry)[];
+  readonly savedForLater: readonly (SavedForLaterEntry | AccountSavedEntry)[];
+  readonly commerce: CommerceLifecycle;
   readonly payment: import('./payment').PaymentState;
   readonly checkoutDraft: {
     readonly readStatus: string;

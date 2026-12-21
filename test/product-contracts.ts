@@ -201,6 +201,11 @@ const paymentInput: PaymentSubmissionInput = {
   source: 'local', items: [{ productId: 'P001', quantity: 1 }], shippingMethodId: 'standard',
   couponCode: null, expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
   payment: { method: 'card', outcome: 'success' },
+  fulfillment: {
+    recipientName: 'Synthetic Customer', email: 'synthetic@example.test', mobile: '+91 9876543210',
+    deliveryAddress: { line1: 'Synthetic street', line2: '', city: 'Bengaluru', region: 'Karnataka',
+      postalCode: '560001', countryCode: 'IN' },
+  },
 };
 paymentService.submitOrder(paymentInput, '11111111-1111-4111-8111-111111111111');
 const submittedPayment: Promise<import('../scripts/models/payment').PaymentSubmissionResult> =
@@ -334,6 +339,9 @@ const formatted: string = currencyService.formatMoney(converted, 'en-IN');
 const requestedRate: Promise<ExchangeRate> = currencyService.getRate('USD', 'INR');
 const requestedProducts: Promise<readonly Product[]> = normalizedService.loadProducts();
 const state: ProductDiscoveryState = {
+  commerce: { mode: 'guest', status: 'ready', source: 'local', owner: null,
+    backendRevision: null, stale: false, wishlistMetadata: {}, operation: null, failure: null,
+    recoveryStatus: 'clear', blockReason: null },
   payment: paymentState,
   checkoutDraft: { readStatus: 'idle', writeStatus: 'idle', expiresAt: null },
   products: [normalizedProduct], status: 'ready', error: null, searchQuery: '',

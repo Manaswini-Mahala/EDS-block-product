@@ -1,8 +1,1971 @@
 # EDS Block Product Application
 
+## PDP initial rendering
+
+For a composed Gallery / Information / Actions first section, eager loading starts
+the existing shared Product Detail Context before block loading. The EDS section
+reveal waits for its first non-loading snapshot and the primary image; unavailable
+and invalid routes still render their existing outcomes. The temporary subscription
+is released after preparation. This prevents loading rows expanding into the gallery
+and the mobile heading moving above already-visible content. Existing early grid CSS,
+the 4:3 gallery stage and explicit image / SVG dimensions remain unchanged.
+
+The primary gallery image is created before thumbnails can initiate its shared URL;
+only that initial primary image uses high fetch priority. Selected main images load
+eagerly on demand: they are hidden until loaded, so native lazy loading would prevent
+them from becoming visible. Thumbnails retain lazy loading. The primary URL
+still comes from the validated dynamic catalogue, so it cannot be discovered in the
+initial authored HTML without a server/content routing change. Starting the shared
+context earlier shortens discovery without preloads or duplicate catalogue requests.
+
+## Gate 12E: Simulated COD mobile verification
+
+The existing Payment block delegates registered-mobile loading, OTP send/resend/verify
+and intent invalidation to Order Context and the existing payment State commands.
+Place Order requires unexpired verification for the current reviewed checkout;
+Check Payment remains GET-only and does not require a new OTP for existing admission.
+Card/UPI controls and recovery behavior are preserved.
+
+`PaymentService.codVerification(action,input,options)` uses shared customer HTTP,
+CSRF, owner attestation, cancellation and strict exact response validation. It consumes
+the backend contracts documented in the backend README; existing endpoint limits
+are unchanged. `validCodVerification` validates the five response fields and verify
+must return the requested challenge identity.
+
+The optional immutable `payment.codVerification` contains status, masked mobile,
+challenge identity, expiry/resend timestamps, reviewed-intent identity and error code.
+It never contains the entered OTP. `loadCodProfile`, `requestCodVerification` and
+`clearCodVerification` reuse the existing publication/subscription mechanisms and
+sequence/customer guards. Newer selections, authentication reset and stale responses
+cannot restore retired evidence. OTP input is cleared after verification, challenge/
+method changes, pagehide and disconnect; no OTP or private request body is persisted.
+Returning from the protected demo inbox re-verifies page access. Order Context
+cancels old requests and renews its payment signal only after access is allowed.
+Committed COD challenges survive same-session re-verification in memory; in-flight
+operations, logout/session changes and changed checkout intents invalidate evidence.
+Pending pricing refreshes retain the last reviewed financial identity; actual changed
+amounts invalidate COD evidence once fresh pricing settles.
+
+The UI provides masked mobile, Send OTP, six-digit input, Verify OTP, Resend OTP,
+expiry/cooldown text, accessible feedback and a missing-mobile My Profile link.
+Attachments, SMS providers, real payment reversal and DA.live authoring are unchanged.
+The active version-4 backend does not provide these new operations until separately
+approved backup, migration 5 and restart; refreshed COD UI deliberately fails closed.
+
+### Exact Gate 12E file inventory
+
+No production frontend files were created. Modified:
+
+- [Payment block](blocks/payment/payment.js) and [styles](blocks/payment/payment.css).
+- [Order Context](scripts/controllers/order-context.js).
+- [Payment Service](scripts/services/payment-service.js).
+- [Payment commands](scripts/state/internal/payment-commands.js) and
+  [existing State exports](scripts/state/app-state.js).
+- [Payment contracts](scripts/models/payment.d.ts) and
+  [error/admission constants](scripts/constants/payment-constants.js).
+- [transport tests](test/payment-service.test.mjs),
+  [State tests](test/payment-commands.test.mjs),
+  [Payment UI regressions](test/payment-ui.test.mjs),
+  [billing fixture regressions](test/payment-billing.test.mjs), and this README.
+
+Manual flow after approved backend activation: My Profile mobile -> reviewed Checkout
+-> COD -> Send OTP -> existing capability-protected synthetic inbox (COD verification)
+-> Verify OTP -> Place Order. Test incorrect/expired codes and cooldown, and repeat
+payment recovery after reload without a new POST. No DA.live table changes are required.
+
+Validation: 218 focused payment/Cart/Order/Auth/Event Bus tests passed; all three existing
+strict profiles reported zero diagnostics. The legacy Payment block and Order Context
+remain outside existing strict enrollment. Production scoped ESLint, test correctness
+lint and Payment Stylelint passed. An isolated mocked-controller browser fixture
+verified invalid/successful COD verification and submission navigation, with no
+horizontal overflow at exact 1440, 768 and 375 CSS-pixel widths. Backend financial/
+security behavior was verified separately against disposable SQLite fixtures.
+The temporary browser fixture/server was removed; the original backend stayed running.
+
+## Gate 12C: Returns & Refunds UI
+
+History cards show the return reference as text with a View Return Details action;
+selected details use a compact, labelled back control. Shared presentation helpers
+provide reusable metadata icons, compact status badges, subtle refund panels and a
+highlighted refundable total. Wizard review and confirmation reuse those styles.
+Both history and eligible-order pagination are hidden for a single page. The
+five-step workflow, authoritative amounts, ownership and GET-only recovery are unchanged.
+
+### File inventory
+
+Created:
+
+- [Return Request JS](blocks/return-request/return-request.js) and
+  [CSS](blocks/return-request/return-request.css): the approved five-step wizard,
+  historical order selection, partial quantities, backend reasons, optional comments,
+  simulated descriptors, authoritative preview, confirmation and GET-only recovery.
+- [Return History JS](blocks/return-history/return-history.js) and
+  [CSS](blocks/return-history/return-history.css): bounded history, historical products,
+  details, recorded tracking, estimated/approved/simulated-completed refunds,
+  rejected/COD states and component-width responsive details.
+- [Presentation helpers](scripts/utils/return-view.js) and
+  [shared scoped styles](styles/return-view.css).
+- [Return UI tests](test/return-ui.test.mjs).
+
+Modified:
+
+- [Return configuration](scripts/config/returns.js), [contracts](scripts/models/returns.d.ts)
+  and [Controller](scripts/controllers/return-controller.js).
+- [Access policy](scripts/config/access-policy.js),
+  [safe authentication navigation](scripts/utils/auth-navigation.js) and
+  [Account Navigation](blocks/account-navigation/account-navigation.js).
+- [Order Controller](scripts/controllers/order-controller.js),
+  [Order History](blocks/order-history/order-history.js) and
+  [Order Details](blocks/order-details/order-details.js).
+- [Order tests](test/order-history.test.mjs),
+  [navigation tests](test/account-navigation.test.mjs) and
+  [access-policy tests](test/access-policy.test.mjs).
+- [Strict enrollment](tsconfig.product-discovery.json), [ESLint enrollment](.eslintrc.js)
+  and this README.
+
+### Reusable operations and lifecycle
+
+`createReturnView` builds text-safe historical products, status badges, recorded timelines
+and financial breakdowns. Its money operation only formats supplied historical minor units;
+it never requests catalogue prices or exchange rates. `replaceReturnContent` restores keyed
+control focus and text selection. `connectReturnView` owns subscriptions, consumer release,
+detach cleanup, BFCache lifecycle and asynchronous owner/epoch guards.
+
+The existing Controller's `readOrder` and `readReturn` hydrate presentation without changing
+wizard selection; requests are canceled on retirement. View caches are bounded to the visible
+page and selected order, discarded on pagination, ownership changes and teardown, and protected
+against late responses. `refreshOrder` reuses existing selection refresh without dropping drafts.
+Validated status observations refresh selected Return Details as well as independent history
+and Order consumers.
+
+`readReturnRoute`, `returnRequestUrl` and `returnHistoryUrl` admit only the exact optional UUID
+query for each protected page. Both pages belong to the Returns navigation group. Reasons and
+eligibility/deadlines come from the backend. Comments are optional and shown after selecting a
+reason; no additional reason-specific policy is invented.
+
+The existing immutable Return State, seven API operations, Event Bus contracts and opaque
+recovery receipts are unchanged. Blocks never call APIs directly. URL preselection rechecks
+current selection and recovery locks before acting. Missing recovery records never permit a
+replacement submission. No files are uploaded and no private request data is stored in the browser.
+
+Order consumers now opt into `includeReturns=1`. Return actions require backend-confirmed
+eligibility; pending quantity and completed partial/full coverage are separate from original
+delivery/payment status and purchase amounts. Buy Again remains governed by its existing checks.
+
+### DA.live authoring
+
+For each page, author these tables **in one section**, in the listed order. Do not add a
+second page heading above the block. No catalogue-source metadata is required.
+
+First, on both `/account/return-request` and `/account/returns`:
+
+| Account Navigation | |
+| --- | --- |
+| Heading | My Account |
+| Logout Label | Log out |
+
+Then, on `/account/return-request`:
+
+| Return Request | |
+| --- | --- |
+| Heading | Return Request |
+| Description | Return eligible delivered items and track simulated refunds. |
+
+Or, on `/account/returns`:
+
+| Return History | |
+| --- | --- |
+| Heading | Returns & Refunds |
+| Description | Review your return requests and track simulated refunds. |
+
+Finally, on both pages:
+
+| Section Metadata | |
+| --- | --- |
+| Style | account-layout, account-background |
+
+Return block Heading and Description rows are optional; unknown/duplicate rows are rejected.
+Existing account layout prepares the sidebar and compact mobile navigation.
+
+In the DA.live sheet serving `/data/account-navigation.json`, add or update this row, leaving
+all other authored rows unchanged:
+
+| Label | Route ID | Enabled |
+| --- | --- | --- |
+| Returns & Refunds | returns | true |
+
+Do not add a `return-request` sheet destination: it is a protected subroute highlighted under
+Returns. Supported deep links are `/account/return-request?orderId={UUID}` and
+`/account/returns?returnId={UUID}`; extra parameters, duplicates and fragments are rejected.
+
+### Verification
+
+- **132/132 frontend tests:** nine focused block cases plus Return foundation/real-backend
+  producer, Order, Auth, Account Navigation, access-policy, payment and Event Bus regressions.
+- **24/24 disposable backend tests:** Returns and Order History, including concurrency,
+  migration preservation, ownership, historical amounts and COD.
+- All three frontend strict profiles and both backend strict profiles: zero diagnostics.
+- Scoped ESLint with zero warnings and scoped Stylelint: passed.
+- Real browser/disposable SQLite: five-step multi-product partial return, simulated descriptor,
+  historical discounted/taxed preview, explicit confirmation, lost-response reload recovery
+  by GET with one additional committed return, history/tracking, rejection and COD zero refund.
+  Validated return events independently refreshed Order Details from pending to completed
+  partial coverage without changing original totals or delivery status. Fully returned COD
+  orders hide the request action while preserving Due on Delivery.
+- Both blocks were checked at actual CSS widths **1440, 768 and 375px**, with no horizontal
+  overflow. History uses two columns at sufficient component width and separate details on
+  narrow screens. Keyboard detail navigation restores focus; compact Account Navigation and
+  logout clearing were verified. Synthetic image failures use the existing safe removal
+  behavior; extended frozen-clock fixture rate limiting surfaced explicit retry states.
+
+The browser fixture was stopped and disposable databases were removed. No actual customer
+database migration, DA.live edit, production configuration change or deployment was performed.
+No functional/security blockers remain; DA.live authoring above is a manual follow-up.
+
+## Gate 12B.1: Submission recovery
+
+The recovery blocker is resolved by the existing Return Service's customer-owned
+`GET /v1/customer/returns/submissions/{idempotencyKey}` operation. A successful response
+is exactly `{idempotencyKey,return}`, with the normalized original UUID key and the
+authoritative tracked return. The service validates both the response and key correlation,
+using the unchanged credentialed transport, cancellation and owner attestation.
+
+The Return Controller automatically performs GET-only recovery for either known or unknown
+return IDs on acquisition/BFCache resume, coalesces concurrent calls before dispatch and
+retains the existing owner-scoped Web Lock. A matching committed return resolves the receipt
+and submission lock. Missing/foreign records, malformed results, changed receipts, mismatched
+known IDs, unavailable coordination and retired authentication remain blocked. A 404 alone
+never proves non-admission and never authorizes a replacement POST.
+
+No request bodies, comments or attachment data are persisted in browser storage. Explicit
+`startNew()` resets an acknowledged submission, including one recovered with an empty draft.
+No EDS blocks, DA.live content, configuration, dependencies or actual databases were changed.
+
+**Modified:** [Return Service](scripts/services/return-service.js),
+[validation](scripts/services/return-validation.js), [contracts](scripts/models/returns.d.ts),
+[Controller](scripts/controllers/return-controller.js),
+[foundation tests](test/return-foundation.test.mjs),
+[producer tests](test/return-service-producers.test.mjs) and this README.
+The backend reuses its existing return records, repository and HTTP/authorization layers;
+no migration or new persistence architecture is needed.
+
+Verified: **134/134 frontend tests passed**, including 27 focused return tests.
+All three strict frontend profiles passed with zero diagnostics; scoped ESLint passed
+with zero errors/warnings. The real producer test commits a POST, loses its response,
+reloads with opaque metadata and recovers through GET without another POST or database row.
+Backend verification passed 24 tests, both strict profiles and scoped correctness lint.
+
+## Gate 12B: Return frontend foundation
+
+Reusable foundation only: no Return EDS blocks, DA.live content, production configuration,
+uploads, payment reversals or database changes.
+
+### Modules and file inventory
+
+**Created**
+
+- [Return configuration](scripts/config/returns.js): wizard definitions, presentation labels,
+  status mappings, technical bounds and strict pagination/query admission.
+- [Return contracts](scripts/models/returns.d.ts): readonly API, state, controller and recovery types.
+- [Response/input validation](scripts/services/return-validation.js):
+  `validateReturnInput`, `validReturnEligibility`, `validReturnPreview`, `validReturnDetails`,
+  refund reconciliation, historical identities, quantity ranges and actual status timelines.
+- [Return Service](scripts/services/return-service.js): `createReturnService` integrates the
+  Gate 12A APIs and Gate 12B.1 submission lookup using shared customer HTTP transport and attestation,
+  cancellation and sanitized errors. Return-only limits are 65,536 request bytes and 262,144
+  response bytes; existing endpoint limits are unchanged.
+- [Recovery Service](scripts/services/return-recovery-service.js):
+  `createReturnRecoveryService` prepares durable opaque receipts before dispatch and uses
+  owner-scoped native Web Locks. Storage/coordination failures prevent submission.
+- [Return State](scripts/state/return-state.js): `createReturnState` owns detached, deeply frozen
+  snapshots with immediate, isolated, reentrant subscriptions and no-op suppression.
+  `setReturnDetails` and `setSubmittedReturn` commit related private fields atomically;
+  controller guards prevent reentrant owner/selection changes from restoring retired data.
+- [Return selectors](scripts/selectors/return-selectors.js): selected historical products,
+  per-step validity and navigation/submission eligibility.
+- [Return Controller](scripts/controllers/return-controller.js): `createReturnController` and
+  document-scoped `getReturnController` coordinate independent reads, selection, wizard,
+  authoritative preview, explicit confirmation, submission, history, details and recovery.
+  `startNew()` resets an acknowledged wizard; it cannot bypass uncertain recovery.
+- [Strict contracts fixture](test/return-contracts.ts).
+- [Foundation tests](test/return-foundation.test.mjs).
+- [Actual backend producer tests](test/return-service-producers.test.mjs), using disposable SQLite
+  and a temporary HTTP server only.
+
+**Modified**
+
+- [Shared HTTP admission](scripts/services/customer-http-service.js).
+- [Application event registry](scripts/events/application-events.js) and
+  [event types](scripts/events/application-events.types.d.ts).
+- [Order configuration](scripts/config/orders.js), [Order contracts](scripts/models/order-history.d.ts),
+  [Order Service](scripts/services/order-service.js) and [Order Controller](scripts/controllers/order-controller.js).
+- [Strict enrollment](tsconfig.product-discovery.json), [scoped lint rules](.eslintrc.js) and this README.
+
+### State and wizard
+
+`ReturnSnapshot` contains owner/epoch and revision; eligible orders, selected order, preview,
+history and details resources (`data`, `status`, sanitized `error`); selected return ID;
+draft (`orderId`, historical `lineId`/quantity/reason/comment items, simulated attachment
+descriptors, step and confirmation); submission status/key/return ID; and opaque recovery state.
+Unfinished drafts remain in memory. No order details, comments or attachment contents are
+written to browser storage.
+
+Steps: Select Order → Select Products → Return Details → Refund Summary → Review and Submit.
+Backend reasons, eligibility deadlines, remaining quantities and refund calculations are
+authoritative. Relevant edits invalidate previews/confirmation; unchanged selections preserve
+them. Separate request versions, cancellation and live owner/epoch guards prevent retired
+responses from replacing current selections. Logout, customer switching, auth rejection,
+pagehide/BFCache and final consumer release retire private data.
+
+### API and events
+
+All paths below are under `/v1/customer/returns`:
+
+| Service operation | Contract |
+| --- | --- |
+| `eligibleOrders` | `GET /eligible-orders?page=1&pageSize=10` |
+| `eligibleOrder` | `GET /eligible-orders/{orderId}` |
+| `preview` | `POST /preview`, `{orderId,items:[{lineId,quantity}]}` |
+| `submit` | `POST /`, `{orderId,items:[{lineId,quantity,reason,comment}],attachments}`, UUID `Idempotency-Key` |
+| `history` | `GET /?page=1&pageSize=10` |
+| `detail` | `GET /{returnId}` |
+| `submission` | `GET /submissions/{idempotencyKey}`, validates `{idempotencyKey,return}` and returns the authoritative details |
+
+Page size is bounded to 20. Attachment descriptors are `{name,kind,simulated:true}` only.
+Submission reuses one stable key, coalesces duplicate calls and requires explicit confirmation.
+It never automatically replays an uncertain POST or creates a replacement key.
+
+`return.created` and `return.status.changed` carry exactly
+`{revision,returnId,orderId,status}`: no financial snapshots, comments or attachment data.
+Only validated authoritative creation and forward status timelines are published; retained
+observations are bounded. Return History and selected eligibility refresh independently of
+Order History/Details. Order Service `includeReturns:true` requests `includeReturns=1`
+(plus `view=history` for details), validates additive return data and leaves legacy consumers
+unchanged. Pending quantity, completed partial/full coverage and delivery status stay distinct.
+
+### Recovery: authoritative lookup or fail closed
+
+The opaque stored `{version:1,key,returnId}` remains an untrusted hint. Gate 12B.1 resolves
+its original key using the customer-owned submission endpoint, never history heuristics or
+automatic POST replay. The validated response must echo the normalized key and match any known
+return ID; the receipt and owner/epoch must remain current before acknowledgment.
+Only a verified committed return unlocks recovery. Empty history, 404, missing/corrupt evidence,
+changed metadata and transport failures are not proof of non-admission.
+Cleanup failures preserve confirmed outcomes and remain safely retryable with the same key.
+
+### Verification
+
+Run from this repository:
+
+```powershell
+node --test test\return-foundation.test.mjs test\return-service-producers.test.mjs test\auth-state.test.mjs test\auth-controller.test.mjs test\auth-service.test.mjs test\account-service.test.mjs test\payment-service.test.mjs test\account-cart-payment.test.mjs test\account-cart-payment-producers.test.mjs test\order-history.test.mjs test\application-events.test.mjs test\event-bus.test.mjs
+npm.cmd run typecheck
+node node_modules\eslint\bin\eslint.js scripts\config\returns.js scripts\services\return-validation.js scripts\services\return-service.js scripts\services\return-recovery-service.js scripts\state\return-state.js scripts\selectors\return-selectors.js scripts\controllers\return-controller.js scripts\services\customer-http-service.js scripts\events\application-events.js scripts\config\orders.js scripts\services\order-service.js scripts\controllers\order-controller.js test\return-foundation.test.mjs test\return-service-producers.test.mjs --max-warnings 0
+```
+
+Focused tests cover all seven actual APIs, lost-response/reload recovery, exact UTF-8 byte/stream boundaries, financial and
+tracking contradictions, partial historical selections, wizard validation, no-op/reentrant
+state, stale responses, auth/customer retirement, BFCache, idempotency and uncertain reloads,
+receipt tampering/cleanup failures, and independent return/order event refresh.
+
+Gate 12B verification: **130/130 tests passed** (23 focused return tests and 107 relevant regressions).
+All three existing strict profiles reported zero diagnostics. Scoped ESLint passed with
+zero errors and warnings. The pre-existing Node module-type warnings remain unchanged.
+
+## Gate 10D: Saved Items / Wishlist
+
+Implemented the reusable protected `wishlist` block for `/account/wishlist`.
+App State remains the only commerce snapshot. Pure Wishlist selectors resolve the full
+catalogue, not Listing filters, and use authoritative Wishlist `addedAt` metadata.
+The existing shared Commerce Controller owns Add to Cart, removal and recovery.
+Add to Cart adds one default configuration and leaves the Wishlist entry unchanged.
+Unavailable products remain visible and removable when account mutation is eligible.
+Wishlist is independent of Cart Save for Later and never reads historical guest Wishlist.
+
+Search is case-insensitive; the selector's total count is independent of search. Sorting supports
+recent additions, name and shared-price ascending/descending order. Account identity epoch,
+source and verified ownership gate cards, counts, mutations and sharing; retirement,
+pagehide and teardown clear private UI and pending feedback.
+
+Product Card adds a compact `wishlist` presentation with selected hearts,
+review counts, shared prices, availability and reusable Remove controls. Existing
+presentations retain their behavior. Commerce interaction outcomes use centralized
+messages and the shared notification component, including committed-but-refresh-failed results.
+Action/share successes are not repeated inline; persistent errors and recovery information
+remain accessible. Wishlist cards omit descriptions/highlights, use compact media and align
+buttons in equal-height rows. Sort uses the shared `ds-control` arrow and spacing.
+There is no Wishlist-specific breadcrumb.
+Listing opts into the shared Product Card wishlist toggle; Related Products and recommendations
+do not. Hearts follow authoritative Commerce State and use the shared Controller, pending guards
+and notifications. Guest clicks request login without changing saved selections.
+Recovery controls reuse existing Controller operations; nothing automatically retries
+uncertain/rejected commerce operations.
+
+Sharing includes the entire resolved Wishlist's public names and source-aware product
+links. Native sharing is preferred; unsupported sharing uses the clipboard. Cancellation
+is silent; errors remain retryable. No customer, private entry, authentication or recovery
+metadata is included. Unresolved products cannot produce fabricated public links.
+
+**Created:** [Wishlist block](blocks/wishlist/wishlist.js),
+[block CSS](blocks/wishlist/wishlist.css), [authoring/messages](scripts/config/wishlist.js),
+[selectors](scripts/selectors/wishlist-selectors.js),
+[sharing](scripts/utils/wishlist-sharing.js), [tests](test/commerce-wishlist.test.mjs).
+
+**Modified:** [Product Card](components/product-card/product-card.js),
+[types](components/product-card/product-card.types.d.ts),
+[component CSS](components/product-card/product-card.css),
+[access policy](scripts/config/access-policy.js),
+[pricing service](scripts/services/product-pricing-service.js),
+[Discovery Context](scripts/controllers/product-discovery-context.js),
+[Card tests](test/product-card.test.mjs), [access tests](test/access-policy.test.mjs),
+[Context fixture](test/product-discovery-context.test.mjs),
+[strict enrollment](tsconfig.product-discovery.json),
+[coverage guard](test/typecheck-baseline.json), [lint](.eslintrc.js),
+both development skills and this README.
+
+The existing document pricing accessor/cache moved into the existing pricing service,
+with the same Discovery Context export retained. This shares the **same** instance with
+existing consumers and lets the new block use the strictly checked pricing module without
+pulling unrelated Discovery UI orchestration into its strict dependency graph.
+No new service, controller or state store was introduced.
+
+### DA.live authoring (instructions only; nothing published)
+
+Create `/account/wishlist`. Put these two blocks in the **same section**, Account Navigation
+first. Do not insert a section break between them. Existing account layout/bootstrap
+will place navigation beside the Wishlist.
+
+| Account Navigation | |
+| --- | --- |
+| Heading | My Account |
+| Logout Label | Logout |
+
+| Wishlist | |
+| --- | --- |
+| Schema Version | 1 |
+| Search Label | Search saved items |
+| Search Placeholder | Search in saved items |
+| Sort Label | Sort by |
+| Recently Added Label | Recently Added |
+| Name Sort Label | Name A-Z |
+| Price Low Label | Price Low-High |
+| Price High Label | Price High-Low |
+| Share Label | Share Wishlist |
+| Add Label | Add to Cart |
+| Remove Label | Remove |
+| Columns | 4 |
+
+The block tables above have a merged/full-width block-name header and **two data columns**.
+Labels are optional and default to the values shown; Columns is an integer from 1 to 4.
+Unknown, duplicate or invalid settings fail explicitly. Retired Heading/Description rows
+are accepted but ignored for existing authored tables; remove those block rows when updating content.
+
+Keep the existing authored Saved Items page heading and description. The Wishlist block
+does not generate another heading or introductory description and never hides authored content.
+
+Section metadata for that same section must contain exactly this style row:
+
+| Section Metadata | |
+| --- | --- |
+| Style | account-layout, account-background |
+
+Page metadata:
+
+| Metadata | |
+| --- | --- |
+| Title | Saved Items |
+| Description | Your saved products |
+| Robots | noindex, nofollow |
+| Custom Meta Key | product-source |
+| Custom Meta Value | local |
+
+Use `dummyjson` instead of `local` only for the explicitly selected DummyJSON catalogue.
+Do not use direct `product-source` metadata, query parameters or duplicate custom keys.
+Keep the existing homepage currency authority.
+
+In the existing `/data/account-navigation` sheet, add or replace **only** the Wishlist row;
+preserve other rows and avoid duplicate route IDs:
+
+| label | routeId | enabled |
+| --- | --- | --- |
+| Saved Items | wishlist | true |
+
+### Verification and remaining acceptance
+
+Focused UI correction verification: **26 tests passed**, including notification counts,
+retired completions, compact Product Card compatibility and authored-heading preservation.
+Strict profiles/contracts and scoped JS/CSS lint passed. The isolated browser confirmed
+1/2/4-column layouts without overflow, contained landscape/portrait images, equal row
+heights/aligned buttons, 160px media, 16px internal padding/image-to-title spacing and
+8px button spacing. Product information flows naturally without reserved title/rating
+tracks or fixed card heights. The block renders no heading/description; authored page
+content remains intact. Shared notifications and Sort styling are preserved.
+No full regression was run.
+
+Initial Gate 10D focused run: **57 passed, zero failed**. Both strict profiles and the contract/
+coverage-integrity checks passed with zero diagnostics. Scoped JavaScript/CSS lint and
+whitespace checks passed. No full application regression was repeated.
+
+Focused tests cover full-catalogue resolution, search/count/sorts, stock/default variants,
+shared Money, Add/Remove, selected hearts, unresolved products, pending/rejected outcomes,
+native sharing/cancellation/clipboard, ownership/source retirement, BFCache, teardown,
+loading/empty/errors and pricing retry. Existing Product Card, access policy, pricing,
+interaction and Discovery Context tests are included; no full application regression.
+
+The isolated synthetic browser fixture confirmed 375/768/1440px layouts with 1/2/4 columns
+and no horizontal overflow, native keyboard focus to Sort, search-independent sharing,
+Add/Remove and immediate removal of all private cards after logout. It did not access the
+running backend, database or real customer storage.
+
+Manual acceptance remains: author the tables, verify real login/guest-Cart merge and the
+current customer's authoritative Wishlist, test native OS share/clipboard permissions,
+and visually compare the supplied reference. Prior Gate 10C.1/10C.3 browser failures below
+remain open and were not investigated. Hosted commerce/payment activation remains disabled;
+no backend, Auth Controller, payment/bootstrap, database, deployment or DA.live changes.
+
+## Gate 11: Customer Order History and Order Details
+
+### Architecture and exact files
+
+New reusable blocks:
+[Order History](blocks/order-history/order-history.js) and its
+[styles](blocks/order-history/order-history.css);
+[Order Details](blocks/order-details/order-details.js) and its
+[styles](blocks/order-details/order-details.css).
+
+New shared modules:
+[Order Controller](scripts/controllers/order-controller.js),
+[Order Service](scripts/services/order-service.js),
+[history contracts](scripts/models/order-history.d.ts),
+[configuration/query validation](scripts/config/orders.js),
+[Buy Again selector](scripts/selectors/order-history-selectors.js),
+[close icon](icons/close.svg), and
+[focused tests](test/order-history.test.mjs).
+
+Directly modified integration files:
+[customer HTTP](scripts/services/customer-http-service.js),
+[account access policy](scripts/config/access-policy.js),
+[Account Navigation](blocks/account-navigation/account-navigation.js),
+[account layout styles](styles/styles.css),
+[navigation tests](test/account-navigation.test.mjs),
+[access tests](test/access-policy.test.mjs),
+[strict enrollment](tsconfig.product-discovery.json), [.eslintrc.js](.eslintrc.js),
+and this README.
+
+`getOrderController(document)` shares one ref-counted controller across independent
+blocks. Its snapshot subscriptions communicate selection without cross-block DOM
+manipulation or duplicate Event Bus publications. No second order store, browser
+history persistence, checkout Order Context changes or new dependencies are introduced.
+Equivalent reads coalesce; query/selection changes abort older reads. Logout, expiry,
+customer switching, owner-attestation failures, BFCache suspension and final consumer
+release retire private presentation and late responses.
+
+`createOrderService` reuses credentialed customer HTTP and existing immutable-order
+validation. `validateOrderQuery`/`parseOrderQuery` also define the backend listing grammar.
+`selectBuyAgain` resolves exact current catalogue identities and variants using existing
+Cart/product/pricing/commerce selectors; the controller dispatches through the shared
+Commerce Controller. Current stock, capacity, prices, source, verified ownership,
+pending operations and recovery remain authoritative. Historical snapshots never change.
+Unavailable lines receive named feedback; confirmed partial additions and uncertain or
+refresh-failed outcomes are not presented as complete success. Shared notifications
+announce results once; necessary persistent partial/recovery feedback is not live-announced
+again.
+
+Historical customer orders are independent of the active checkout context. Details are
+initially hidden. CSS-only account composition expands a right-hand panel when the shared
+account layout container is at least 1072px wide, with History/Details proportions of
+1.08:1, and restores full list width on close. Narrower layouts use a separate Details
+view; Back preserves controls, pagination, card focus and relevant scroll. The existing
+900px Account Navigation breakpoint is unchanged.
+Very narrow details use a vertical tracking timeline to keep milestone names readable.
+Only recorded tracking timestamps appear. COD remains Due on Delivery.
+
+### API and migration prerequisite
+
+- `GET /v1/customer/orders`: `{orders,total,page,pageSize}`.
+- Existing `GET /v1/customer/orders/{id}`: unchanged immutable snapshot.
+- `GET /v1/customer/orders/{id}?view=history`: `{order,delivery}`.
+- Query: `search` (maximum 100 characters), `status`, `from`, `to`,
+  `sort=recent|oldest`, `page=1..100000`, `pageSize=1..20` (default 10).
+- `status=all|confirmed|processing|out_for_delivery|delivered|cancelled|returned`.
+  Dates are valid `YYYY-MM-DD`, inclusive UTC calendar days. Unknown/duplicate
+  parameters are rejected. Sorting is stable; the count reflects all matching orders,
+  not the current page.
+
+The backend requires explicit delivery migration 3 before the new local runtime starts.
+Existing immutable snapshots are unchanged and receive Confirmed with **no fabricated
+tracking timestamps**. Newly successful orders receive an actual Confirmed event in the
+existing payment completion transaction. No customer delivery mutation, cancellation,
+Returns, automatic progression, refunds or hosting activation was added.
+
+Exact backup/migration/start commands and backend file changes are in the
+[backend Gate 11 documentation](../EDS-payment-backend/README.md#gate-11-customer-order-history).
+Keep both repositories together for their shared contracts. No pinned hosted frontend
+revision or deployment was changed; do not deploy the backend alone against an older
+frontend contract checkout.
+
+### Exact DA.live authoring (manual only)
+
+Create `/account/orders` using the existing account page layout. In the DA.live block
+library, add these two tables. Merge the first/header row across both columns; keep
+exactly two columns for configuration rows. All listed settings are optional.
+
+| Order History | |
+| --- | --- |
+| Heading | Order History |
+| Description | View and manage your orders. |
+| Search Label | Search by order reference or product name |
+| Status Label | Delivery status |
+| Sort Label | Sort by |
+
+| Order Details | |
+| --- | --- |
+| Details Heading | Order Details |
+| Buy Again Label | Buy Again |
+| Back Label | Back to Orders |
+
+Place **Account Navigation, Order History, Order Details**, in that order, in one
+section. Reuse this Account Navigation table:
+
+| Account Navigation | |
+| --- | --- |
+| Heading | My Account |
+| Logout Label | Logout |
+
+That same section has:
+
+| Section Metadata | |
+| --- | --- |
+| Style | account-layout, account-background |
+
+Do not add another authored H1/introductory description or breadcrumb: Order History
+renders its configured heading and description. Remove a legacy duplicate authored
+heading manually if the existing page contains one; JavaScript never hides authored
+content. Do not put Order Details in a separate section.
+
+Page metadata:
+
+| Metadata | |
+| --- | --- |
+| Title | Order History |
+| Description | View your orders and historical order details |
+| Robots | noindex, nofollow |
+| Custom Meta Key | product-source |
+| Custom Meta Value | local |
+
+Use `dummyjson` only when intentionally choosing that current catalogue. Historical
+orders from either source remain readable; Buy Again requires the matching current
+source. Do not author direct `product-source` metadata or source query parameters.
+Preserve the existing homepage currency authority.
+
+In the existing `/data/account-navigation` sheet, add or replace **only** this row,
+retaining the other rows and avoiding duplicate route IDs:
+
+| label | routeId | enabled |
+| --- | --- | --- |
+| Order History | orders | true |
+
+Orders is now permitted by the existing protected route policy. Returns remains disabled.
+No DA.live content or navigation sheet was changed or published by the implementation.
+
+### Presentation refinement
+
+Both block Views/styles, order presentation labels and shared account layout styles
+use dark headings, compact controls/cards, neutral thumbnails and subtle lavender
+selection. Search includes the existing icon; native From/To inputs form an accessible
+UTC date range without a visible timezone suffix. Count and Sort share one row.
+Paid uses a green tick and light-green badge (with simulated-payment title); COD remains
+amber Due on Delivery, separate from delivery status. Thumbnail slots align across cards,
+and item counts use singular/plural labels. Heading, controls, count and sorting remain
+full-width above the desktop list/detail split; closing details restores the full list.
+Details formats recipient/address lines and aligns delivery/payment sections.
+Order Details has no Returns & Refunds section, and History cards omit return summary
+text. Completed full-return coverage displays Returned instead of the payment badge
+in both views; pending/partial returns retain Paid or Due on Delivery. This changes
+presentation only, not payment records or delivery status. Return functionality
+remains accessible from the dedicated Returns & Refunds account page.
+Details uses the existing cart icon, connected recorded-only tracking,
+compact historical item rows, responsive delivery/payment columns and a distinct total.
+Internal layouts use container queries rather than assuming viewport width is available.
+No Controller, Service, API, payment, ownership, pricing or Buy Again logic changed.
+Authoring tables and the compact Account Navigation remain unchanged.
+
+Refinement verification: **13 focused order tests passed**, product-discovery strict
+checking and scoped JS/CSS lint passed. Real blocks with synthetic HTTP/identity/commerce
+fixtures were checked at exact CSS widths **375, 390, 768, 1280 and 1440px**, selected and
+unselected, with no horizontal overflow; narrower desktop 1100px used separate Details.
+Screenshots covered desktop, tablet and mobile. Native keyboard selection, search,
+status/date filtering, sorting, pagination and Back preserved controls/card focus;
+a nonzero 180px list scroll position was restored exactly. This UI-only fixture used
+no database or actual backend; signed-in actual-storefront visual acceptance remains.
+No full regression was repeated.
+
+### Focused verification and manual acceptance
+
+**46 frontend tests passed**, including 13 Order History tests, existing mobile account
+navigation/access policy, payment transport/entry and Order Confirmation compatibility.
+Frontend strict profiles and integrity passed with zero diagnostics. Scoped JS/CSS lint
+passed. The backend's **14 targeted history/account-payment HTTP tests passed** and its
+customer-payment strict contracts passed; earlier green payment regression evidence was
+reused, with the directly outdated migration fixture corrected and rechecked.
+No full application regression was repeated.
+
+The isolated browser uses a disposable synthetic database, the real Order Service and
+both real blocks; identity and commerce dispatch are injected test doubles, not a change
+to production authentication. No actual customer storage or running backend was used.
+Desktop 1440px and mobile 320/375px plus tablet 767/769px were checked for initial full-width
+listing, selected details, overflow, image containment and 44px targets. Initial viewport
+sizing at the integrated browser's 80% zoom checked both adjacent tablet widths; the
+presentation refinement below uses device emulation to verify exact 768px.
+Search, delivery/date filters, sorting, pagination, Back/focus, keyboard selection,
+mobile disclosure/Escape, retry after transport errors, partial Buy Again notifications,
+immutable historical prices and immediate private-data retirement on logout were exercised.
+Mobile Back restored the recorded scroll position exactly. Account Navigation sign-in
+now preserves the validated current account destination instead of always returning
+Orders visitors to Profile; disabled destinations retain the existing safe fallback.
+The documented SQLite backup command was also verified against disposable data.
+
+Manual acceptance after you execute the safe backend migration/restart and author the
+page: sign in as the synthetic customer; check old/new Card and COD orders; verify search,
+filters, paging, desktop panel and mobile Back; Buy Again at current prices; then log out
+or switch customers and verify private orders disappear. Use a second customer to verify
+ownership. Confirm real account-Cart recovery, unavailable variants and native keyboard
+behavior on your target browsers. The actual migration, DA.live authoring, real customer
+end-to-end validation and existing Gate 10C.1/10C.3 unclassified browser failures remain
+open; their previous tracker is preserved. Hosted commerce/payment remains disabled.
+
+## Gate 10E: Mobile Account Navigation and Wishlist toolbar
+
+Below the existing 900px account-layout breakpoint, Account Navigation is a
+default-collapsed disclosure showing the verified customer's greeting and the active
+authored page label/icon. Enabled sheet links and separated Logout appear on expansion.
+Enter/Space, Escape with focus restoration, link navigation, responsive transitions,
+identity retirement and lifecycle cleanup are supported. Desktop presentation and
+configuration-gated Orders/Returns are preserved. No navigation sheet changes are needed.
+
+The Wishlist toolbar now places an outlined, accessible Share Wishlist icon immediately
+right of Sort. Narrow screens use a full-width search followed by Sort/Share. Sharing,
+clipboard fallback, notifications, commerce commands and Product Card layout are unchanged.
+Shared mobile account layout uses softer purple, 16px gutters/spacing and 44px controls.
+
+Verification: **52 focused tests passed, zero failed** across Account Navigation, Wishlist,
+Profile, Addresses and account layout. Strict profiles/integrity and scoped JS/CSS lint
+passed. Disposable synthetic browser pages confirmed all three account pages at effective
+320/375/1440px and both 767/769px around the requested 768px tablet width: no horizontal
+overflow, collapsed/expanded navigation, active links, keyboard/focus, logout/private-data
+retirement, responsive transitions and Wishlist sharing. Browser zoom at 80% prevents an
+exact 768px effective viewport with integer viewport sizing; exact-width manual acceptance
+and native OS share/clipboard permissions remain. Desktop, mobile collapsed/expanded and
+tablet screenshots were visually inspected. No full regression, backend/database changes,
+deployment, hosted activation or DA.live edits were performed. Earlier tracked failures
+remain open.
+
+## Gate 10C.3: Local-only activation
+
+The existing Commerce Lifecycle now starts before eager consumers and uses the same
+document Commerce Controller. Authentication restoration starts early without delaying
+public browsing; unknown/unavailable identity still blocks commerce authority and writes.
+Catalogue/source establishment drives the existing lifecycle subscription. Checkout
+continues to require verified ownership and authoritative commerce readiness.
+
+Both flags share the exact-origin gate in commerce configuration:
+`http://localhost:3000` or `http://localhost:4191` only. Hosted origins, HTTPS localhost,
+127.0.0.1 aliases and other ports remain disabled, even if transport allowlists change.
+There is no new controller, service or store. Existing logout/pagehide retirement and
+BFCache authentication/reacquisition are reused, not replaced by bootstrap listeners.
+
+**Changed frontend files:** [bootstrap](scripts/scripts.js),
+[commerce configuration](scripts/config/commerce.js),
+[payment configuration](scripts/config/payment.js),
+[activation tests](test/commerce-activation.test.mjs) (created),
+[producer tests](test/account-cart-payment-producers.test.mjs),
+[development guidance](.github/skills/product-discovery-development/SKILL.md) and this README.
+Backend changes and exact user-executed backup/startup commands are in
+[backend guidance](../EDS-payment-backend/README.md): runtime configuration/contracts,
+runtime option forwarding, configuration tests and disposable producer fixtures only.
+No actual database, running backend, DA.live content or hosted deployment was changed.
+
+### Verification and open acceptance items
+
+- Final targeted frontend run: **194 tests, 193 passed, one failed**. Activation/origin
+  gates, automatic merge, account ownership, reservation/payment recovery, coordinated
+  guest writers, checkout and functional Listing/product navigation cases passed.
+- The one failure is the carried-forward protected browser test:
+  `Runtime.enable` timeout at `navigate:local:/local/order-confirmation`.
+  It passed in Gate 10C.2 but recurred here; it remains unclassified and open.
+  The intermediate public-Cart stall was corrected by exact-origin gating and
+  nonblocking restoration; assertions were not weakened.
+- Backend targeted configuration/preparation and legacy recovery: **three passed**,
+  using disposable databases. Frontend strict profiles/integrity/contracts and both
+  backend contract profiles passed. Scoped lint and whitespace checks passed.
+- Actual same-origin browser tabs exercised native Web Locks: exclusive source ownership,
+  busy rejection in both directions, release/reacquisition with newer storage preserved,
+  exclusive short registry locks and zero held locks afterward. Unapproved ephemeral
+  browser origin correctly kept both activation flags off.
+- A separate fully isolated local-bootstrap browser attempt was refused by the integrated
+  browser's storage-affinity restriction before creating a page or making backend requests.
+  No unsafe shared-storage fallback was used. Activated account/payment UI journeys remain
+  manual cutover checks after the user restarts the backend with enforcement.
+- All earlier Header/PDP and unclassified browser tracker entries remain open. Functional
+  navigation unit/Listing checks do not close the long PDP browser-navigation timeout.
+  Cosmetic fixes are deferred. No additional full regression was run; Gate 10C.2's
+  1,641-pass/zero-failure/six-skip result remains historical evidence, not current acceptance.
+
+### Manual local cutover checks
+
+Execute the backend backup/startup commands yourself, retaining existing private settings.
+Do not migrate an unprepared database without separate approval. Use an existing frontend
+server at an approved origin and close mixed-version tabs before testing.
+
+1. For Local and DummyJSON, build guest Cart intent, log in and verify one automatic merge,
+   preserved historical Wishlist/saved entries and no repeated merge on notifications/reload.
+2. Exercise account Cart/Wishlist/Header in two tabs: ownership switches must hide private
+   data; a competing guest writer must show busy, then reacquire current storage safely.
+3. Checkout the full authoritative Cart; inspect revision/entry IDs and reservations.
+   Verify success refreshes account Cart without browser subtraction.
+4. Interrupt merge/payment responses and reload: recover the original ID with GET only.
+   Failed Cart refresh must retain payment success and stale/non-mutable Cart state.
+5. Logout/switch customer during requests, use Back/Forward and BFCache, and verify immediate
+   retirement, no stale counts, preserved fences and no mutation replay.
+6. Verify Listing-to-PDP navigation and intended destination restoration. Keep unresolved
+   content/lifecycle assertions tracked separately from cosmetic presentation issues.
+
+## Gate 10C.2: Default-off account Cart payment
+
+Implementation and focused verification are complete. Production account commerce and
+account payment remain **disabled**; this gate does not approve their activation.
+No backend, actual database, running backend, Auth Controller, bootstrap, EDS block or
+DA.live changes were made.
+
+### Flow and reusable functions
+
+- `selectAccountCartCheckout` adds explicit opt-in eligibility to existing Cart/Order
+  selectors: an authoritative ready account snapshot, full entry identities, no
+  reservations, no commerce recovery/conflict and no processing/unknown payment.
+  Existing catalogue availability, stock, pricing, forms and checkout draft checks remain.
+- Order Context captures the full Cart as `{version:2, source, cart:{revision, entries}}`,
+  with original entry IDs, merchandise IDs, variants and quantities plus the existing
+  money, shipping, coupon, payment and fulfilment fields. Changes after preparation
+  invalidate admission; there is no automatic rebasing.
+- Existing payment commands route to `submitCartOrder`; duplicate in-flight IDs share
+  one promise and another account admission is rejected during payment uncertainty.
+  Existing customer transport supplies verified owner attestation, credentialed requests,
+  fresh single-use CSRF, limits and error classification.
+- Payment Service uses existing `POST /v1/customer/cart-orders`,
+  `GET /v1/customer/cart-submissions/{id}` and owner/source unresolved discovery.
+  The backend reserves and reconciles account quantities. No frontend subtraction occurs.
+- Existing Payment Workflow prioritizes durable recovery before dispatch and performs
+  GET-only checks/discovery after uncertainty. Rejected/uncertain submissions never replay
+  automatically. Confirmation still reads the existing customer orders endpoint.
+- Fresh validated payment provenance determines cleanup, not the current commerce mode.
+  Account completion uses the shared Commerce Controller's `refresh` rather than the
+  guest purchased-Cart journal. A failed refresh retains successful payment status and
+  the original ticket; Order Context marks the Cart stale/non-mutable. Released reservations
+  also require authoritative refresh before retiring a failed/timed-out payment ticket.
+  Retired owner/source responses cannot refresh, subtract or acknowledge another scope.
+
+### Recovery compatibility and limitations
+
+The existing `product-discovery.payment-submission.v2.{source}.{customerId}` key remains.
+Legacy v2 records retain their exact five-field shape and purchased-line provenance.
+Account v3 records contain only
+`{version:3, source, customerId, submissionId, purchasedLines:null,
+mode:'account-cart', cartRevision}`. The revision is original admission metadata, or
+`null` for GET-discovered work. No snapshots, receipts, credentials, fulfilment, profile
+or authentication epochs are persisted. Versions, owners, sources and modes are strictly
+validated; corrupt or ambiguous storage blocks new admission.
+
+Durable preparation precedes dispatch. A crash between those steps can leave a ticket
+whose lookup returns 404; it remains unresolved, potentially indefinitely, rather than
+permitting an unsafe replacement. Backend reservations/idempotency remain authoritative;
+browser storage is not a cross-tab payment transaction or a replay queue.
+Historical settlement revisions are not installed as the current Cart revision.
+
+### Exact Gate 10C.2 files
+
+**Created:** [account payment tests](test/account-cart-payment.test.mjs),
+[disposable producer tests](test/account-cart-payment-producers.test.mjs).
+
+**Modified runtime/contracts:**
+[customer endpoint configuration](scripts/config/customer-http.js),
+[payment opt-in configuration](scripts/config/payment.js),
+[payment constants](scripts/constants/payment-constants.js),
+[customer payment types](scripts/models/customer-payment.d.ts),
+[workflow/payment types](scripts/models/payment.d.ts),
+[Payment Service](scripts/services/payment-service.js),
+[Recovery Service](scripts/services/payment-recovery-service.js),
+[payment commands](scripts/state/internal/payment-commands.js),
+[App State](scripts/state/app-state.js),
+[commerce selectors](scripts/selectors/commerce-selectors.js),
+[Cart selectors](scripts/selectors/cart-selectors.js),
+[Order selectors](scripts/selectors/order-selectors.js),
+[Payment Workflow](scripts/checkout/payment-workflow.js),
+[Order Context](scripts/controllers/order-context.js).
+
+**Modified fixtures/configuration/documentation:**
+[Order Context tests](test/order-context.test.mjs),
+[billing/preparation tests](test/payment-billing.test.mjs),
+[lint configuration](.eslintrc.js),
+[development skill](.github/skills/product-discovery-development/SKILL.md)
+and this README. Fixture updates preserve behavioral assertions and model normalized
+account variants; lint overrides follow the existing producer-test conventions.
+
+### Verification and activation blockers
+
+- Focused payment, billing, UI, reservation, owner and producer suites: **160 passed,
+  zero failed**; includes three producer tests using disposable SQLite and ephemeral ports.
+- One bounded final frontend regression: **1,647 total; 1,641 passed, zero failed,
+  six existing skips**. Compiler-integrity regression cases passed.
+- Both strict profiles and compiler/contract checks: **zero diagnostics**; protected
+  enrollment remains **112/147 (76.2%)**. Scoped lint: **zero errors/warnings**.
+  Whitespace checks passed.
+- No new outstanding Gate 10C.2 verification failures. The protected-navigation browser
+  case passed in this run, but this does not diagnose or close its earlier Gate 10C.1
+  timeout. All prior Gate 10C.1 tracker entries below remain open; separate Header/PDP
+  journeys were not rerun or investigated.
+- Activation still requires Gate 10C.1 acceptance, approved lifecycle/payment cutover
+  and mixed-client rollout. Account-payment browser UX under an activated lifecycle
+  remains a later cutover verification task. No UI redesign or new architectural layer
+  was introduced.
+
+## Gate 10C.1: Shared commerce consumers
+
+Listing, Product Actions, Cart/Save for Later and Header now consume one App State
+snapshot. Related Products remains unchanged because it has no commerce actions.
+`getCommerceController(document)` returns one shared Controller for consumers and
+future default lifecycle activation; disconnecting a view does not dispose it.
+Production authentication-commerce activation remains **disabled**.
+
+Consumer flow: block -> `createCommerceInteraction` -> shared Commerce Controller
+intent -> existing guest command or account Commerce Service -> App State -> existing
+Pub/Sub/Event Bus renderers. Blocks do not select storage authority or call commerce APIs.
+The stateless internal consumer helper adds no store or subscribers.
+
+Controller intents: `addToCart`, `setCartQuantity`, `removeFromCart`,
+`setWishlistSelected`, `moveCartItemToSaved`, `restoreSavedItem`, `removeSavedItem`,
+`acknowledgeCartPriceChange`, `retryCommercePersistence`, `recoverCommerce`,
+`refreshCommerce` and `retryGuestMerge`. Results contain outcome/refresh/durability,
+safe codes and warning codes, never private receipts or account snapshots.
+
+Guest Wishlist additions are denied with “Please log in to add items to your wishlist.”
+Historical guest records still hydrate and can be removed; no automatic migration occurs.
+Verified authentication while account activation is disabled never falls back to a browser
+Wishlist addition. Central configuration owns notices and error messages.
+
+Interaction pending tokens are UI-only and per target, preserving unrelated guest actions.
+Uncertain operations permit original-ID GET recovery, not replay. A committed mutation
+with failed refresh is still committed; refresh is required before new account admission.
+Cart controls preserve unavailable merchandise IDs and enforce backend reservation limits.
+Owner/source retirement invalidates pending feedback and hides stale private projections.
+
+Remaining cutover requirements: approved lifecycle bootstrap, all consumer readiness,
+account payment integration and mixed-client/Web Locks rollout approval. Legacy payment
+admission and browser purchased-Cart cleanup remain guest-only. Gate 10C.2 account
+payment integration is implemented separately above, with activation disabled.
+Browser fixtures seed historical Wishlist data explicitly; they do not bypass production
+guest-addition restrictions. Broader unrelated PDP fixture debt is reported separately.
+
+### Gate status: implementation complete, acceptance pending
+
+Exact Gate 10C.1 file inventory (relative to this repository):
+
+**Created:** [consumer commands](scripts/controllers/internal/commerce-consumer-commands.js),
+[interaction helper](scripts/utils/commerce-interaction.js),
+[consumer tests](test/commerce-consumer-commands.test.mjs),
+[interaction tests](test/commerce-interaction.test.mjs),
+[strict consumer contracts](test/commerce-consumer-contracts.ts),
+[historical guest fixtures](test/commerce-guest-fixtures.js).
+
+**Modified runtime:** [Commerce Controller](scripts/controllers/commerce-controller.js),
+[Lifecycle](scripts/controllers/commerce-lifecycle.js),
+[Discovery Context](scripts/controllers/product-discovery-context.js),
+[configuration](scripts/config/commerce.js),
+[commerce types](scripts/models/commerce.d.ts),
+[App State](scripts/state/app-state.js),
+[commerce selectors](scripts/selectors/commerce-selectors.js),
+[Cart selectors](scripts/selectors/cart-selectors.js),
+[Listing](blocks/product-listing/product-listing.js),
+[Product Actions](blocks/product-actions/product-actions.js),
+[Cart](blocks/shopping-cart/shopping-cart.js),
+[Header](blocks/header/header.js),
+[Product Card](components/product-card/product-card.js),
+[Product Card types](components/product-card/product-card.types.d.ts).
+
+**Modified tests/configuration/documentation:**
+[controller fixtures](test/commerce-controller-fixtures.mjs),
+[App State tests](test/app-state.test.mjs),
+[producer tests](test/commerce-service-producers.test.mjs),
+[PDP suite](test/pdp-blocks.browser.js),
+[PDP journey](test/pdp-journey.mjs),
+[payment fixtures only](test/payment.browser.js),
+[Cart journey](test/shopping-cart-journey.mjs),
+[Header journey](test/header-journey.mjs),
+[Listing tests](test/product-listing-progressive.test.mjs),
+[Product Card tests](test/product-card.test.mjs),
+[strict profile](tsconfig.product-discovery.json),
+[protected baseline](test/typecheck-baseline.json),
+[lint configuration](.eslintrc.js),
+[development guidance](.github/skills/product-discovery-development/SKILL.md)
+and this README.
+
+- One bounded final frontend regression: 1,616 passed, one failed, six existing skips
+  (1,623 total). The failure is the real-Chrome protected-navigation test:
+  `Runtime.enable` timed out at `navigate:local:/local/order-confirmation`.
+  A focused isolated retry reproduced it. This is a browser-protocol timeout,
+  not a demonstrated authorization failure; its root cause remains unclassified.
+- Listing/Product Card focused verification: 32 passed, zero failed. The pending-focus
+  defect was corrected: temporary pending disablement is not exhausted inventory.
+  The fixtures use a bounded explicit clock and strict node-identity assertions rather
+  than recursive comparisons of circular DOM nodes; timing thresholds are retained.
+- Cart browser journey: 81 assertions, zero page errors, Local and DummyJSON,
+  including Save for Later, persistence failures, BFCache, focus and responsive layouts.
+- PDP browser suite: 274 passed, 19 failed. All migrated Product Actions/Wishlist
+  cases passed. Remaining assertions concern Information structured/decorative content,
+  disclosure and mutation stability; composition block order; Details normalized/HTML-like
+  content. These unchanged-feature failures are not proven to be pre-existing.
+  Missing native-key bindings remain reported skips.
+- Header journey stops at the existing shared-command typography assertion; earlier
+  commerce scenarios pass. The long PDP journey stops waiting for the loaded Listing
+  link. Neither root cause is classified; do not treat these as acceptance passes.
+- Both strict profiles, integrity/contracts: zero diagnostics; protected scope
+  112/147 (76.2%). Scoped lint and whitespace checks passed.
+
+Gate 10C.1 is implementation complete, acceptance pending. Resolve the critical protected-navigation
+browser timeout and classify remaining browser failures before claiming complete verification.
+No backend, Auth Controller, Payment Workflow, production bootstrap or Related Products
+implementation changes were made. A small default lifecycle Controller-selection change
+ensures the future opt-in lifecycle shares the consumer instance; activation stays disabled.
+
+### Gate 10C.1 outstanding regression tracker
+
+All failures remain open. No Gate 10C.2 work may implicitly close or reclassify them.
+The final regression was 1,616 passed / one failed / six skipped; the separate PDP
+browser suite was 274 passed / 19 failed. Exact outstanding assertions follow.
+
+| Suite / exact failing test name | Scope / observed failure | Status and impact |
+| --- | --- | --- |
+| real Chrome gates Eager initialization, restores intended navigation and protects checkout ownership | `Runtime.enable` timeout at `navigate:local:/local/order-confirmation`; isolated retry reproduced | Open, critical acceptance blocker; browser-protocol timeout, root cause unclassified |
+| Header: responsive navigation and lifecycle | `Shared command type` typography assertion | Open; not demonstrated to be a commerce defect |
+| PDP journey: initial Listing navigation | Loaded Listing-link wait times out | Open; consumer navigation verification incomplete, root cause unclassified |
+| Information: local/dummyjson structured cells and three checked features match JSON | Structured specification assertion | Open; two PDP failures, origin unproven |
+| Information: local/dummyjson decorative hardware icons and exact configured values | Content/icon assertion | Open; two PDP failures, origin unproven |
+| Information: local/dummyjson demonstration claims are disclosed, never genuine comparisons | Disclosure assertion | Open; two PDP failures, origin unproven |
+| Information: local/dummyjson currency transitions, stable nodes and instance lifecycle | `Unchanged shared updates must not mutate Information nodes` | Open; two PDP failures, origin unproven |
+| local/dummyjson: Composition: complete | `Authored block order stays unchanged` | Open; two PDP failures, origin unproven |
+| local/dummyjson: Composition: without Details | `Authored block order stays unchanged` | Open; two PDP failures, origin unproven |
+| local/dummyjson: Composition: without Related | `Authored block order stays unchanged` | Open; two PDP failures, origin unproven |
+| local/dummyjson: Composition: without product-actions | `Authored block order stays unchanged` | Open; two PDP failures, origin unproven |
+| local/dummyjson: Details normalized content, semantics and introduction | Normalized-content assertion | Open; two PDP failures, origin unproven |
+| local: Details HTML-like text is inert | Inert-content assertion | Open; one PDP failure, origin unproven |
+
+Existing six frontend skips and separately reported native-key/browser fixture skips
+remain tracked limitations, not passes. The pending-focus defect and Listing fixture
+stall are resolved; all migrated Product Actions/Wishlist browser cases and the
+81-assertion Cart journey passed. Production account activation remains disabled.
+
+## Gate 10B.3: Opt-in authentication lifecycle and durable commerce recovery
+
+The running storefront remains unchanged. [Commerce Lifecycle](scripts/controllers/commerce-lifecycle.js)
+defaults to `enabled: false`: no subscriptions, activation, recovery writes or requests.
+There is no production bootstrap/block wiring and no account-payment integration.
+Auth Controller owns authentication, Commerce Controller owns operations and App State
+owns the only active account snapshot. The lifecycle adds only reconciliation scheduling;
+the approved private [operation recovery helper](scripts/controllers/internal/commerce-operation-recovery.js)
+has no state store, subscribers, authentication logic or operation slot.
+
+### Lifecycle and dependency flow
+
+Auth State + App State subscriptions -> Lifecycle -> Commerce Controller ->
+Commerce Service / Recovery Service / Coordination Service -> App State commands.
+
+| Verified condition | Behavior inside the opt-in boundary |
+| --- | --- |
+| Unknown, unavailable or expired authentication | Immediately retire private account data and requests; block, never assume anonymity |
+| Registration without verified authentication | No account activation |
+| Source unresolved | Block until explicit selection or catalogue initialization establishes the source |
+| Confirmed anonymous | Acquire exclusive source writer lease; reject unresolved merge fences; reconcile current guest storage |
+| Verified customer | Activate account, check registry before readiness, load current snapshot, then recover existing tickets |
+| No ticket/conflict and eligible nonempty guest Cart | Request one automatic initial merge with a caller-owned ID |
+| Repeated/reentrant notifications, same-session updates | Coalesce the existing activation; do not initiate another merge |
+| Logout, customer/source switch or disposal | Abort and retire immediately; retain durable fences and recovery evidence |
+| Navigation/BFCache | Release ownership on pagehide; reuse Auth Controller lifecycle restoration before reactivation |
+
+Existing tickets always precede new merge admission. Rejected merges retain their
+ticket, including across reload, and require an explicit subsequent `mergeGuestCart`
+attempt. That attempt obtains fresh rejection evidence before atomically replacing
+the rejected ticket. Uncertain operations permit GET-only recovery: no replay,
+replacement IDs, rebasing or polling. A lookup 404 can remain unresolved indefinitely.
+A snapshot refresh alone cannot resolve an uncertain operation.
+An initialized default catalogue source is eligible only inside the installed writer
+boundary. Detached callers still require explicit source selection; idle catalogue
+defaults never establish a source.
+An admitted merge rejected without a durable backend receipt retains its prepared
+ticket; a later lookup 404 cannot authorize replacement and can require indefinite
+fail-closed recovery. Storage failure before ticket admission creates no backend mutation.
+
+### Durable recovery contract
+
+[Recovery Service](scripts/services/commerce-recovery-service.js) uses the versioned
+`product-discovery.commerce-recovery.v1` localStorage registry:
+
+```json
+{
+  "version": 1,
+  "tickets": [{
+    "customerId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "source": "local",
+    "operationId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "originalRevision": null,
+    "command": {"kind": "merge", "input": {"items": [{"productId": "synthetic", "variantId": null, "quantity": 2}]}},
+    "createdAt": 0,
+    "phase": "prepared",
+    "confirmedOutcome": null,
+    "guest": {"cartFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "cleanup": null}
+  }]
+}
+```
+
+Ordinary commands retain their original revision and validated input/entry ID; `guest`
+is null. Phases are `prepared`, `receipt-confirmed`, `cleanup-prepared`,
+`cleanup-confirmed`. Cleanup adds `{before, after}` full-envelope SHA-256 fingerprints.
+Only merge has a null revision. No account snapshots, private receipts, credentials,
+profiles or process-local epochs are stored.
+
+Bounds are eight tickets, 40 KiB per ticket and 256 KiB for the registry; one outstanding
+operation per customer/source and one merge per source across customers. There is no
+expiry or eviction. Exact schema, command, identity, cardinality and byte validation
+precedes use. Mutation dispatch requires verified write/readback under the registry
+lock. Invalid/missing known evidence, capacity or ambiguous storage failure blocks
+admission. Stored phases/outcomes are hints, not proof: reload recovery obtains fresh
+owner-attested backend receipts and validates original command-specific merchandise
+and per-merchandise quantities, not merely aggregate totals. Ambiguous catalogue
+canonicalization fails closed; receipt revisions never replace the latest snapshot revision.
+
+### Merge, cleanup and crash windows
+
+Acquire source lease -> reread fences/storage -> reconcile and durably flush guest
+intent -> persist original ticket -> dispatch existing atomic merge endpoint ->
+validate fresh receipt -> persist cleanup journal -> verify current guest envelope ->
+clear only unchanged Cart intent -> verify cleanup -> refresh account -> retire ticket.
+Guest Wishlist/Save for Later are never migrated and current entries are preserved.
+Current guest merchandise/quantities must independently match the freshly confirmed
+command as well as the recorded fingerprint; tampered hashes alone cannot authorize cleanup.
+Any Cart divergence preserves the entire current Cart; no quantity subtraction or
+restoration of stale suspended storage is attempted.
+
+| Interruption | Safe recovery |
+| --- | --- |
+| Before ticket durability | No mutation dispatch; preserve guest intent |
+| Prepared ticket, before dispatch | GET only; 404 is not proof of failure and may fence indefinitely |
+| Backend commit, before receipt journal | Keep original ticket and guest Cart; obtain fresh receipt |
+| Receipt confirmed, before cleanup journal/write | Preserve guest Cart; freshly validate receipt and prepare journal |
+| Cleanup write, before confirmation | Match after fingerprint plus empty Cart to avoid repeating cleanup; mismatches block reconciliation |
+| Cleanup confirmed, refresh/retirement failed | Keep committed evidence/fence; recover through GET and refresh |
+| Logout/customer switch at any window | Retire private state, never transfer the ticket to another customer |
+
+### Browser coordination and cutover limits
+
+[Coordination Service](scripts/services/commerce-coordination-service.js) uses native
+Web Locks only: exclusive source writer leases and short registry locks, in source ->
+registry order, with explicit busy/unavailable outcomes. All current guest writers
+participate through App State: commands/no-ops, hydration, retry, price acknowledgement,
+catalogue price reconciliation and purchased-Cart cleanup. Released/disposed ownership
+cannot write stale guest intent; reacquisition rereads current storage and fences.
+
+One cooperating guest document per source is writable; competing tabs are read-only/
+busy until ownership is released and reconciliation is explicitly requested or a fresh
+lifecycle activation occurs. Locks do not coordinate different origins, old clients,
+extensions or nonparticipating writers. Storage loss/tampering and mixed-version rollout
+therefore prevent unconditional exactly-once cleanup or confidential browser storage.
+There is no simulated localStorage-lock fallback or dependency addition.
+
+Gate 10C activation remains blocked by consumer migration, approved payment cutover,
+coordinated deployment of every guest writer, Web Locks availability, and UX for busy,
+unresolved/rejected tickets, storage failure and reconciliation-required Cart divergence.
+Legacy payment admission and purchased-Cart cleanup still reject account/blocked modes.
+
+Public additions:
+
+- Lifecycle: `start`, `reconcile`, `dispose`.
+- Controller: `connectGuestWriter`, `acquireGuestWriter`, `hasGuestCart`,
+  `mergeGuestCart`, `recoverPendingOperation`; existing operation APIs remain.
+- Recovery: `read`, `fenced`, `owns`, `prepare`, `update`, `retire`.
+- Coordination: `acquireGuest`, `updateRegistry`; lease `isCurrent`, `release`.
+- Validation: `validateRecoveryTicket`, `decodeRecoveryRegistry`, `fingerprintGuest`,
+  `validateCommandReceipt`.
+- App State: `installCommerceWriter`, `blockCommerce`, `setCommerceRecoveryStatus`,
+  `hasGuestCart`, `prepareGuestMerge`, `readGuestCommerce`, `writeGuestCommerce`.
+
+### Gate verification
+
+Final frontend regression run: 1,598 passed, zero failed and six existing skips.
+Disposable backend suites: 109 passed, zero failed. Three actual same-origin browser
+checks passed for native writer exclusion, registry exclusion and lease reacquisition.
+Both strict profiles and the combined compiler-integrity/contract runner passed with
+zero diagnostics; protected strict enrollment is 110/145 (75.9%). Scoped implementation
+and commerce-test lint passed. The supplemental legacy App State/payment-billing
+fixture lint retains 26 pre-existing errors; no rules or assertions were weakened.
+Whitespace checks passed. These checks do not authorize production activation or
+verify a mixed-version deployment.
+
+## Gate 10B.2: Detached Commerce Controller and App State
+
+[Commerce Controller](scripts/controllers/commerce-controller.js) coordinates the
+stateless Commerce Service and [internal App State commands](scripts/state/internal/commerce-commands.js).
+It is DOM-independent and is **not wired into storefront authentication or blocks**.
+App State remains the single active snapshot: top-level `cart`, `wishlistIds` and
+`savedForLater` are compatibility projections; `commerce` adds mode/readiness,
+owner/epoch/generation/source, validated backend revision, Wishlist entry metadata,
+staleness and the current operation. It does not retain a second backend snapshot.
+
+Create with `createCommerceController()`. Explicit `activateAccount(source)` loads a
+verified account; `activateGuest(source)` requires verified anonymity; `retire`,
+`suspend` and `dispose` invalidate requests and clear private active data immediately.
+Auth State is observed only to retire a previously activated scope, never to activate
+one or silently fall back to guests. `refresh` coalesces compatible reads.
+Cart/Wishlist/save/restore/remove methods take caller-owned operation IDs and dispatch
+against the latest authoritative revision. `recoverOperation(id, {kind})` is GET-only
+and must match the current uncertain operation's original owner/source/identity/kind.
+
+One mutation slot is installed before notification; there is no queue, replay,
+rebasing, replacement ID or polling. Account updates are server-confirmed. A committed
+receipt remains committed if refresh fails; its historical revision never advances
+the active revision. Snapshot refresh or lookup 404 alone cannot resolve uncertainty.
+Decreasing revisions and inconsistent content at equal revisions are rejected.
+Existing subscriptions and `CART_CHANGED` are reused after atomic commits; pending
+metadata alone produces no Cart event. Events contain only existing non-private facts.
+
+Guest intent and persistence diagnostics are suspended privately inside the internal
+command boundary. Account data never enters guest persistence or legacy guest writes.
+Explicit anonymous restoration reconciles readable current guest storage, preserving
+unsaved divergent intent or failing closed with `GUEST_RECONCILIATION_REQUIRED`.
+Gate 10B.3 adds opt-in reconciliation and merging; the guest persistence schema remains v3.
+
+[Commerce selectors](scripts/selectors/commerce-selectors.js) expose readiness and
+mutation capabilities while preserving unresolved catalogue identities, stable entry
+IDs, reservations and safe metadata lookup for opaque Wishlist IDs. Unreserved intent
+is not verified inventory. Account and blocked modes cannot enter legacy checkout,
+payment admission or browser purchased-Cart cleanup, including direct command calls.
+Guest behavior and unrelated discovery/comparison/checkout state are preserved.
+
+Gate 10B.3 adds persistent recovery and detached authentication lifecycle integration.
+Block migration and account-payment cutover still require separate approval before
+production account-commerce activation.
+
+## Gate 10B.1: Customer Commerce Service foundation
+
+`scripts/services/commerce-service.js` is a stateless customer-commerce API adapter.
+It reuses the Customer HTTP Service; `scripts/services/commerce-validation.js`
+validates exact, bounded contracts and returns detached, deeply frozen data.
+Customer types extend `scripts/models/commerce.d.ts` without replacing browser
+Cart, Wishlist or persistence contracts. Limits live in `scripts/config/commerce.js`.
+
+Create the service with `createCommerceService()`. Every operation takes an explicit
+`local` or `dummyjson` source, expected `customerId`, live `canDispatch` guard and
+optional `signal`/`onDispatch`. Ordinary mutations additionally require a caller-owned
+`operationId` and scope `revision`; guest merges require the operation ID and must
+omit revision. The transport sends credentialed requests, fresh CSRF, Idempotency-Key
+and ordinary-mutation If-Match. Commerce limits and headers do not enter CSRF requests.
+
+Public methods are `readSnapshot`, `addCartEntry`, `updateCartEntry`,
+`removeCartEntry`, `addWishlistEntry`, `removeWishlistEntry`, `saveCartEntry`,
+`restoreSavedEntry`, `removeSavedEntry`, `mergeGuestCart`, `getOperation` and `dispose`.
+Updates set absolute quantities; saved entries are quantity-free and restore one unit.
+Wishlist is product-level and retains `addedAt`.
+
+Mutation results discriminate committed and durable rejected receipts. Generic
+failures throw sanitized `CommerceServiceError` with status, uncertainty, Retry-After
+and retry classification. No automatic mutation retry or operation-ID replacement
+occurs. Ledger hard-cap errors may require operator intervention, not merely waiting.
+Private outcomes require owner attestation and exact source/revision ETags.
+
+Operation lookup returns HTTP 200 containing the original `{status, revision, body}`
+receipt, including original 204/null or 409 outcomes. Historical receipt revisions
+are not current Cart revisions, and absent historical `reservedQuantity` stays absent.
+Lookup 404 does not establish that an uncertain mutation failed.
+Snapshot reservations are mandatory; quantity minus reserved quantity is unreserved
+Cart intent, not verified inventory. STOCK_UNVERIFIED never establishes Checkout eligibility.
+
+Gate 10B.1 alone does not adopt account commerce into App State, publish events, change
+authentication orchestration, persist recovery tickets, clear guest Cart or integrate
+Cart payment endpoints. Existing Auth/Account/Payment defaults remain unchanged.
+Only currently configured local origins are enabled. UI adoption and payment transition
+are deferred to later approved gates.
+
+Focused verification:
+`node --test test/commerce-service.test.mjs test/commerce-service-producers.test.mjs`.
+Producer tests use temporary databases and ephemeral HTTP ports, never the running backend.
+
 ## Current architecture
 
 This is a vanilla Adobe Edge Delivery Services storefront with reusable blocks under `blocks/`, shared runtime code under `scripts/`, catalogue data under `data/`, and browser/native fixtures under `test/`. The application supports Local JSON and DummyJSON sources, exact source-matched routes, and shared immutable App State.
+
+## Gate 9C: Account Navigation and User Profile
+
+Profile is the only enabled account destination. The existing Header remains unchanged.
+The reusable account section preserves authored order and supports future independent
+right-column blocks. Account/Auth Controllers, the generic form engine and existing
+revision-only Event Bus contracts remain authoritative; no new events or identity
+store are introduced. Profile reads are demanded by the Profile block, not every page.
+
+Authoring instructions:
+[central navigation sheet and block](blocks/account-navigation/README.md),
+[Profile block, section arrangement and page metadata](blocks/user-profile/README.md).
+No DA.live content, backend/database changes, hosted deployment or Gate 9D work is included.
+
+The DA.live layout correction supports section classes already produced from authored
+Section Metadata, as well as raw metadata fixtures. Both paths create the same reusable
+sidebar/content columns, preserve authored order and place future independent blocks
+in the right column. The browser fixture now uses actual class-based delivery.
+Profile editing instructions appear only during editing through existing runtime help;
+valid read-only inputs have token-derived neutral borders. Header and authentication
+behavior are unchanged. Authenticated localhost verification remains manual.
+Correction validation passed 46 focused tests, both relevant strict profiles,
+scoped JS/CSS lint and nine-file whitespace checks. Processing the actual authored
+localhost response creates one sidebar/content layout, preserving block identity,
+order and lifecycle status. No additional full regression batch was run.
+
+### Gate 9C file inventory
+
+Frontend root: `C:\Users\mahala\EDS-block\EDS-block-product`.
+All entries below are relative to that full root.
+
+Created:
+
+- `blocks\account-navigation\account-navigation.js`
+- `blocks\account-navigation\account-navigation.css`
+- `blocks\account-navigation\README.md`
+- `blocks\user-profile\user-profile.js`
+- `blocks\user-profile\user-profile.css`
+- `blocks\user-profile\README.md`
+- `scripts\config\account-navigation.js`
+- `scripts\config\profile-forms.js`
+- `scripts\forms\profile.js`
+- `scripts\utils\account-layout.js`
+- `icons\edit.svg`
+- `icons\logout.svg`
+- `test\account-ui-fixtures.mjs`
+- `test\account-layout.test.mjs`
+- `test\account-navigation.test.mjs`
+- `test\profile-forms.test.mjs`
+- `test\user-profile.test.mjs`
+- `test\account-ui-contracts.ts`
+- `test\account-ui.html`
+- `test\account-ui-browser.js`
+
+Modified:
+
+- `scripts\models\forms.d.ts`
+- `scripts\forms\schema.js`
+- `scripts\forms\runtime.js`
+- `scripts\forms\renderer.js`
+- `scripts\config\access-policy.js`
+- `scripts\scripts.js`
+- `styles\styles.css`
+- `tsconfig.product-discovery.json`
+- `test\account-fixtures.mjs`
+- `test\forms.test.mjs`
+- `test\access-policy.test.mjs`
+- `test\protected-navigation.test.mjs`
+- `test\protected-navigation.browser.test.mjs`
+- `scripts\forms\README.md`
+- `README.md`
+
+### Validation and limitations
+
+Focused account/layout/profile tests preceded strict checks and scoped lint; the
+final focused run passed all 20 tests. One 30-file non-browser regression batch
+passed 296 tests; subsequent direct read-only-engine coverage brings the combined
+unique non-browser result to 297 passes. The isolated real-Chrome
+Header/protected-navigation/payment/confirmation regression passed, including direct
+guest Profile access, Login return and logout with invalid catalogue metadata.
+Its first attempt timed out at a Chrome protocol operation in the existing historical
+Confirmation scenario while other checks were running; one isolated retry passed.
+
+Real EDS/Header/Profile fixture checks covered keyboard editing/validation/cancellation,
+canonical name synchronization, optional clearing, rejected and uncertain saves,
+explicit review without replay, committed refresh failure and private pagehide retirement.
+CDP device metrics verified exact CSS widths of 375, 768 and 1440px with no horizontal
+overflow, stacked/sidebar layouts and one/two-column fields. The integrated browser's
+host zoom required CDP metrics rather than treating physical viewport size as CSS width.
+
+All existing strict profiles report zero diagnostics; scoped JS/CSS lint and
+35-file whitespace/final-newline checks pass.
+The shared Linkedom UI fixture is the only extra helper beyond the approved module
+inventory and adds no dependency. Native date appearance and departure dialogs are
+browser-controlled. Actual localhost delivery has been inspected; synthetic fixture
+checks do not verify authenticated DA.live rendering or production authentication hosting.
+
+## Gate 9B: shared frontend account foundation
+
+This is memory-only infrastructure, not Account UI. No account data is fetched during
+application bootstrap. Gate 9C subsequently enables Profile through its approved UI.
+Backend, databases, deployment and Checkout integration are unchanged.
+
+### Public responsibilities and lifecycle
+
+- [Account Service](scripts/services/account-service.js): `createAccountService` provides
+  `profile`, `updateProfile`, `addresses`, `createAddress`, `updateAddress`,
+  `deleteAddress`, `setDefault` and `dispose`. It reuses Customer HTTP transport,
+  credentialed requests, single-use CSRF, cancellation, timeouts, sanitized failures
+  and verified owner attestation, including DELETE 204. PATCH/PUT are typed additions;
+  only Account uses a 64 KiB response budget. Auth and Payment budgets are unchanged.
+  `validateProfilePatch` and `validateAddressPatch` validate/normalize inputs;
+  `freezeAccountData` freezes already-validated detached results.
+- [Account State](scripts/state/account-state.js): `createAccountState` and `accountState`
+  provide immutable snapshots and immediate, isolated subscriptions with unsubscribe.
+  State contains `revision`, `owner` (`customerId,authEpoch,generation`), independent
+  `profile`/`addresses` resources (`data,status,stale,failure`), per-domain `pending`
+  flags and mutation receipts. Profile data holds **only** `mobile,dateOfBirth`.
+  Owner retirement immediately clears all private resources and progress.
+- [Account Controller](scripts/controllers/account-controller.js):
+  `createAccountController` supports injection; `getAccountController` lazily connects
+  the existing auth lifecycle. `connectAccountLifecycle` owns pagehide/pageshow
+  suspension/resumption and returns listener/controller cleanup. Use controller
+  `subscribe`/`getSnapshot` rather than implementing a second synchronization layer.
+  `profileView` joins canonical Auth identity with current profile extensions and
+  reacts to both stores, including name-only changes. `addressesView` is null unless
+  the complete list is current and authoritative; retained stale `addresses.data`
+  is not a current address list.
+- Reads are demanded explicitly and coalesced per domain. Authentication epochs,
+  activation/resource generations and AbortSignals retire old-owner/stale responses.
+  Same-domain mutations exclude each other; independent domains can proceed.
+  Waiting reads settle on rejection, refresh failure, retirement and disposal; internal
+  authoritative refresh never waits on its own mutation.
+- Profile mutations restore canonical identity through the existing Auth Controller,
+  then retrieve Profile. Address mutations retrieve the complete authoritative list.
+  Receipts separate `outcome` (`committed,rejected,uncertain`) from `refresh`
+  (`not-needed,pending,succeeded,failed,retired`). A failed refresh does not undo confirmed
+  success. Uncertain writes reconcile through GETs only and are **never replayed**;
+  matching address content cannot prove successful creation. Identity retirement
+  requires a new explicitly demanded read after authentication restoration.
+- Account requests do not supply customer ownership authority to the backend.
+  401/owner mismatch uses existing auth reconciliation; unavailable transport alone
+  does not assert logout. No account data enters browser storage, URLs, analytics or
+  persistent caches. Consumers must discard private projections on retirement.
+
+### Contracts, validation and events
+
+The [Account contracts](scripts/models/account.d.ts) match Gate 9A:
+`GET/PATCH /v1/customer/profile`, `GET/POST /v1/customer/addresses`,
+`PATCH/DELETE /v1/customer/addresses/:addressId`, and
+`PUT /v1/customer/addresses/:addressId/default`. Responses are `{profile}`, `{addresses}`
+or `{address}`; creation returns 201, deletion 204, other successes 200.
+Profile contains `customerId,fullName,email,createdAt,mobile,dateOfBirth`;
+saved addresses contain `addressId,label,deliveryAddress,isDefault,createdAt,updatedAt`.
+Email is read-only. Nullable mobile/DOB explicitly clear existing values. Address PATCH
+accepts a label and/or a **complete** replacement deliveryAddress.
+
+[Account configuration](scripts/config/account.js) centralizes 20-address/40-code-point
+label limits, DOB lower bound 1900-01-01, request bounds and Account response budget.
+[Shared policies](scripts/config/customer-details.js) and
+[pure validation](scripts/forms/customer-details-validation.js) expose exact-object,
+name/email, ID/timestamp, mobile/DOB, delivery address, label and saved-list guards.
+IN/US national-contact and postal rules are shared without changing existing
+registration, Checkout or Payment limits. Backend geography checks remain structural:
+state/city membership is not authoritatively verified.
+
+Future Checkout mapping remains `addressLine1 -> line1`, `addressLine2 -> line2`,
+`postalCode -> postalCode`, `country -> countryCode`. The existing `addressLocation`
+resolves selected `city`/`state` identifiers to names for `city`/`region`; they are not
+interchangeable raw dropdown identifiers. No Checkout UI or persistence integration
+is added here.
+
+`account.profile.changed` and `account.addresses.changed` carry **exactly**
+`{revision: positiveSafeInteger}`. State publishes only after actual authoritative data
+changes, not progress, errors, retirement or unchanged refreshes; retired queued facts
+are dropped. Names, emails, mobile, DOB, addresses, customer IDs and raw responses never
+enter events. Existing auth events continue to own identity presentation.
+
+### Exact Gate 9B inventory
+
+All paths below are relative to `C:\Users\mahala\EDS-block\EDS-block-product`.
+
+Created:
+- [account.d.ts](scripts/models/account.d.ts), [account.js](scripts/config/account.js),
+  [customer-details.js](scripts/config/customer-details.js).
+- [customer-details-validation.js](scripts/forms/customer-details-validation.js),
+  [account-service.js](scripts/services/account-service.js),
+  [account-state.js](scripts/state/account-state.js),
+  [account-controller.js](scripts/controllers/account-controller.js).
+- [account-fixtures.mjs](test/account-fixtures.mjs),
+  [account-service.test.mjs](test/account-service.test.mjs),
+  [account-state.test.mjs](test/account-state.test.mjs),
+  [account-controller.test.mjs](test/account-controller.test.mjs),
+  [account-contracts.ts](test/account-contracts.ts).
+
+Modified:
+- [customer-http.d.ts](scripts/models/customer-http.d.ts),
+  [customer-http.js](scripts/config/customer-http.js),
+  [customer-http-service.js](scripts/services/customer-http-service.js).
+- [auth-forms.js](scripts/config/auth-forms.js),
+  [auth-validation.js](scripts/forms/auth-validation.js),
+  [contact.js](scripts/checkout/contact.js), [address.js](scripts/checkout/address.js),
+  [payment-service.js](scripts/services/payment-service.js).
+- [application-events.js](scripts/events/application-events.js),
+  [application-events.types.d.ts](scripts/events/application-events.types.d.ts),
+  [application-events.test.mjs](test/application-events.test.mjs),
+  [event-bus-contracts.ts](test/event-bus-contracts.ts).
+- [app-state.test.mjs](test/app-state.test.mjs),
+  [product-selectors.test.mjs](test/product-selectors.test.mjs): existing VM dependency
+  allowlists include the extracted validation modules; no changed test expectations.
+- [tsconfig.product-discovery.json](tsconfig.product-discovery.json), this README.
+
+### Gate 9B validation and limitations
+
+| Check | Result |
+| --- | --- |
+| Focused Account Service/State/Controller and event tests | 40 passed, zero failed |
+| Existing strict profiles and compiler-integrity harness | Zero diagnostics |
+| Scoped runtime ESLint | Zero errors; five sanitized console-diagnostic warnings |
+| Whitespace, including new files and final newlines | Passed for all 28 touched files |
+| Combined unique non-browser frontend regression | 1,375 passed, zero failed, six existing skips (1,381 tests) |
+
+One regression batch covered 69 non-browser test files. Its initial 224 failures were
+confined to two existing VM fixtures missing the newly extracted module dependencies.
+After fixing those allowlists, only those two files were rerun: 224 passed, six existing
+skips. The combined result above counts each test once, not both executions.
+
+No browser tests, backend changes, database preparation, user-process restarts,
+deployment or DA.live changes were performed. UI/authoring, Checkout selection and
+hosted enablement remain future approval gates. Backend remains authoritative for
+validation and ownership. Lost/uncertain creations cannot be reliably identified from
+address content; explicit authoritative reads never imply permission to replay them.
+
+## Phase 8G.3: customer payment integration
+
+Local development now uses the unified customer backend on **3003** for authentication
+and payments. Hosted customer payments remain disabled. There is **no anonymous payment
+fallback**. Earlier phase sections below are historical baselines; their 3002 payment
+startup, anonymous recovery and public Confirmation exceptions are superseded here.
+Use synthetic customer information only. No dependencies, deployment, DA.live content
+or existing user databases are changed by this gate.
+
+### Responsibilities and reused functionality
+
+- [Customer HTTP Service](scripts/services/customer-http-service.js) owns validated
+  backend/path selection, credentialed fetch, fresh single-use CSRF, abort/timeouts,
+  bounded JSON, sanitized transport errors/Retry-After and final dispatch/response guards.
+  [Configuration](scripts/config/customer-http.js) and
+  [contracts](scripts/models/customer-http.d.ts) are shared by Auth and Payment.
+  There are no retries or additional customer stores.
+- [Auth Service](scripts/services/auth-service.js) retains authentication-specific
+  validation and errors. [Auth State](scripts/state/auth-state.js) supplies ephemeral
+  customer access guards. Identity epochs change on identity loss, customer switching
+  and session rotation, not same-session idle refresh.
+- [Payment Service](scripts/services/payment-service.js) owns the fixed request DTO,
+  bounded/versioned immutable historical response validation and payment errors.
+  [Fulfilment mapping](scripts/checkout/fulfillment.js) selects only validated recipient
+  name, email/mobile and delivery address. Billing, arbitrary authored values, card/CVV,
+  UPI credentials and frontend customer ownership fields never enter the request.
+- [Order Context](scripts/controllers/order-context.js), existing fresh pricing/stock/
+  coupon/billing checks and [Payment Workflow](scripts/checkout/payment-workflow.js)
+  retain preparation, explicit submission and GET-only recovery responsibilities.
+  App State's existing payment commands own guarded publication; views do not authorize.
+- Payment 401/verified response-owner mismatch requests the existing Auth Controller
+  reconciliation through `auth.reconciliation.requested` with only `{reason:"payment"}`.
+  Network failures/timeouts do not themselves log out the customer. Stale identity/
+  activation results cannot disclose an order, navigate or clean the current cart.
+
+### Actual customer API integration
+
+All requests use `credentials: include`, exact local Origins and `X-EDS-Customer: 1`.
+POST additionally acquires `/v1/customer/auth/csrf` and sends its single-use
+`X-EDS-CSRF`, JSON and the original UUID-v4 `Idempotency-Key`.
+
+| Endpoint | Contract |
+| --- | --- |
+| `POST /v1/customer/orders` | `source,items,shippingMethodId,couponCode,expectedMoney,payment,fulfillment`; no client ownership authority |
+| `GET /v1/customer/submissions/{submissionId}` | Owned submission result, never provider invocation |
+| `GET /v1/customer/submissions?source=local\|dummyjson` | `{submission: processingOrUnknownResult\|null}` for the verified owner/source |
+| `GET /v1/customer/orders/{orderId}` | Validated version-1 historical snapshot |
+| `GET /v1/customer/upi/qr` | Bounded non-payable simulated PNG data URL |
+
+Submission results are `{submissionId,status,orderId,updatedAt}`; successful results
+also contain `order`. See [typed customer contracts](scripts/models/customer-payment.d.ts)
+and the [backend contracts](../EDS-payment-backend/README.md#customer-api-contracts).
+Missing/foreign/legacy records share generic 404; invalid sessions return 401.
+
+Two backend corrections were explicitly approved for this integration:
+
+1. Owner/source unresolved-submission discovery after browser-reference loss. It accepts
+   exactly one unencoded `source` query and never invokes/reconciles a provider.
+2. Backend-verified `X-EDS-Customer-Id` on authenticated CSRF and successful customer
+   payment responses, exposed through the existing restricted CORS policy. The client
+   compares it before POST dispatch/private response consumption to detect cross-tab
+   cookie switching. It is not a credential or client-supplied authorization authority.
+
+### Recovery, Confirmation and cart provenance
+
+[Recovery Service](scripts/services/payment-recovery-service.js) stores source/owner-
+scoped session references at `product-discovery.payment-submission.v2.{source}.{customerId}`.
+The exact envelope is `{version:2,customerId,source,submissionId,purchasedLines}`.
+Original lines contain only product/variant IDs and purchased quantities; discovered
+references have `purchasedLines:null`. Old raw-UUID references are preserved separately,
+never adopted by a customer. Logout/expiry/switching hides another scope but does not
+delete its unresolved evidence.
+
+Original provenance must be durably saved immediately before dispatch. Failed storage
+blocks POST. Explicitly confirmed pre-admission rejections may retire only the rejected
+new marker, without retrying in the same action. `PAYMENT_UNRESOLVED` uses GET discovery
+of the original lock. Unknown/processing, 404, cancellation and network loss never
+justify replacement or automatic replay. The backend's customer/source lock also
+protects against a new submission ID when the browser has lost its reference.
+
+[Protected Navigation](scripts/controllers/protected-navigation.js) now protects
+Confirmation as well as Checkout/Payment before Eager initialization. No anonymous
+recovery/Confirmation exception remains. [Confirmation](blocks/order-confirmation/order-confirmation.js)
+hides all order information during identity loss/unavailable verification and renders
+only the authorized historical product/variant/quantity, canonical/displayed totals,
+payment status, recipient and delivery snapshot. It never reprices historical orders.
+COD is accepted with payment due on delivery, not represented as paid.
+
+`clearPurchasedCartOnce` and the existing journal subtract only original purchased
+quantities, preserving unrelated products, variants and excess quantities. Cleanup
+requires an authorized order, matching original submission/source/lines and current
+verified identity/activation. Historical/direct/new-tab Confirmation without original
+provenance cannot change the cart and displays **cart cleanup pending**.
+
+Limitations: the accepted unresolved owner/source lock can block indefinitely. Discovery
+does not find completed payments after total local-reference loss; `null` is not proof
+of failure. There is no provider reconciliation API or automatic resubmission. Browser
+cart journals do not provide cross-tab transactional guarantees. Production retention/
+deletion, hosted customer integration and deployment remain separate approval gates.
+
+### Exact Phase 8G.3 file inventory
+
+Created:
+- [customer-http.d.ts](scripts/models/customer-http.d.ts), [customer-payment.d.ts](scripts/models/customer-payment.d.ts).
+- [customer-http.js](scripts/config/customer-http.js), [customer-http-service.js](scripts/services/customer-http-service.js).
+- [fulfillment.js](scripts/checkout/fulfillment.js), [customer-payment-fixtures.mjs](test/customer-payment-fixtures.mjs).
+
+Modified implementation/contracts:
+- [auth.js](scripts/config/auth.js), [payment.js](scripts/config/payment.js), [access-policy.js](scripts/config/access-policy.js).
+- [auth.d.ts](scripts/models/auth.d.ts), [payment.d.ts](scripts/models/payment.d.ts), [navigation.d.ts](scripts/models/navigation.d.ts).
+- [auth-service.js](scripts/services/auth-service.js), [payment-service.js](scripts/services/payment-service.js), [payment-recovery-service.js](scripts/services/payment-recovery-service.js).
+- [payment-workflow.js](scripts/checkout/payment-workflow.js), [auth-state.js](scripts/state/auth-state.js), [app-state.js](scripts/state/app-state.js), [payment-commands.js](scripts/state/internal/payment-commands.js).
+- [application-events.js](scripts/events/application-events.js), [application-events.types.d.ts](scripts/events/application-events.types.d.ts).
+- [auth-controller.js](scripts/controllers/auth-controller.js), [protected-navigation.js](scripts/controllers/protected-navigation.js), [order-context.js](scripts/controllers/order-context.js).
+- [payment-constants.js](scripts/constants/payment-constants.js), [auth-navigation.js](scripts/utils/auth-navigation.js), [scripts.js](scripts/scripts.js).
+- [access-status.js](components/access-status/access-status.js), [access-status.types.d.ts](components/access-status/access-status.types.d.ts).
+- [order-confirmation.js](blocks/order-confirmation/order-confirmation.js), [payment.js](blocks/payment/payment.js), [tsconfig.product-discovery.json](tsconfig.product-discovery.json).
+
+Modified tests:
+- [product-contracts.ts](test/product-contracts.ts), [app-state.test.mjs](test/app-state.test.mjs), [payment-commands.test.mjs](test/payment-commands.test.mjs).
+- [payment-service.test.mjs](test/payment-service.test.mjs), [payment-recovery-service.test.mjs](test/payment-recovery-service.test.mjs), [payment-workflow.test.mjs](test/payment-workflow.test.mjs).
+- [payment-ui.test.mjs](test/payment-ui.test.mjs), [payment-billing.test.mjs](test/payment-billing.test.mjs), [order-context.test.mjs](test/order-context.test.mjs), [order-confirmation.test.mjs](test/order-confirmation.test.mjs).
+- [access-policy.test.mjs](test/access-policy.test.mjs), [protected-navigation.test.mjs](test/protected-navigation.test.mjs), [protected-navigation.browser.test.mjs](test/protected-navigation.browser.test.mjs).
+- [auth-state.test.mjs](test/auth-state.test.mjs), [auth-controller.test.mjs](test/auth-controller.test.mjs), [product-selectors.test.mjs](test/product-selectors.test.mjs).
+
+Updated documentation: this README, [checkout README](scripts/checkout/README.md),
+[Payment README](blocks/payment/README.md), [development skill](.github/skills/product-discovery-development/SKILL.md)
+and [backend README/inventory/startup commands](../EDS-payment-backend/README.md#phase-8g3-coordinated-local-cutover).
+No backend schema/migration, Docker revision or dependency manifest changes occur in 8G.3.
+
+### Validation and coordinated manual cutover
+
+Final Phase 8G.3 checks:
+
+| Check | Result |
+| --- | --- |
+| Complete frontend regression | 1,341 passed, zero failed, six existing skips (1,347 tests) |
+| Complete backend regression | 296 passed, zero failed/skipped |
+| All existing frontend strict profiles | Zero diagnostics |
+| Both backend strict profiles | Passed |
+| Scoped frontend ESLint (23 touched runtime modules) | Zero errors/warnings |
+| Backend touched-module syntax and both repository whitespace checks | Passed |
+
+Run all `test/*.test.mjs` with Node's existing VM-modules runner and concurrency 1,
+`npm.cmd run typecheck`, scoped ESLint and `git diff --check`. Backend validation
+includes every test file and both strict profiles. Native Chrome uses isolated profiles,
+synthetic owner/API fixtures and synthetic geography/flag responses, for Local/DummyJSON,
+desktop/mobile, logout, restoration, historical rendering and direct/new-tab Confirmation.
+The fixture waits for loaded EDS sections and actual cart hydration, not merely early
+Contact/block-ready signals. External HTTPS assets/rates are synthetic, unexpected
+external requests are blocked and telemetry is explicitly disabled. New-tab verification
+uses an independent background target so closing it cannot race primary-tab foreground
+restoration with deliberate navigation.
+
+The Chrome teardown exit race was reproduced: graceful exit during PowerShell startup
+made a PID-only force-stop fail, aborting later server/socket cleanup and stalling the
+runner. Cleanup now checks the unique owned profile before force-stop, confirms original
+process exit and always releases socket/server/profile in `finally`. Only the owned
+stalled runner and its positively identified synthetic profile were removed.
+Existing strict frontend enrollment is **83/118 (70.3%)**, not full runtime coverage;
+35 legacy modules including Order Context and Payment/Confirmation DOM remain unenrolled.
+
+Follow the [exact PowerShell preparation/startup/private MockAPI/inbox commands](../EDS-payment-backend/README.md#phase-8g3-coordinated-local-cutover).
+Coordinate replacement of your own old 3003 auth process manually; implementation does
+not stop it. Existing anonymous databases/3002 runtime remain isolated and untouched,
+and the frontend never falls back to them. Existing DA.live authoring is not changed;
+fixture results do not establish readiness of unpublished/missing source-specific pages.
+Phase 8G.4 is not started.
+
+## Phase 8F: Header authentication and protected navigation
+
+> Historical accepted baseline. Phase 8G.3 above supersedes anonymous payment access,
+> recovery/Confirmation exceptions and split 3002/3003 frontend startup.
+
+This phase is local frontend protection, **not customer-authorized payment**.
+Payment/order APIs still lack customer ownership. Phase 8G is a mandatory separate
+gate before authenticated checkout can be described as secure or order history enabled.
+No backend policy, deployment, DA.live content, vendored EDS or reset bootstrap changed.
+
+### Responsibilities and reusable contracts
+
+- [Access policy](scripts/config/access-policy.js): `resolveAccessPolicy(url, metadata)`
+  returns public/protected/invalid; `isProtectedDestination(path)` shares the source
+  definitions with existing safe auth navigation. `accountNavigation` owns labels and
+  future destinations; unavailable entries are hidden. Enable an implemented entry
+  there without changing Header rendering.
+- Login and Register hide forms until initial session resolution. Already verified
+  customers entering those routes replace-navigate home; anonymous form submissions
+  retain their validated `returnTo` journey. Recovery routes do not use this redirect.
+- [Protected navigation](scripts/controllers/protected-navigation.js): one controller
+  per document, backed by existing Auth State/Controller, not another session store.
+  `initialize`, `verify`, `canAccess`, `subscribe`, `navigate`, `login`, `getEpoch`,
+  `leaveCheckout` and `dispose` coordinate verification, ownership and lifecycle.
+  The injectable checkout port has `prepare(customerId)`, `suspend()` and `clear()`.
+  Identity/lifecycle epochs reject stale activations and final payment dispatches.
+- [Access status](components/access-status/access-status.js): reusable view accepting
+  `onRetry`, `onSignIn`, `onCheckPayment`; `update(decision)` and
+  `recovery(message, confirmationUrl)` render feedback without owning authentication.
+- [Page bootstrap](scripts/scripts.js) hides/inerts protected main content before
+  Eager decoration, initializes Header once, and admits subsequent sections only
+  while access remains verified. Public browsing does not await session restoration.
+  Same-customer foreground checks preserve mounted forms; retired identity/BFCache
+  activations reload before reinitializing content.
+- Header reads the current Auth snapshot and independently subscribes to
+  `auth.state.changed` and `auth.operation.changed`. Existing dropdown, Escape,
+  responsive menu, authored navigation, search, wishlist and cart behavior remain.
+  Unknown shows neutral Account, anonymous Sign In, authenticated My Account/name/
+  Sign Out, and unavailable Account unavailable with a session retry. A fallback
+  account slot remains when `/nav` has no authored Sign In. Sign Out uses Auth Controller.
+  Authenticated My Account uses the existing outlined user SVG and a small chevron,
+  with the same icon tokens/color as Search/Cart and the accessible name "My Account".
+  Anonymous Sign In retains its purple button. Public-page logout updates the Header
+  in place; protected Checkout retains its source-Cart logout navigation.
+- Checkout's existing facade adds `initializeCheckoutDraft(customerId)`,
+  `suspendCheckoutDraft()` and `clearCustomerCheckoutData()`. Auth State remains
+  separate from App State. Guest cart/wishlist/saved entries, preferences, payment
+  references and completed-cart journals are not cleared by customer cleanup.
+- Payment Workflow's `checkPendingPayment({isCurrent})` only looks up an existing
+  recovery ticket and uses existing reconciliation/idempotency safeguards. It never
+  creates an identifier or POSTs. Order Context rechecks access/epoch after preparation
+  and passes a live `canSubmit` guard to the actual payment dispatch.
+
+### Routes, lifecycle and privacy
+
+| Routes | Policy |
+| --- | --- |
+| Browse, search, filters, compare, wishlist, temporary cart, authentication | Public |
+| `/checkout`, `/local/checkout` | Verified customer and matching source required |
+| `/payment`, `/local/payment` | Verified customer for forms/new payment; limited legacy read-only recovery otherwise |
+| `/order-confirmation?orderId=...`, Local equivalent | Public legacy financial confirmation; verified matching owned draft for recipient details |
+| Future configured/enabled `/account/*` destinations | Protected; all currently unavailable and hidden |
+| Conflicting/missing/invalid commerce metadata | Configuration error; never substitute DummyJSON |
+
+Cart-to-Checkout keeps existing catalogue/price validation then verifies authentication.
+Confirmed guests go to Login with validated source-aware `returnTo`; unavailable sessions
+do not navigate. Direct entry/refresh/new tabs use the same pre-Eager gate. Successful
+login retains safe `returnTo`/authored success redirect and the centralized `/` default.
+Confirmed logout on Checkout returns to source Cart; expiry requires fresh verification.
+Visibility and persisted `pageshow` force protected verification. Immediate background-tab
+invalidation is not implemented: another tab's logout is discovered on foreground/restore
+or subsequent verification. Authentication never automatically replays a payment.
+
+Drafts use `product-discovery.checkout-draft.v4.<source>` with exact envelope
+`{version:4,ownerCustomerId,source,checkoutId,createdAt,expiresAt,contact,deliveryAddress,billingAddress,billingSameAsDelivery}`.
+Read only for a verified matching customer UUID. Legacy v1/v2/v3 and mismatched drafts
+are discarded, never assigned to the next customer. Sensitive writes/getters are suspended
+while authentication is uncertain. Confirmed logout/identity changes clear both source
+namespaces; storage/ownership failure blocks protected access. No credentials, tokens or
+auth snapshots enter storage, checkout drafts, analytics, logs or event payloads.
+
+### Exact Phase 8F files
+
+Created:
+[access-policy.js](scripts/config/access-policy.js),
+[protected-navigation.js](scripts/controllers/protected-navigation.js),
+[navigation.d.ts](scripts/models/navigation.d.ts),
+[access-status.js](components/access-status/access-status.js),
+[access-status.css](components/access-status/access-status.css),
+[access-status.types.d.ts](components/access-status/access-status.types.d.ts),
+[access-policy.test.mjs](test/access-policy.test.mjs),
+[protected-navigation.test.mjs](test/protected-navigation.test.mjs),
+[protected-navigation.browser.test.mjs](test/protected-navigation.browser.test.mjs).
+
+Modified runtime/contracts:
+[scripts.js](scripts/scripts.js), [auth-navigation.js](scripts/utils/auth-navigation.js),
+[product-navigation.js](scripts/utils/product-navigation.js),
+[header.js](blocks/header/header.js), [header.css](blocks/header/header.css),
+[checkout.d.ts](scripts/models/checkout.d.ts),
+[checkout-draft-service.js](scripts/services/checkout-draft-service.js),
+[checkout-details-commands.js](scripts/state/internal/checkout-details-commands.js),
+[app-state.js](scripts/state/app-state.js), [order-context.js](scripts/controllers/order-context.js),
+[payment-workflow.js](scripts/checkout/payment-workflow.js),
+[payment.js](blocks/payment/payment.js),
+[order-confirmation.js](blocks/order-confirmation/order-confirmation.js),
+[tsconfig.product-discovery.json](tsconfig.product-discovery.json).
+
+Modified tests/documentation:
+[auth-forms.test.mjs](test/auth-forms.test.mjs),
+[app-state.test.mjs](test/app-state.test.mjs),
+[checkout-draft-service.test.mjs](test/checkout-draft-service.test.mjs),
+[checkout-details-commands.test.mjs](test/checkout-details-commands.test.mjs),
+[payment-workflow.test.mjs](test/payment-workflow.test.mjs),
+[payment-ui.test.mjs](test/payment-ui.test.mjs),
+[payment-billing.test.mjs](test/payment-billing.test.mjs),
+[order-confirmation.test.mjs](test/order-confirmation.test.mjs),
+[checkout-journey.mjs](test/checkout-journey.mjs),
+this README, [Checkout README](scripts/checkout/README.md), and the
+[commerce development skill](.github/skills/product-discovery-development/SKILL.md).
+No backend files were modified.
+
+### Local verification and authoring
+
+Keep existing services; start only missing ones in separate terminals:
+
+```powershell
+Set-Location C:\Users\mahala\EDS-block\EDS-block-product
+npx -y @adobe/aem-cli up
+```
+
+```powershell
+Set-Location C:\Users\mahala\EDS-block\EDS-payment-backend
+npm.cmd run start:auth-local
+```
+
+Payment stays on 3002; authentication stays on 3003. Existing inbox startup/key
+instructions below remain unchanged. Do not replace running services or their data.
+Frontend modules are served directly: reload Chrome after changes; no build/migration.
+If the existing mock payment service is needed and not running, use its existing
+`start-mock-backend.bat` launcher in the backend repository with its already configured
+private environment; do not create/reset a database or paste credentials into chat.
+
+In normal Chrome, browse/add a guest cart item, proceed to Checkout, sign in, and
+verify the original source-aware destination/cart. Inspect My Account/name/Sign Out
+and Escape at desktop/mobile sizes. Edit contact details, refresh, then sign out;
+cart/preferences remain while customer details disappear. Reenter Checkout as guest,
+try unavailable authentication, another customer, back/forward and returning to a tab.
+On unauthenticated Payment, only Check saved payment/Sign in are available; checking
+an absent/uncertain ticket must never POST or initialize billing/payment forms.
+
+No new block tables are required. `/nav` may retain its existing Sign In link or omit
+it (fallback supported). Existing authentication authoring is unchanged. Commerce
+pages require exactly one custom `product-source` pair matching their route:
+DummyJSON uses `dummyjson`; `/local/*` uses `local`. A standalone `product-source` tag
+does not override conflicting custom metadata. At inspection, `/local/checkout` had
+conflicting DummyJSON metadata; Local Cart/Payment/Confirmation were missing. Use
+isolated fixtures until these pages are correctly authored; this phase publishes nothing.
+
+Regression commands:
+
+```powershell
+node --experimental-vm-modules --test --test-concurrency=1 test\*.test.mjs
+npm.cmd run typecheck
+node --test test\protected-navigation.browser.test.mjs
+```
+
+Validated Phase 8F results: complete frontend **1,364 passed, zero failed, six existing
+skips**; backend **254 passed, zero failed/skipped**; all three frontend strict profiles
+and backend contracts **zero diagnostics**; scoped runtime/new-test ESLint, Header/access
+Stylelint and whitespace checks passed. Strict coverage remains scoped (80/115 owned
+runtime files); this is not a full-application TypeScript migration.
+The complete suite is run serially to avoid concurrent browser/compiler fixture pressure;
+the concurrent run was stopped after its browser fixture failed and did not terminate.
+Real Chrome separately passed both sources at 1440px/390px, source-aware login return,
+pre-Eager gating, current-snapshot Header rendering, Escape, owned refresh, back navigation,
+same-customer foreground checks, logout/cart preservation and recovery with zero POSTs.
+
+The browser test uses installed Chrome (or `CHROME_PATH`), an ephemeral synthetic HTTP
+fixture and its own temporary profile; no user runtime/account is mutated. It exercises
+real EDS initialization and UI for both sources. Set `EDS_AUTH_UI_SCREENSHOT_DIR` to an
+existing directory for desktop/mobile PNG evidence. Backend regression remains
+`node --experimental-vm-modules --test --test-concurrency=1 test\*.test.mjs` and
+`npm.cmd run typecheck:contracts`. Hosted auth, automatic Remember Me renewal and the
+existing Docker/frontend revision incompatibility remain separately documented blockers.
+
+## Phase 8E: local Forgot and Reset Password
+
+The existing [Authentication block](blocks/authentication/authentication.js) and
+[View](components/authentication-view/authentication-view.js) now support all four
+modes. Schemas, labels and presentation are centralized in
+[auth-forms](scripts/config/auth-forms.js); authentication-specific validation
+continues to reuse the generic engine without persisting form values.
+
+Forgot Password calls the existing controller and acknowledges generically.
+Reset Password uses its existing backend token, password policy and single-use
+transaction. Neither workflow automatically logs in. A confirmed password update
+remains successful when subsequent session reconciliation is unavailable; the UI
+reports that distinction and preserves unrelated authenticated customers.
+
+[reset-token-bootstrap](scripts/reset-token-bootstrap.js) is loaded before EDS
+initialization by [head.html](head.html). It removes token fragments immediately,
+rejects query/duplicate/malformed credentials and transfers the accepted token once
+to private block memory. Tokens never enter form values, Auth State, Event Bus,
+logs, analytics or application-managed storage. Initial `pageshow` preserves the
+newly received token; departure/BFCache restoration retires it. Refresh requires
+reopening the original link. Browser-managed history and compromised extensions
+remain an accepted synthetic-POC limitation. Vendored `aem.js` is unchanged.
+
+### Authoring (do not publish automatically)
+
+Use an **Authentication** block, with its first row merged across both columns:
+
+| Authentication | |
+| --- | --- |
+| Mode | forgot-password |
+| Heading | Forgot Password? |
+| Illustration | Optional authored illustration |
+
+Page path: `/forgot-password`.
+
+| Authentication | |
+| --- | --- |
+| Mode | reset-password |
+| Heading | Reset Password |
+| Illustration | Optional authored illustration |
+
+Page path: `/reset-password`. Never author a token or inbox key.
+
+Metadata for each page: Title `Forgot Password | TechStore` or
+`Reset Password | TechStore`; Description `Request password reset instructions.`
+or `Choose a new account password.`; Robots `noindex, nofollow`; Referrer
+`no-referrer`. Login's Forgot link is now enabled. Reset shows "Reset link received",
+not "verified"; authoritative validation occurs on submission.
+
+### Local demonstration
+
+Run the frontend with `npx.cmd aem up --port 3000`. Until DA.live pages are authored,
+run `node test\auth-ui-server.mjs` in another frontend terminal and use
+`http://localhost:4191/register`, `/login`, `/forgot-password`, `/reset-password`.
+These fixtures use a static Header, not production Header integration.
+Follow the sibling backend's [private inbox instructions](../EDS-payment-backend/AUTH-HTTP.md)
+to explicitly enable the synthetic authentication runtime and select the matching
+frontend origin (3000 or 4191). Keep existing payment startup on 3002 unchanged.
+
+In normal Chrome, create a synthetic account, request reset, retrieve its message
+in the private inbox and open the actual link. Confirm immediate URL cleanup,
+password requirements, visibility, confirmation, success and Login with the new
+password; the old password must fail. Reopen the original link to confirm single
+use. Refresh Reset to confirm recovery instructions, then reopen an unconsumed
+message. Check keyboard focus, narrow layouts and unrelated-session preservation.
+Never copy credentials into reports or console logs.
+
+Validation commands: `node --experimental-vm-modules --test --test-concurrency=1 test\*.test.mjs`,
+`npm.cmd run typecheck`, and scoped ESLint/Stylelint for the changed runtime/tests.
+Final frontend regression: **1,339 passed, zero failed, six existing skips**
+(1,345 total; 44.00 seconds). All existing strict profiles and scoped JS/CSS lint
+passed. Integrated Chromium observed token cleanup before the real vendor EDS RUM
+initialization event, preserved the token through initial `pageshow`, and required
+reopening after refresh. Same-document token fragments are cleaned and retired;
+open the inbox link in a new tab rather than pasting it into an already open Reset
+document. Both recovery modes had no overflow at CSS widths 320, 375, 767, 900 and
+1,200 pixels; artwork was hidden below 900 pixels.
+Normal-browser acceptance, integrated Chromium network diagnostics, hosted
+authentication gates and the unrelated Docker/frontend-pin incompatibility remain
+open. No hosted inbox, production migration, Header or protected-page integration.
 
 ## Key application areas
 
@@ -14,10 +1977,19 @@ This is a vanilla Adobe Edge Delivery Services storefront with reusable blocks u
 - `scripts/services/`: catalogue, product pricing, currency, checkout draft, payment transport and persisted-commerce services.
 - `scripts/selectors/`: cart, order, payment, product and pricing projections.
 - `scripts/controllers/order-context.js`: shared route, state, pricing, checkout, payment and confirmation orchestration.
+- `scripts/events/`: reusable named Event Bus and validated application contracts. Discovery coordination/filter facts and selected cart, shipping and payment rendering use the shared instance.
 - `scripts/checkout/`: checkout entry, validation and mounted billing/contact/address composition.
 - `scripts/constants/`: dependency-free payment, product, form and runtime fixed values; configurable behavior stays in `scripts/config/`, authored content in DA.live and simple implementation-specific values local.
 - `data/products.json`: Local catalogue presentation and stock data.
 - `data/product-enrichment.json`: approved enrichment that is API-first for DummyJSON and additive for missing presentation fields.
+
+Order Context drains reentrant updates to the latest coherent snapshot without recursive
+subscriber dispatch. Removed listeners are skipped; new listeners receive the current
+snapshot immediately without receiving it twice in the drain. Unchanged projection
+inputs are suppressed, and a newer projection retires an overtaken outer snapshot read.
+Each subscription owns its cleanup, even when callers use the same callback. Synchronous
+failures and returned Promise rejections use guarded, value-free diagnostics without
+interrupting other listeners. Order Context retains its existing snapshot notification path.
 
 ## Catalogue, pricing and checkout
 
@@ -93,6 +2065,351 @@ node --experimental-vm-modules --test --test-concurrency=1 test/payment-service.
 
 Card and UPI use `card-simulated` and `upi-simulated`; COD uses `cod-simulated`. Fictional Card details stay browser-local and are not sent to the backend. UPI QR fetches QuickChart only for `EDS-UPI-DEMO-NOT-PAYABLE`. No real Razorpay checkout or card transfer occurs in mock mode.
 
+## Phase 8D: local Login and Registration
+
+One [Authentication block](./blocks/authentication/authentication.js) supports
+authored `login` and `register` modes. Its
+[Authentication View](./components/authentication-view/authentication-view.js)
+uses the existing form renderer and prepared display inputs/callbacks, not stores
+or HTTP calls. The block alone coordinates the existing Auth Controller and reads
+Auth State through the two validated named authentication events. No new transport,
+controller, state store, dependency, Header integration or route enforcement is added.
+
+### Authoring
+
+Create `/login` and `/register` only after authoring approval. Neither page was
+created, previewed or published by this implementation. The first table row is
+`Authentication`, merged across both columns:
+
+| Authentication | |
+| --- | --- |
+| Mode | login |
+| Heading | Log in |
+| Illustration | Insert an approved image/picture (optional) |
+| Success redirect | / |
+
+| Authentication | |
+| --- | --- |
+| Mode | register |
+| Heading | Create account |
+| Illustration | Insert the same approved image/picture (optional) |
+| Success redirect | / |
+
+Mode is required and must normalize to `login` or `register`. Heading defaults
+from mode; Success redirect defaults to `/`. Duplicate/unknown rows, unsupported
+modes and unsafe destinations fail visibly. Missing artwork is allowed, and a
+failed image uses a non-blocking fallback. Safe authored picture sources are
+preserved; executable attributes are not copied. No external artwork dependency
+or copy of the manager screenshot is bundled.
+
+Page Metadata:
+
+| Metadata | `/login` | `/register` |
+| --- | --- | --- |
+| Title | Log in \| TechStore | Create account \| TechStore |
+| Description | Log in to your TechStore account. | Create your TechStore account. |
+| Robots | noindex, nofollow | noindex, nofollow |
+
+Authentication requires no product-source metadata, new template or navigation
+document. The unchanged Header may show unavailable cart quantity on direct
+auth-only entry without catalogue metadata; account/Header integration remains
+deferred. Existing commerce storage is neither cleared nor merged.
+
+### Behavior and boundaries
+
+- [Auth form configuration](./scripts/config/auth-forms.js) centralizes mode
+  schemas, labels, password/customer feedback policy and the default `/` destination.
+- [Auth validation](./scripts/forms/auth-validation.js) provides immediate feedback
+  outside the generic engine. Backend validation remains authoritative. Registration
+  checks password requirements, Unicode/UTF-8 bounds and exact confirmation; login
+  does not impose registration strength requirements. Tests compare backend policy.
+- The generic engine adds password type, username/current-password/new-password
+  autocomplete, rejection of nonempty password defaults and accessible visibility
+  controls. Inputs remain stable and passwords are not trimmed.
+- Login uses controller verification before navigating. A validated `returnTo`
+  overrides an explicitly authored safe Success redirect. The
+  [navigation helper](./scripts/utils/auth-navigation.js) accepts implemented
+  browse/product/cart destinations and rejects external, auth/API and protected
+  checkout destinations. It does not infer or switch catalogue sources.
+- Registration shows the same generic acknowledgement for new/existing accounts,
+  stays on the acknowledgement screen and never automatically logs in.
+- Already-authenticated customers receive explicit Continue and Sign out actions.
+  Forgot password is deliberately disabled until Phase 8E.
+- Pending operations disable duplicate submissions. Invalid credentials remain
+  generic; rate limits enforce cooldowns. Backend unavailability and uncertain
+  outcomes are not treated as confirmed anonymity. Verification is explicit and
+  mutations are never automatically replayed.
+- Credentials remain in private instance memory/native controls. No authentication
+  values enter application storage, checkout drafts, analytics, logs or event
+  payloads. Password controls are cleared/masked on success, uncertainty, logout,
+  BFCache departure/restoration and teardown. Non-BFCache departure destroys owned
+  listeners/subscriptions without disposing the shared controller. JavaScript
+  strings cannot be promised securely zeroized, and user-controlled password
+  managers are outside application-managed persistence.
+- Accessible labels, unique IDs, requirement indicators, focus recovery, status/error
+  announcements and keyboard controls accompany the scoped responsive layout.
+  Mobile prioritizes the form and hides decorative artwork below 900px.
+
+The reference orange link is slightly darkened for 5.26:1 contrast on white;
+input borders achieve 3.42:1. Purple primary text/action achieve 12.16:1/6.93:1.
+These changes remain local to the component; existing design tokens are unchanged.
+
+### Isolated local browser fixture
+
+Keep the existing frontend and payment commands below (ports 3000/3002), and run
+the synthetic authentication runtime on 3003:
+
+```powershell
+Set-Location 'C:\Users\mahala\EDS-block\EDS-payment-backend'
+npm.cmd run start:auth-local
+```
+
+In another terminal, run the loopback-only
+[UI fixture server](./test/auth-ui-server.mjs):
+
+```powershell
+Set-Location 'C:\Users\mahala\EDS-block\EDS-block-product'
+node test\auth-ui-server.mjs
+```
+
+Open `http://localhost:4191/register` and `http://localhost:4191/login`.
+The fixture serves only isolated authentication pages, test landing destinations
+and public frontend assets from 3000. Its static sample header is not the production
+Header. `/` and `/local/cart` are test landing pages, not simulated commerce.
+Cookies are not isolated by port. Stop fixture/authentication processes with Ctrl+C;
+the authentication runtime removes its synthetic database.
+
+Normal Chrome manual acceptance:
+
+1. Register a synthetic customer; test requirements, mismatch, keyboard/focus and
+   generic acknowledgement without login. Repeat with the same email.
+2. Follow Log in; test wrong credentials, then successful login with Remember Me.
+3. Confirm default `/` navigation and `/login?returnTo=%2Flocal%2Fcart` preservation.
+4. Return to Login, refresh and navigate fully to Registration. Confirm restoration,
+   Continue and explicit logout rather than account switching.
+5. Inspect cookie attributes/path/partition key without recording values. Test
+   omitted credentials separately through the established transport procedure.
+6. Test backend outage/recovery, cooldowns and uncertain outcomes without automatic
+   mutation replay. Check password masking/clearing after departure and browser Back.
+7. Check 320/375/768/900/1218px, 200% zoom, keyboard and screen-reader announcements.
+8. Test third-party-cookie blocking, Incognito and independently verified full-process
+   restart with Remember Me. Record actual browser/version and limitations.
+9. Logout, remove synthetic cookies, close private windows and stop both fixtures.
+
+Until real pages are authored, full EDS commerce navigation/cart preservation remains
+a separate manual check; isolated test landing pages do not establish that journey.
+
+### Verification and remaining gates
+
+Integrated Chromium verified generic registration, cleared registration passwords,
+cookie-backed Remember Me login to `/`, full-navigation/refresh restoration and
+explicit logout. Cookie metadata verified Secure, HttpOnly, SameSite=None, persistent
+expiry, `/v1/customer/` path and partition key `http://localhost`. Synthetic cookies
+were removed and both temporary runtimes/database were cleaned up.
+
+Measured CSS widths 320, 375, 767, 900 and 1217px had no horizontal overflow; artwork
+was hidden below 900px. Keyboard Tab reached Full name; invalid submission focused
+it and announced four field errors. The integrated provider's viewport/capture
+scaling limits pixel-perfect screenshot assessment. Normal Chrome/Edge acceptance,
+screen-reader and 200% zoom checks remain outstanding. `net::ERR_ABORTED` diagnostics
+continue despite fulfilled API/controller outcomes; they are not marked resolved.
+
+Retain hosted authentication/resource/proxy gates, Docker/frontend-pin incompatibility,
+cross-document concurrency, automatic Remember Me renewal, Phase 8E private manual
+reset delivery and future authenticated-payment cookie-path design.
+
+Final Phase 8D checks:
+
+| Check | Result |
+| --- | --- |
+| Complete frontend native regression suite | 1329 passed, 0 failed, 6 existing skips (1335 total), 43.14 seconds |
+| Combined backend authentication/payment/deployment regressions | 184 passed, 0 failed |
+| All frontend strict profiles and negative contracts | Passed, zero diagnostics |
+| Backend strict contracts | Passed |
+| Scoped authentication/form-runtime/test JavaScript lint | Passed |
+| Both authentication stylesheets | Passed Stylelint |
+| Worktree whitespace validation | Passed |
+
+Existing accepted blocks, commerce/payment behavior, regression trackers and strict
+baseline identities were preserved. No backend runtime edits or production database
+changes were made in Phase 8D.
+
+## Phase 8C.2: local authentication foundation
+
+Authentication uses separate [configuration](./scripts/config/auth.js),
+[contracts](./scripts/models/auth.d.ts), [Auth Service](./scripts/services/auth-service.js),
+[Auth State](./scripts/state/auth-state.js) and
+[Auth Controller](./scripts/controllers/auth-controller.js).
+Views will call the controller; it coordinates the service and state. Services do
+not mutate state, and Auth State does not import commerce, catalogue or product-source
+modules. No authentication UI, Header integration, protected routes or payment
+authorization is implemented in this phase.
+
+### State and lifecycle
+
+Auth State is memory-only and exposes `getSnapshot()` and immediate `subscribe()`.
+Its four statuses are `unknown`, `anonymous`, `authenticated` and `unavailable`.
+Only a validated credentialed session response establishes identity. Initial
+restoration 401 confirms anonymous state; transport/backend failures are unavailable.
+Uncertain session-writing outcomes require verification and carry an explicit
+operation failure, never an invented successful logout or guest result.
+
+The controller exports `createAuthController`, the lazy shared `getAuthController`,
+`connectAuthLifecycle` and `initializeAuthentication`. Controller methods cover
+initialization/restoration, registration, login, explicit rotation, logout, forgot
+and reset, suspend/resume and disposal. Registration and forgot-password return
+generic acknowledgements without establishing a session.
+
+Lazy initialization is non-blocking. Repeated initialization shares its promise;
+concurrent restoration shares its request. Document listeners have one owner and
+idempotent cleanup. Pagehide suspends requests without logging out; persisted
+pageshow restores verification. Foreground checks have a 30-second minimum interval,
+except suspended/unknown verification, and obey operation-specific `Retry-After`.
+Expiry schedules verification-required state without background polling.
+
+Generation guards retire stale responses. Logout reserves the transition, waits
+behind a pending mutation, rejects its obsolete identity result, then revokes and
+confirms logout. Login/rotation verify cookie-backed restoration before succeeding.
+Session changes caused by another document are explicit conflicts. Coordination is
+document-local, not a guarantee of cross-tab serialization or response ordering.
+Automatic Remember Me renewal remains a required lifecycle decision before release;
+GET restoration does not rewrite the durable cookie.
+
+### Transport and named events
+
+Auth Service uses only the configured local backend at `http://localhost:3003`,
+15-second request deadlines, 16 KiB response limits, credentialed requests, no redirects,
+no cache and no referrer. Every mutation obtains a fresh private CSRF challenge.
+There is no automatic mutation replay. Password policy remains backend-owned; this
+foundation validates request structure and exact response contracts, not a second
+form engine.
+
+Auth State publishes these registered facts after actual commits:
+
+| Event | Exact payload |
+| --- | --- |
+| `auth.state.changed` | `{revision, status, reason}` |
+| `auth.operation.changed` | `{revision, operation, phase}` |
+
+Unchanged identity/metadata and operation records emit nothing. Subscribers read the
+current immutable snapshot; events are not replay or a second store. No customer
+identity, passwords, reset/session/CSRF tokens, raw errors or full snapshots enter
+events. Authentication data is never written to localStorage, sessionStorage,
+checkout drafts, analytics or logs.
+
+Existing cart/source persistence, payment `credentials: 'omit'`, checkout workflows,
+baseline identities and Phase 7 regression trackers remain unchanged.
+
+### Run all three local services
+
+Use three separate PowerShell terminals. Do not start a duplicate process when the
+port is already occupied; do not terminate another process by name.
+
+Frontend:
+
+```powershell
+Set-Location 'C:\Users\mahala\EDS-block\EDS-block-product'
+npx.cmd aem up --port 3000
+```
+
+Existing configured mock payment backend:
+
+```powershell
+Set-Location 'C:\Users\mahala\EDS-block\EDS-payment-backend'
+$env:PAYMENT_MODE = 'mock'
+$env:PORT = '3002'
+$env:HOST = '127.0.0.1'
+$env:ALLOWED_HOSTS = 'localhost:3002,127.0.0.1:3002'
+$env:ALLOWED_ORIGINS = 'http://localhost:3000,http://localhost:4191'
+$env:CONTENT_ORIGIN = 'http://localhost:3000'
+$env:MOCKAPI_BASE_URL = 'https://api.mockapi.com'
+node --env-file="$env:USERPROFILE\.eds-payment-private\backend.env" src\server.mjs
+```
+
+This reuses the existing private environment file; do not print/copy its values.
+The ordinary payment runtime retains its existing local database and behavior.
+
+Isolated synthetic authentication backend:
+
+```powershell
+Set-Location 'C:\Users\mahala\EDS-block\EDS-payment-backend'
+npm.cmd run start:auth-local
+```
+
+Authentication ignores private payment configuration, binds loopback 3003, applies
+accepted customer migrations only to a new temporary database and removes it on
+graceful shutdown. Separate starts do not retain synthetic accounts. Reset delivery
+is private memory-only test-process access; no browser/public reset inbox exists.
+
+Open `http://localhost:3000/`. Check both backends without submitting payments:
+
+```powershell
+curl.exe --silent --show-error http://localhost:3002/health
+curl.exe --silent --show-error http://localhost:3003/health
+```
+
+### Local browser evidence and limits
+
+API-only synthetic browser validation used VS Code's integrated Chromium
+150.0.7871.250 / Electron 43.8.13, not normal Chrome or Edge.
+Secure, HttpOnly, SameSite=None, Partitioned cookies were stored with path
+`/v1/customer/` and the actual partition key `http://localhost` (no cross-site
+ancestor). Remember Me persistence was present. Credentialed restoration returned
+200; omitted credentials returned 401. Full navigation restored authentication with
+one request despite repeated initialization. Explicit rotation/logout succeeded;
+missing CSRF returned 403 without invalidating the session. Synthetic cookies were
+removed through logout and confirmed absent.
+
+The same session authenticated from localhost:3000 and localhost:4191 with the same
+partition key: ports are not cookie isolation boundaries. The ordinary payment
+boundary rejected credentialed CORS; payment requests remain credential-omitting.
+Only synthetic temporary databases and a provider-disabled payment fixture were
+used during browser validation. The already-running frontend was not stopped.
+
+This verifies the integrated browser's localhost exception, not general HTTP cookie
+safety, normal Edge/Chrome acceptance or hosted cross-site behavior. Cookie attributes
+were not weakened. No TLS tooling, deployment or production migration was performed.
+The integrated browser tooling also emitted `net::ERR_ABORTED` diagnostics for
+fulfilled 200/202/204 requests whose observed request signals were not aborted.
+These diagnostics are recorded as a tooling/network-trace limitation, not hidden
+or treated as clean trace evidence; the API outcomes and cookie observations passed.
+
+### Validation and release gates
+
+Focused authentication tests cover contracts, streamed limits, cancellation,
+uncertainty, generic acknowledgements, stale transitions, operation cooldowns,
+BFCache listener ownership and a complete private synthetic reset over real HTTP.
+All new runtime implementations and negative contracts are enrolled in the existing
+strict profiles; no baseline weakening or dependency additions are used.
+
+Final checks:
+
+| Check | Result |
+| --- | --- |
+| Focused authentication, private HTTP integration and Event Bus suite | 47 passed, 0 failed |
+| Complete frontend native suite after coupon fixture correction | 1314 passed, 0 failed, 6 skipped (1320 total) |
+| Combined backend authentication/payment/deployment regressions | 184 passed, 0 failed |
+| Existing frontend strict profiles and integrity safeguards | Passed, zero diagnostics |
+| Backend strict contracts | Passed |
+| Scoped JavaScript lint and both worktree whitespace checks | Passed |
+
+The nine former complete-suite failures were confirmed to be outdated
+[Order Summary coupon fixture](./test/order-summary-coupon.test.mjs) failures.
+All nine reproduced the missing `subscribeView` error. Changing only the mock
+method name from `subscribe` to the accepted `subscribeView` contract made the
+complete native suite pass in 39.20 seconds, with no assertion or production
+Order Summary changes. The fixture still has three existing lint diagnostics
+(`no-plusplus` and two `object-curly-newline` findings), also reproduced against
+its unchanged HEAD version; they were not expanded into unrelated formatting fixes.
+Whitespace validation passed. The six skipped tests and Phase 7 trackers/baseline
+identities were not changed.
+
+Retain release blockers: Docker/frontend-pin incompatibility; outstanding Edge,
+full-process restart and hosted expiry acceptance; Railway resource/proxy and public
+abuse review; cross-document concurrency; automatic Remember Me renewal; Phase 8E
+secure manual reset delivery; and later payment authorization/cookie-path design.
+The `/v1/customer/` cookie deliberately does not authorize existing `/v1/orders`.
+
 ## Local startup
 
 ```bat
@@ -150,11 +2467,273 @@ Future API changes need producer/consumer tests against both candidate and pinne
 consumers; matching declarations alone do not prove deployed wire compatibility.
 Core implementation checking now includes product adapters/normalization, currency
 and pricing services, Product/Related/Payment Selectors and the canonical
-[App State](scripts/state/app-state.js). Passing coverage is 61/96 implementations
-(63.5%), retaining all 60 previously protected implementations and adding the shared
-Swatch renderer. App State uses the existing readonly snapshot contract,
+[App State](scripts/state/app-state.js). Passing coverage is 67/102 implementations
+(65.7%), retaining all 66 previously protected implementations and adding the Commerce
+subscription coordinator. Result Count and Filter Summary remain covered. App State uses the existing readonly snapshot contract,
 typed publication/subscription boundaries and pending requests; its single snapshot,
 55 public exports and command-factory ownership remain unchanged.
+
+### Centralized Event Bus foundation (Phase 7B)
+
+[The generic factory](scripts/events/event-bus.js) has no application imports.
+[Its types](scripts/events/event-bus.types.d.ts) describe the public API.
+[Application events](scripts/events/application-events.js) own the shared
+`applicationEvents` instance, `APPLICATION_EVENTS` names and
+`applicationEventValidators`; [payload types](scripts/events/application-events.types.d.ts)
+reuse existing source, filter, shipping and payment contracts.
+
+An independent application can use the factory without TechStore:
+
+```js
+import createEventBus from './scripts/events/event-bus.js';
+
+const notices = createEventBus({
+  validators: { 'notice.received': (value) => typeof value === 'string' },
+});
+const receive = (message) => console.info(message);
+const controller = new AbortController();
+const stop = notices.subscribe('notice.received', receive, { signal: controller.signal });
+notices.publish('notice.received', 'Ready');
+stop(); // Alternatively: notices.unsubscribe('notice.received', receive).
+controller.abort();
+```
+
+Event names are registered ASCII identifiers: a letter followed by letters, digits,
+`.`, `_`, `:` or `-`, at most 128 characters. Validators are synchronous, pure type
+guards and must return exactly `true` to accept a payload. Payloads are detached,
+recursively frozen plain records, dense arrays and primitive data (`null`,
+`undefined`, booleans, strings and finite numbers). Symbols, functions, accessors,
+cyclic structures, sparse arrays and mutable built-ins such as Date/Map/Set are
+rejected. Cloning does not freeze or retain caller-owned input objects.
+
+| Event | Exact allowlisted payload |
+| --- | --- |
+| `discovery.filter.requested` | `{ scopeId, action: 'open', triggerId }` or `{ scopeId, action: 'status' }` |
+| `discovery.comparison.requested` | `{ scopeId, triggerId }` |
+| `discovery.filter.status.changed` | `{ scopeId, count, available, dialogId }` |
+| `discovery.filters.changed` | `{ source, changedKeys }` |
+| `cart.changed` | `{ source }` |
+| `checkout.shipping.changed` | `{ source, methodId }` |
+| `payment.state.changed` | `{ source, status }` |
+
+Identifiers are 1-128 ASCII letters/digits/`_.:-`, starting with a letter or digit.
+Scope IDs identify a section/group registration, not just an authored group name.
+Counts are nonnegative safe integers; availability is boolean.
+Sources are exactly `local`/`dummyjson`. Changed keys are a nonempty, unique list of
+`searchQuery`, `selectedCategories`, `selectedBrands`, `selectedAvailability`,
+`minPrice` or `maxPrice`. Shipping IDs come from existing shipping configuration.
+Payment statuses are `idle`, `processing`, `successful`, `failed`, `timed_out` and
+`unknown`. Extra properties are rejected. No DOM nodes, callbacks, snapshots,
+credentials or customer details belong in these payloads.
+
+Delivery and failure semantics:
+
+- No replay, persistent storage or event history. Separate factory instances are isolated.
+- Listeners run synchronously in registration order. Subscribe returns idempotent
+  cleanup; explicit unsubscribe has the same effect. Abort removes its owned
+  listener and abort handler. Already-aborted signals return no-op cleanup.
+- Duplicate active `(name, listener)` registration throws `TypeError`; it neither
+  transfers ownership nor attaches a second signal. Old cleanup cannot remove a
+  later registration. An already-aborted subscription never acquires ownership.
+- Removing a listener before its turn skips it, even if it is re-registered.
+  Added listeners do not join an already-started delivery.
+- Nested publications are FIFO queued until the current delivery finishes.
+  Listeners receive readonly `{ eventName, eventId, rootEventId, publish }` context.
+  Use `context.publish(name, payload)` for causal follow-ups, including after awaits.
+  Synchronous `bus.publish` inside delivery also inherits the current ancestry.
+- Revisiting a name within one causal ancestry throws `RangeError`; sibling and
+  independent repeated publications remain valid. Fresh `bus.publish` after an
+  await starts a new root: arbitrary asynchronous cycles are not universally detected.
+- Invalid names/payloads throw `TypeError`; payload or processing limits throw
+  `RangeError`. Rejections consume no event budget and discard only that attempted
+  publication, not accepted queued work. Subsequent independent roots remain usable.
+- Subscriber exceptions and returned Promise rejections go to `onError`, never
+  interrupting other subscribers. Reporter throws/rejections use an isolated console
+  fallback; even a broken console cannot stop delivery. Default diagnostics include
+  only event name/ID. Custom reporters receive the thrown value, not the payload,
+  and must avoid logging sensitive data. Publication does not await async effects.
+  Unsubscribe does not cancel already-running async work; consumers retain their
+  existing signal/generation checks before applying late results.
+
+`limits` accepts positive safe integers, with these defaults:
+
+| Limit | Default | Scope |
+| --- | --- | --- |
+| `maxEventsPerChain` | 100 | Accepted root plus all descendants, including async siblings |
+| `maxEventsPerDispatch` | 100 | Accepted events across one uninterrupted synchronous queue drain |
+| `maxQueuedEvents` | 100 | Pending deliveries, excluding the current delivery |
+| `maxPayloadDepth` | 16 | Root at depth zero |
+| `maxPayloadNodes` | 1000 | Values visited while copying one payload |
+
+The dispatch limit also bounds work that switches between previously retained
+causal roots, which individually remain below their chain/queue limits. Admission
+rejects excess work without dropping accepted queued siblings. The dispatch budget
+resets after the drain; independent later publications remain supported. These limits
+bound accepted event counts, not subscriber execution time or unrelated async roots.
+
+Only active queue, subscription and causal-context metadata is retained; there is
+no durable exactly-once guarantee. Business idempotency and recovery stay with their
+existing owners. Discovery uses selected named coordination/rendering subscriptions,
+retaining snapshot-based initial rendering and unrelated subscriptions.
+Never render the same concern through both channels or infer a new
+order from successful payment state/historical order loading. Full navigation
+recreates the bus; existing persistence/recovery restores state. Preserve BFCache
+lifecycle ownership without resubscribing an already-active instance.
+
+Focused native verification:
+
+```powershell
+node --test --test-concurrency=1 test/event-bus.test.mjs test/application-events.test.mjs
+```
+
+### Discovery named-event integration (Phase 7D)
+
+Discovery Context assigns an opaque, unique `scopeId` to each current section/group
+composition. Membership changes, moves and redecoration retire the old scope.
+Listing publishes `discovery.filter.requested` and
+`discovery.comparison.requested` using that scope and its unique button ID.
+Filter and Comparison own their subscriptions and resolve/check the trigger within
+their paired Listing before opening a dialog. Filter publishes
+`discovery.filter.status.changed`; Listing subscribes before registration and requests
+current status when paired. Reverse decoration therefore needs no replay or DOM payloads.
+The former `discovery-filter-request`, `discovery-comparison-request` and
+`discovery-filter-status` CustomEvents are removed. The local modal-close DOM event
+remains a presentation-only dialog utility, not one of these communication paths.
+
+App State validates criteria, determines exact changed keys and resolves the source
+before committing. Every actual criteria mutation schedules exactly one
+`discovery.filters.changed` fact after commit, including atomic changes and Clear All.
+Unchanged, rejected and unrelated changes schedule none. Facts publish in microtasks,
+outside an active bus causal chain: a listener's new committed mutation can publish
+its own fact without rejecting a repeated name. Reads always return current committed
+state, not historical per-event snapshots. Multiple synchronous mutations still produce
+one fact each, while views may coalesce them into one latest-state render. Async feedback
+loops are not universally detected; listeners must not reflect criteria back into State.
+Publication failures use guarded value-free diagnostics.
+
+[subscribeDiscoveryView](scripts/controllers/discovery-subscriptions.js) creates one
+independently owned named subscription per consumer and one initial/non-filter snapshot
+subscription. Listing, its Result Count and Filter's applied summary register separately.
+Filter-only snapshots do not render those consumers. Explicit non-filter dependency
+lists preserve catalogue/status, sorting and commerce updates; full input-reference
+guards suppress delivery already handled through a mixed snapshot update. Pricing
+remains independently subscribed. Pagination/responsive actions update the inline count
+directly because the visible range is local view state.
+
+[Result Count](components/result-count/result-count.js) and
+[Filter Summary](components/filter-summary/filter-summary.js) are UI-only factories,
+with colocated `.types.d.ts` contracts and styles. They accept prepared presentation
+values/callbacks, never stores or services. Summary retains keyed controls, focus and
+idempotent listener cleanup; removals and Clear All invoke the existing validated State
+commands in the consuming view. Components can be composed outside discovery blocks:
+
+```js
+const count = createResultCount({ document });
+const off = subscribeDiscoveryView((snapshot) => count.update({
+  status: snapshot.status,
+  total: selectProducts(snapshot).length,
+}), ['products', 'status']);
+// On teardown: off(); remove the owned element.
+```
+
+Load component CSS plus shared `styles/tokens.css` and `styles/components.css` for
+design-system typography/buttons. Parent blocks retain placement, spacing and mobile
+visibility rules. No standalone EDS wrappers or DA.live authoring changes are required
+for the existing inline UI; standalone composition uses the same view/subscription APIs,
+not duplicated filtering logic or another state store.
+
+Focused browser contracts run at
+`/test/advanced-search-filter.html?only=Event%20Bus&source=local` and
+`/test/product-comparison.html?only=Event%20Bus&source=local`; repeat with `source=dummyjson`.
+They include independent rendering, standalone styling, reverse decoration, scoped mobile
+requests, focus restoration and redecoration cleanup.
+Programmatic tests await the committed-fact microtask before asserting filter-driven DOM.
+
+### Commerce named-event integration (Phase 7E)
+
+App State publishes the existing validated contracts after authoritative commit and
+persistence handling: `cart.changed {source}`, `checkout.shipping.changed
+{source, methodId}` and `payment.state.changed {source, status}`. Events contain no
+cart/customer snapshots, credentials, financial totals or payment instructions.
+
+Cart facts cover additions, quantity changes, removal, Save for Later/restoration,
+saved-item removal, price acknowledgement and purchased-cart reconciliation, including
+variant/SKU identities. Entry-value comparison suppresses semantically unchanged hydration.
+Initial commerce hydration supplies snapshots, not mutation facts; later `resumeCommerce`
+publishes only actual changes. Initial shipping-preference restoration likewise uses
+snapshots; later method changes publish facts. Payment facts describe status transitions,
+including recovery and historical order loading, never order creation.
+
+Each fact is queued in its own microtask after commit. Ordinary commerce persistence
+failures retain the existing in-memory state and diagnostics; they do not roll it back.
+Purchased-cart reconciliation retains its stricter durable-write/journal protocol.
+Named delivery is never a prerequisite for persistence, totals, inventory, checkout
+eligibility, payment authorization or generation/idempotency checks.
+
+| Consumer | Named rendering concern | Retained snapshot dependencies |
+| --- | --- | --- |
+| Header | Cart quantity | Initial/catalogue status; PDP route/detail availability |
+| Shopping Cart | Cart and saved-item presentation | Catalogue, inventory/refresh, persistence diagnostics; separate pricing |
+| Order Summary | Cart and shipping through `OrderContext.subscribeView` | Initial projection, pricing, coupon, customer validation, workflow and persistence |
+| Shipping Method | Selected method | Initial/status/preferences diagnostics; separate pricing |
+| Payment | Cart, shipping and payment status through `OrderContext.subscribeView` | Initial projection, QR updates, entry/billing validation, recovery and workflow |
+
+[subscribeCommerceView](scripts/controllers/commerce-subscriptions.js) owns one independent
+named subscription per selected event plus initial/non-event state dependencies. It is
+commerce-specific, not a generalized Discovery observer framework. Reference/value
+guards suppress rendering already handled by a mixed snapshot update. Each
+`OrderContext.subscribeView` call independently subscribes to named events and reads the
+existing live Order Context projection; no second totals implementation or forwarded
+event stream is introduced. Its original `subscribe` and workflow operations stay synchronous.
+
+Views may coalesce several synchronous mutations into one latest-state render while
+every actual mutation retains its fact. Quantity steppers read the authoritative cart
+on every click, not the last rendered row. Cart removal/Save focus restoration also
+runs after queued rendering, with lifecycle and user-focus guards. Repeated decoration,
+independent cleanup, source isolation and BFCache ownership remain unchanged.
+
+No event subscriber submits payments, creates orders or removes purchased items.
+Events have no replay, persistence or cross-tab delivery. A full navigation creates new
+subscriptions; existing persistence/recovery restores state. Arbitrary asynchronous
+feedback cycles are not universally detected. Unsubscribe cannot cancel already-started
+async work; existing generation/signal safeguards remain authoritative.
+
+Focused browser checks: `/test/commerce-events.html?source=local` and `source=dummyjson`.
+Use `only=PDP` for the PDP Header/BFCache check. Native Commerce contracts are in
+`test/app-state.test.mjs` and `test/order-context.test.mjs`; existing payment UI/workflow,
+cart/checkout selectors and recovery suites retain financial and lifecycle coverage.
+
+### Discovery browser regression tracker (Phase 7E)
+
+The following carried-forward assertions are reproduced for both `local` and `dummyjson`.
+This is not an all-green browser gate. Read-only `git show HEAD:<path>` comparisons
+found identical Comparison CSS, Product Card CSS, design tokens, commerce persistence
+implementation, the Filter footer rule and shared medium-weight button rules.
+HEAD also contains Listing's v2/v1-only storage assertion despite the v3 implementation.
+These are static comparisons, not an isolated pre-migration browser run: runtime
+origin remains unproven where noted; do not label every failure pre-existing.
+
+| Suite / exact failing test name | Observed assertion failure (both sources) | Proposed corrective action / evidence |
+| --- | --- | --- |
+| Filter: applied filters stay below desktop controls and retain nodes through mobile transitions | `Expected "600", received "500"` | Reconcile the approved button-weight contract and cascade; footer and medium-weight rules match HEAD. Do not merely lower the assertion. |
+| Filter: desktop View all opens every option immediately and preserves selections | `Expected 1, received 2` | Scope category/brand catalogue expectations separately from Availability's two fixed choices, retaining explicit Availability checks. Runtime baseline not executed. |
+| Listing: shared button variants preserve metrics, selected, disabled and busy states | `Expected "600", received "500"` | Verify the approved shared-button weight; shared medium-weight rules match HEAD. |
+| Listing: native sort wrapper reserves desktop arrow spacing and preserves mobile hit area | `Expected "40px", received "36px"` | Reconcile native wrapper versus command-height requirements; scoped sort rule matches HEAD. |
+| Listing: currency changes before and during initialization survive failed persistence | Expected v2/v1 read keys; received v3/v2/v1 | Assert the current v3-first migration contract while retaining fallback/error behavior; persistence implementation and outdated assertion both exist in HEAD. Exact keys are `product-discovery.commerce.vN.local` and `product-discovery.commerce.vN.dummyjson`, for the indicated ordered versions. |
+| Listing: keyed intro text uses shared purple tokens and wraps on narrow screens | `Expected "20px", received "24px"` | Verify the approved heading token and responsive cascade; design tokens match HEAD. |
+| Listing: six cards use explicit responsive rows without overflow with and without a sidebar | `Expected "16px", received "18px"` | Reconcile accepted Card typography versus collection geometry without weakening overflow checks; Card CSS matches HEAD. |
+| Listing: discovery blocks share accessible purple tokens and responsive layouts | `Expected "20px", received "24px"` | Resolve the same heading-token discrepancy; preserve accessibility/layout assertions. |
+| Listing: renders product information and preserves authored nodes | `Assertion failed` | Diagnose the exact card-text assertion, including visible versus accessible rating wording; retain authored-node preservation. No isolated runtime baseline established. |
+| Comparison: heading typography and spacing match discovery components at all widths | `Expected "24px", received "0px"` | Check responsive sheet/container padding and actual heading references before changing styles or expectations; Comparison CSS matches HEAD. |
+| Comparison: comparison removal uses the shared outline command conventions | `Expected "1px", received "0.833333px"` | Check browser/device-scale rounding against the CSS one-pixel border contract; unchanged Comparison CSS, runtime baseline unproven. |
+| Comparison: one product-column table retains focus and associations through responsive scrolling | `Assertion failed` | Isolate the failing width/assertion and test the mobile sheet's explicit open/focus lifecycle while retaining table associations and overflow checks. Comparison CSS and focus assertion exist in HEAD; no isolated runtime baseline established. |
+
+The migration-introduced rapid-stepper defect was corrected by live state reads;
+the original 30-click/quantity-32 assertion is retained and passes. Cart DOM assertions
+now await committed notifications. Two image-fixture races were also corrected without
+changing image rendering: a failed image may already be removed before eager-loading
+setup, and the relative-URL case now uses the existing `../icons/store.svg` asset rather
+than a missing photo. Final alt-text, fallback, resolved-URL and inert-text assertions remain.
 
 ### Shared Product Card (Phase 5A)
 
@@ -1180,6 +3759,11 @@ The coordinator exposes `subscribe(listener)` (immediate delivery and unsubscrib
 `getSnapshot()`, `setAuthoredCurrency(codeOrNull)`, `formatPrice(id, locale?)`, and
 `formatUsd(amount, locale?)`. The last two return formatted text or null when unavailable.
 The `ProductPricingServiceContract` declares the API consumed by all three blocks.
+
+Every pricing registration owns its subscription independently, including identical
+callbacks. Initial and subsequent deliveries isolate synchronous exceptions and returned
+Promise rejections with guarded, value-free diagnostics. A failed initial callback still
+receives an accessible cleanup handle; first/last-consumer resource ownership is unchanged.
 
 Explicit visitor preferences, including saved or explicitly selected USD, take precedence.
 A valid page `default-currency` is next. When neither exists, the unique matching Listing's
@@ -2355,6 +4939,10 @@ threshold chips explicitly label USD and use shared USD formatting when availabl
 Removing either block releases its subscriptions; redecorate it after reinsertion.
 One shared mutation observer handles removal and section moves because EDS has no
 teardown callback; it stops after the last discovery registration is disposed.
+Discovery callbacks are individually isolated, including returned Promise rejections;
+failure during initial delivery or disconnect cannot prevent other callbacks or final
+observer cleanup. Callback receivers, immediate delivery and section/group layout
+pairing are preserved.
 No additional observer, catalogue request, dependency, or state store is introduced.
 
 Desktop checkbox groups with at most three available options show all options and
@@ -2715,12 +5303,12 @@ Final visual matching depends on the authored artwork; the preview photo is not
 the reference screenshot's transparent laptop asset. Local fixtures do not verify
 the remote authoring pipeline or published image delivery.
 
-## AI Product Recommendation block (static UI)
+## AI Product Recommendation block
 
-This phase provides only an authored, responsive UI. It does not search, fetch
-products, call AI/API services, produce recommendations, or connect to shared
-Product Discovery state/context. All heading, placeholder, button, label, and
-suggestion content comes from DA.live; missing content has no hardcoded fallback.
+The authored, responsive UI searches the existing normalized catalogue through
+shared Product Discovery state and pricing. It does not call an AI provider or
+fetch a separate catalogue. Heading, placeholder, button, label, and suggestion
+content comes from DA.live; missing authored content has no fallback.
 
 Author a single-column table named **AI Product Recommendation**:
 
@@ -2749,14 +5337,22 @@ from the authored placeholder, or from the heading when the placeholder is empty
 if neither exists, the input is omitted rather than introducing an unnamed control
 or invented copy.
 
-The input accepts text locally. The button has `type="button"` and
-`aria-disabled="true"`: it remains keyboard-focusable but exposes the action as
-unavailable. There is no form, submission, event handler, recommendation output,
-or application-managed preference state. Suggestions are ordinary non-focusable
-list items, not links or buttons. Clicking them does not populate the input or
-apply filters. Decorative sparkle/wand accents correspond to the reference design
-and are hidden from assistive technology. No live regions or interaction-related
-ARIA patterns are introduced.
+Typing stays local and enables the `type="button"` action only for nonblank input.
+Search or Enter initializes the shared catalogue on demand. Suggestions expose
+keyboard-operable button roles; click, Enter or Space copies the authored query
+into the input and searches. There is no form submission or navigation. Results
+use reusable Product Cards and a polite live region, with loading, empty and
+error states. Decorative sparkle/wand accents remain hidden from assistive technology.
+
+The pure `selectRecommendedProducts` selector owns ranking; fixed limits, weights,
+stop words and thresholds live in `PRODUCT_RECOMMENDATION_POLICY`. Existing
+name/tag/category/search-text weights, rating tie-breaks and top-four behavior are
+preserved. The existing integer budget syntax (`under $25`, `below 25`, or
+`less than 25`) compares canonical USD catalogue prices, not converted display
+prices. This is deterministic catalogue retrieval, not generative AI.
+The block owns presentation and shared state/pricing subscriptions, avoids rebuilding
+unchanged results, and releases subscriptions/cards on removal, replacement or
+non-BFCache pagehide. Detached or superseded searches cannot publish results.
 
 Block-scoped CSS supplies the lavender strip, dark heading, purple action/input
 border, and pale pill suggestions. Below 600px, controls stack; at 600px and above,
@@ -2767,13 +5363,16 @@ Text and chips wrap, height grows with content, and controls use comfortable
 styles and other blocks are unchanged. Repeated decoration retains an existing
 input value and does not duplicate markup. Fresh authored markup is parsed anew.
 
-### Static recommendation UI validation
+### Recommendation validation
 
 Serve the repository root over local HTTP and open
 `/test/ai-product-recommendation.html`. The browser suite reports completion in
 the title and `window.testResults`. It covers authored text, missing and irregular
-rows, safe rendering, heading semantics, accessible names/focus, static activation,
-multiple instances, many/long suggestions, responsive layout, contrast, and overflow.
+rows, safe rendering, heading semantics, accessible names/focus, shared-catalogue
+search and request reuse, multiple instances, many/long suggestions, responsive
+layout, contrast, and overflow. Native tests in
+`test/ai-product-recommendation.test.mjs` also cover ranking, pricing updates,
+unchanged-DOM retention, error recovery, superseded requests and lifecycle cleanup.
 Open `/test/ai-product-recommendation.html?preview` for the approved authored example.
 Preview content is test-only; production copy is always authored.
 
@@ -2788,8 +5387,7 @@ Before publishing, verify the real DA.live table header and body-row positions,
 heading level, keyboard focus, unavailable-button announcement, and responsive
 presentation through the local AEM proxy. Local fixtures do not verify remote
 authoring or screen-reader behavior. Test files remain excluded by `.hlxignore`.
-AI functionality and any shared integration are separate future work; this UI
-does not change existing services, state, selectors, context helpers, or their APIs.
+No AI provider, dependency, persistent recommendation state, or separate API is introduced.
 
 ## Product Discovery visual theme
 
@@ -2836,3 +5434,41 @@ Open `/test/product-listing.html?theme-preview` for a combined preview using the
 real catalogue; select Compare on products to populate the comparison area.
 Verify real authored pages through the AEM proxy before publishing; local test
 fixtures cannot verify remote authoring, published product media, or screen readers.
+
+## Gate 9D: Saved Addresses and Checkout
+
+Checkout contact prefill uses the shared Account Controller and verified Auth identity after
+the owner-bound draft, contact schema and country options are ready. The first name is the
+first word of the identity name; remaining words form the last name. Supported profile
+mobile numbers use the existing country configuration and phone validation.
+Restored fields (including blanks), edited or intentionally cleared fields and nonempty
+values take precedence. Phone code and national number are populated together only when
+both are pristine. Retired sessions/owners cannot apply delayed profile responses.
+Profile failure leaves manual entry available with a status message. Automatic prefill
+does not write profile data or additional browser storage; normal draft persistence is unchanged.
+
+The [Saved Addresses block](blocks/saved-addresses/README.md) belongs on the separate
+`/account/addresses` page. Profile remains on `/account/profile`. Enable the existing
+Addresses row in `/data/account-navigation`; existing labels and ordering remain
+author-controlled. Only Profile and Addresses are implemented account destinations.
+Reuse the existing `account-layout, account-background` section metadata and account
+page metadata. DA.live delivers these styles as section classes; no layout or Header
+changes are required.
+
+Cards use the Account Controller's current profile projection for mobile, never
+address-record contact data. Address resources and editor drafts stay in memory.
+Authoritative refresh follows mutations; confirmed success, rejection, uncertainty
+and refresh failure remain distinct. An uncertain mutation is never automatically
+replayed or identified through matching address content.
+
+Checkout offers a default saved address only once per eligible activation after
+owner-bound draft restoration. Existing and partial delivery drafts, manual editing
+intent (including cleared fields), and newer edits take precedence. Explicit saved
+selection confirms replacement and resolves names through the existing Location
+Service before one atomic delivery commit. Enter Manually changes neither the address
+book nor billing/contact fields. Existing customer draft storage is unchanged; saved
+IDs, labels, lists and profile mobile are not added to it.
+
+Future requirement only: profile mobile will be the source for backend-validated
+mock COD OTP. OTP generation/verification and payment restrictions are not implemented
+in Gate 9D.

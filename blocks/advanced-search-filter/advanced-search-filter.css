@@ -1,3 +1,5 @@
+@import url('../../components/filter-summary/filter-summary.css');
+
 .product-discovery-pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -105,17 +107,6 @@
   font-size: var(--ds-font-size-supporting);
 }
 
-.advanced-search-filter .advanced-search-filter-active {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ds-space-2);
-  margin-block: var(--ds-space-3);
-}
-
-.advanced-search-filter .advanced-search-filter-applied {
-  min-width: 0;
-}
-
 .advanced-search-filter .advanced-search-filter-panel > .advanced-search-filter-applied {
   border-top: 1px solid var(--product-divider);
   padding-block: var(--product-space-m);
@@ -123,15 +114,6 @@
 
 .advanced-search-filter button {
   text-align: left;
-}
-
-.advanced-search-filter .advanced-search-filter-active button {
-  border-radius: var(--ds-radius-pill);
-}
-
-.advanced-search-filter .advanced-search-filter-remove {
-  flex: none;
-  font-weight: var(--ds-font-weight-bold);
 }
 
 .advanced-search-filter .advanced-search-filter-status {
@@ -292,7 +274,7 @@
   }
 
   .advanced-search-filter .advanced-search-filter-applied button,
-  .advanced-search-filter .advanced-search-filter-remove {
+  .advanced-search-filter .filter-summary-remove {
     display: none;
   }
 }

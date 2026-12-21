@@ -10,7 +10,8 @@ const MAX_CHECKOUT_DRAFT_BYTES = 65536;
 /** @typedef {import('../models/product').ProductSource} ProductSource */
 
 /** @param {string} source */
-const keyFor = (source, version = 3) => `product-discovery.checkout-draft.v${version}.${source}`;
+const keyFor = (source, version = 4) => `product-discovery.checkout-draft.v${version}.${source}`;
+const ownerPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /** @param {Record<string, unknown>} value @param {string[]} keys */
 const exactKeys = (value, keys) => isRecord(value)
   && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
@@ -43,31 +44,30 @@ function readBranch(value, allowed) {
 
 /** @param {unknown} value @param {ProductSource} source
  * @param {number} now @returns {CheckoutDraft} */
-function validate(value, source, now, version = 3) {
-  const keys = ['version', 'source', 'createdAt', 'expiresAt', 'contact', 'deliveryAddress'];
-  if (version >= 2) keys.push('billingAddress', 'billingSameAsDelivery');
-  if (version >= 3) keys.push('checkoutId');
+function validate(value, source, now) {
+  const keys = ['version', 'source', 'ownerCustomerId', 'createdAt', 'expiresAt', 'contact',
+    'deliveryAddress', 'billingAddress', 'billingSameAsDelivery', 'checkoutId'];
   if (!isRecord(value)
     || !exactKeys(value, keys)
-    || value.version !== version || value.source !== source
-    || (version >= 2 && typeof value.billingSameAsDelivery !== 'boolean')
-    || (version >= 3 && value.checkoutId !== null
+    || value.version !== 4 || value.source !== source
+    || typeof value.ownerCustomerId !== 'string' || !ownerPattern.test(value.ownerCustomerId)
+    || typeof value.billingSameAsDelivery !== 'boolean'
+    || (value.checkoutId !== null
       && (typeof value.checkoutId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(value.checkoutId)))
     || typeof value.createdAt !== 'number' || typeof value.expiresAt !== 'number'
     || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0 || value.createdAt > now
     || value.expiresAt !== value.createdAt + draftLifetimeMs) throw new TypeError('Invalid draft.');
   return Object.freeze({
-    version: /** @type {const} */ (3),
+    version: /** @type {const} */ (4),
+    ownerCustomerId: value.ownerCustomerId,
     source,
-    checkoutId: version >= 3 ? /** @type {string|null} */ (value.checkoutId) : null,
+    checkoutId: /** @type {string|null} */ (value.checkoutId),
     createdAt: value.createdAt,
     expiresAt: value.expiresAt,
     contact: readBranch(value.contact, draftFieldTypes.contact),
     deliveryAddress: readBranch(value.deliveryAddress, draftFieldTypes.deliveryAddress),
-    billingAddress: version < 2 ? null
-      : readBranch(value.billingAddress, draftFieldTypes.billingAddress),
-    billingSameAsDelivery: version < 2 ? true
-      : /** @type {boolean} */ (value.billingSameAsDelivery),
+    billingAddress: readBranch(value.billingAddress, draftFieldTypes.billingAddress),
+    billingSameAsDelivery: value.billingSameAsDelivery,
   });
 }
 
@@ -80,38 +80,40 @@ export default function createCheckoutDraftService({
     try {
       const storage = getStorage();
       if (!storage) return { status: 'storage-unavailable' };
-      storage.removeItem(keyFor(source));
-      storage.removeItem(keyFor(source, 2));
-      storage.removeItem(keyFor(source, 1));
+      [4, 3, 2, 1].forEach((version) => storage.removeItem(keyFor(source, version)));
       return { status: 'success' };
     } catch { return { status: 'storage-error' }; }
   }
-  /** @param {ProductSource} source */
-  function read(source) {
-    if (!validSource(source)) return { status: 'invalid-data', data: null };
+  /** @param {ProductSource} source @param {string} ownerCustomerId */
+  function read(source, ownerCustomerId) {
+    if (!validSource(source) || !ownerPattern.test(ownerCustomerId)) return { status: 'invalid-data', data: null };
     let raw;
-    let version = 3;
+    let version = 4;
     try {
       const storage = getStorage();
       if (!storage) return { status: 'storage-unavailable', data: null };
-      raw = storage.getItem(keyFor(source));
-      if (raw === null) {
-        version = 2;
-        raw = storage.getItem(keyFor(source, version));
-      }
-      if (raw === null && version === 2) {
-        version = 1;
+      raw = storage.getItem(keyFor(source, version));
+      while (raw === null && version > 1) {
+        version -= 1;
         raw = storage.getItem(keyFor(source, version));
       }
     } catch { return { status: 'storage-error', data: null }; }
     if (raw === null) return { status: 'empty', data: null };
+    if (version !== 4) {
+      const removal = clear(source);
+      return { status: removal.status === 'success' ? 'ownership-mismatch' : removal.status, data: null };
+    }
     let data;
     try {
       if (new TextEncoder().encode(raw).length > MAX_CHECKOUT_DRAFT_BYTES) throw new TypeError('Invalid draft.');
-      data = validate(JSON.parse(raw), source, now(), version);
+      data = validate(JSON.parse(raw), source, now());
     } catch {
       const removal = clear(source);
       return { status: removal.status === 'success' ? 'invalid-data' : removal.status, data: null };
+    }
+    if (data.ownerCustomerId !== ownerCustomerId) {
+      const removal = clear(source);
+      return { status: removal.status === 'success' ? 'ownership-mismatch' : removal.status, data: null };
     }
     if (data.expiresAt <= now()) {
       const removal = clear(source);

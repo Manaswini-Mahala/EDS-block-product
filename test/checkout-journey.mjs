@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { session, customerId } from './auth-fixtures.mjs';
 
 export default async function runCheckoutJourney(browser, { origin = 'http://localhost:4191' } = {}) {
   const report = { assertions: 0, layouts: [], screenshots: [], errors: [], sources: [] };
@@ -26,6 +27,18 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
     });
     await context.route('**/*', async (route) => {
       const url = new URL(route.request().url());
+      if (url.port === '3003') {
+        const headers = {
+          'Access-Control-Allow-Origin': origin,
+          'Access-Control-Allow-Credentials': 'true',
+          'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, X-EDS-Customer, X-EDS-CSRF',
+        };
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        const identity = session(Date.now());
+        identity.session.createdAt = Date.now() - 1000;
+        return route.fulfill({ headers, json: identity });
+      }
       if (url.pathname === '/data/products.json' || (url.hostname === 'dummyjson.com' && url.pathname === '/products')) {
         requests += 1;
         if (failCatalogue) return route.fulfill({ status: 503, body: 'Unavailable' });
@@ -136,8 +149,9 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
       snapshot = await snap();
       assert(snapshot.checkout.validationReady && snapshot.validationStatus === 'current', `${source}: valid production combined validation`);
       assert(await page.getByRole('button', { name: 'Proceed to Payment' }).isEnabled(), `${source}: valid Checkout permits guarded Payment navigation`);
-      const draft = await page.evaluate((selected) => JSON.parse(sessionStorage.getItem(`product-discovery.checkout-draft.v3.${selected}`)), source);
-      assert(draft.version === 3 && draft.expiresAt - draft.createdAt === 1800000, `${source}: fixed thirty-minute draft envelope`);
+      const draft = await page.evaluate((selected) => JSON.parse(sessionStorage.getItem(`product-discovery.checkout-draft.v4.${selected}`)), source);
+      assert(draft.version === 4 && draft.ownerCustomerId === customerId
+        && draft.expiresAt - draft.createdAt === 1800000, `${source}: owned fixed thirty-minute draft envelope`);
       assert(draft.contact.values.email === 'test@example.com' && !('total' in draft), `${source}: allowlisted customer draft only`);
       await page.locator('[data-field-id="email"] input').fill('incomplete@');
       assert(await page.getByRole('button', { name: 'Proceed to Payment' }).isDisabled(), `${source}: invalid edits disable Payment`);
@@ -159,7 +173,7 @@ export default async function runCheckoutJourney(browser, { origin = 'http://loc
       }
       await page.getByRole('button', { name: 'Clear checkout details', exact: true }).click();
       assert(await page.locator('[data-field-id="fullName"] input').inputValue() === '', `${source}: clear resets customer branches`);
-      assert(await page.evaluate((selected) => sessionStorage.getItem(`product-discovery.checkout-draft.v3.${selected}`), source) === null, `${source}: clear removes draft without recreation`);
+      assert(await page.evaluate((selected) => sessionStorage.getItem(`product-discovery.checkout-draft.v4.${selected}`), source) === null, `${source}: clear removes draft without recreation`);
       assert((await snap()).appState.cart.length === 1 && (await snap()).appState.checkout.shippingMethodId === 'express', `${source}: clear preserves cart and Shipping`);
       await page.setViewportSize({ width: 1440, height: 1100 });
       for (const index of [1, 2, 3]) {
