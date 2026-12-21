@@ -11,6 +11,10 @@
     "lint:js": "eslint .",
     "lint:css": "stylelint \"blocks/**/*.css\" \"styles/*.css\"",
     "lint": "npm run lint:js && npm run lint:css",
+    "validate:frontend": "npm run lint && node --test --test-concurrency=1 test/typecheck.test.mjs && npm run typecheck",
+    "lint:integration": "eslint --rule \"import/no-unresolved: [error, {}]\" test/account-cart-payment-producers.test.mjs test/auth-integration.test.mjs test/commerce-service-producers.test.mjs test/return-service-producers.test.mjs",
+    "test:integration": "node --test --test-concurrency=1 test/account-cart-payment-producers.test.mjs test/auth-integration.test.mjs test/commerce-service-producers.test.mjs test/return-service-producers.test.mjs",
+    "validate:integration": "npm run lint:integration && npm run test:integration",
     "lint:fix": "npm run lint:js -- --fix && npm run lint:css -- --fix"
   },
   "repository": {

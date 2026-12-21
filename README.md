@@ -1,5 +1,35 @@
 # EDS Block Product Application
 
+## Standalone and cross-repository CI
+
+`npm ci` followed by `npm run validate:frontend` is the standalone frontend CI gate:
+configured ESLint/Stylelint, type-check infrastructure tests and existing strict profiles.
+It does not require the sibling backend. Backend import resolution is deferred only for
+`../../EDS-payment-backend/` imports in the four explicit producer/integration suites;
+all other imports in those files and ordinary frontend imports remain checked.
+
+With compatible source checkouts named `EDS-block-product` and `EDS-payment-backend`
+under the same parent, install each repository's locked dependencies and run
+`npm run validate:integration` from the frontend. This restores unresolved-import checks
+without exceptions for the four suites, then runs their existing tests against disposable
+databases. A missing/incompatible backend fails explicitly; no integration tests are skipped.
+Other DOM-based native suites also borrow the backend's installed LinkeDOM and are not
+part of the standalone CI command. This is not a new whole-application regression gate.
+
+Before a paired release, run the **Pinned frontend/backend integration** Actions workflow
+with compatible, published, full 40-character `frontend_sha` and `backend_sha` commits.
+Record both pins and the successful run with the release. For a private backend, configure
+`CROSS_REPO_READ_TOKEN` with read-only access to that repository; public checkout uses the
+normal GitHub token. The frontend revision must include these validation scripts.
+There is deliberately no backend `main` default: the currently committed backend revision
+does not contain the pending customer/commerce/returns implementation. Remote paired
+validation must wait until that compatible backend source is committed and pushed.
+
+Standalone frontend CI does not depend on backend packaging. The paired workflow checks out
+source directly and does not build/pull a Docker image. Thus frontend source can be published,
+then consumed by the backend's existing pinned `FRONTEND_COMMIT` Docker build, without a
+circular CI/image dependency. A green standalone gate alone is not paired-release approval.
+
 ## PDP initial rendering
 
 For a composed Gallery / Information / Actions first section, eager loading starts

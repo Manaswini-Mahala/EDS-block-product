@@ -65,7 +65,10 @@ module.exports = {
       'test/account-cart-payment-producers.test.mjs',
       'test/return-service-producers.test.mjs',
     ],
-    rules: { 'import/no-relative-packages': 'off' },
+    rules: {
+      'import/no-relative-packages': 'off',
+      'import/no-unresolved': ['error', { ignore: ['^\\.\\./\\.\\./EDS-payment-backend/'] }],
+    },
   }, {
     files: ['test/commerce-*.mjs', 'test/account-cart-payment*.mjs', 'test/account-navigation.test.mjs'],
     rules: {
