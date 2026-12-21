@@ -168,7 +168,7 @@ export default async function runHeaderJourney(browser, { origin = 'http://local
       release();
       await ready(page);
       await quantity(page, 0);
-      assert(await page.evaluate(() => window.headerStorageReads.length) === 2, 'Read v2, then absent v1');
+      assert(await page.evaluate(() => window.headerStorageReads.length) === 3, 'Read absent v3, v2 and v1');
       await mutate(page, 'addToCart', [ids[0], 1]);
       await quantity(page, 1);
       await mutate(page, 'addToCart', [ids[0], 2]);
@@ -199,7 +199,7 @@ export default async function runHeaderJourney(browser, { origin = 'http://local
 
   await scenario({ label: 'responsive navigation and lifecycle' }, async ({ page, requests }) => {
     await ready(page);
-    const buttonMetrics = await page.locator('.nav-action').evaluate((node) => {
+    const buttonMetrics = await page.locator('.nav-action[href="#signin"]').evaluate((node) => {
       const style = getComputedStyle(node);
       return {
         font: style.fontSize,
@@ -217,7 +217,7 @@ export default async function runHeaderJourney(browser, { origin = 'http://local
       return box.width === 44 && box.height === 44;
     }), 'Cart retains icon-only hit area');
     assert(await page.locator('a[aria-current="page"]').textContent() === 'Products', 'Active authored link');
-    assert(await page.locator('.nav-action').getAttribute('href') === '#signin', 'Authored action destination preserved');
+    assert(await page.locator('.nav-action[href="#signin"]').getAttribute('href') === '#signin', 'Authored action destination preserved');
     const dropdown = page.locator('.nav-drop > button');
     await dropdown.press('Enter');
     assert(await dropdown.getAttribute('aria-expanded') === 'true', 'Native dropdown Enter');
@@ -259,7 +259,7 @@ export default async function runHeaderJourney(browser, { origin = 'http://local
         await toggle.press('Enter');
         assert(await toggle.getAttribute('aria-expanded') === 'true', 'Mobile menu opens once');
         assert(await page.evaluate(() => document.body.style.overflowY) === 'hidden', 'Mobile scroll lock');
-        assert(await page.locator('.nav-action').isVisible(), 'Secondary tools reachable in menu');
+        assert(await page.locator('.nav-action[href="#signin"]').isVisible(), 'Secondary tools reachable in menu');
         await page.keyboard.press('Escape');
         assert(await toggle.evaluate((node) => node === document.activeElement), 'Mobile Escape focus');
         assert(await page.evaluate(() => document.body.style.overflowY) === 'scroll', 'Restore original body overflow');

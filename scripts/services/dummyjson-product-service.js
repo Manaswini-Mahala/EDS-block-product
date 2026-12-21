@@ -14,6 +14,7 @@ export default function createDummyJSONProductService() {
   productsUrl.searchParams.set('skip', '0');
   /** @type {Promise<readonly import('../models/product').Product[]> | null} */
   let catalogueRequest = null;
+  /** @type {Promise<readonly import('../models/product').Product[]> | null} */
   let refreshRequest = null;
 
   async function fetchProviderPayload() {

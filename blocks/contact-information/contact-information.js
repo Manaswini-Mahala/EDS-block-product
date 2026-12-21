@@ -6,6 +6,8 @@ import { dialCountryOptions } from '../../scripts/config/countries.js';
 import { validateContactDetails } from '../../scripts/checkout/contact.js';
 import { readCommerceRoute } from '../../scripts/utils/product-navigation.js';
 import locationService, { LocationServiceError } from '../../scripts/services/location-service.js';
+import { isProductSource } from '../../scripts/config/product-sources.js';
+import connectContactPrefill from '../../scripts/checkout/contact-prefill.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -75,7 +77,10 @@ export default function decorate(block) {
   form.noValidate = true;
   const legacyName = element('p', 'legacy-name');
   legacyName.hidden = true;
-  content.append(status, retry, legacyName, form);
+  const profileStatus = element('p', 'profile-status');
+  profileStatus.setAttribute('role', 'status');
+  profileStatus.hidden = true;
+  content.append(status, retry, legacyName, profileStatus, form);
   block.replaceChildren(content);
   const touched = new Set();
   let connected = false;
@@ -92,6 +97,7 @@ export default function decorate(block) {
   let dialFlag;
   let dialFallback;
   let dialCode;
+  let disposePrefill;
 
   function updateCountries() {
     const values = store.getState().checkoutDetails.contact;
@@ -150,6 +156,16 @@ export default function decorate(block) {
       block.dataset.contactStatus = 'ready';
       registration?.update('ready');
       status.hidden = true;
+      const route = readCommerceRoute(doc.location.href, readProductSource(doc));
+      if (!disposePrefill && route.status === 'selected' && route.step === 'checkout') {
+        disposePrefill = connectContactPrefill({
+          document: doc,
+          onStatus(message) {
+            if (profileStatus.textContent !== message) profileStatus.textContent = message;
+            profileStatus.hidden = !message;
+          },
+        });
+      }
     } catch (error) {
       if (!connected || !block.isConnected || current !== generation) return;
       block.dataset.contactStatus = 'error';
@@ -201,7 +217,7 @@ export default function decorate(block) {
     try {
       if (authoringError) throw new TypeError('Invalid authored Contact configuration.');
       const metadata = readProductSource(doc);
-      if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) {
+      if (metadata.count !== 1 || !isProductSource(metadata.value)) {
         throw new TypeError('Explicit catalogue source metadata is required.');
       }
       const source = store.resolveProductSourceSelection();
@@ -255,6 +271,8 @@ export default function decorate(block) {
     if (!connected) return;
     connected = false;
     generation += 1;
+    disposePrefill?.();
+    disposePrefill = undefined;
     unsubscribe?.();
     observer?.disconnect();
     events?.abort();

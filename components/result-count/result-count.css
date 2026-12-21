@@ -1,0 +1,6 @@
+.result-count {
+  margin: 0;
+  font-family: var(--ds-font-family-body, sans-serif);
+  font-weight: var(--ds-font-weight-medium, 500);
+  line-height: var(--ds-line-height-control, 1.5);
+}

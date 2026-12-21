@@ -1,16 +1,23 @@
 import * as store from '../../scripts/state/app-state.js';
+import subscribeCommerceView from '../../scripts/controllers/commerce-subscriptions.js';
 import {
-  cartIdentity, cartPriceKey, selectCart, selectProductCartQuantity,
+  cartIdentity, selectCart, selectCartUnitPrice, selectAddCapacity, canPurchaseProduct,
+  resolveCartSku,
 } from '../../scripts/selectors/cart-selectors.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import readProductSource from '../../scripts/config/product-source.js';
 import { buildProductUrl, cartSourceForPath } from '../../scripts/utils/product-navigation.js';
 import { getDiscoveryPricing, registerCommerceLifecycle } from '../../scripts/controllers/product-discovery-context.js';
 import createToastNotification from '../../scripts/utils/toast-notification.js';
+import { getCommerceController } from '../../scripts/controllers/commerce-controller.js';
+import createCommerceInteraction, { commerceInteractionScope } from '../../scripts/utils/commerce-interaction.js';
+import { selectCommerceInteractionStatus } from '../../scripts/selectors/commerce-selectors.js';
+import { commerceMessages, commerceNotice } from '../../scripts/config/commerce.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 import {
   PRODUCT_PRICE_UNAVAILABLE_TEXT, PRODUCT_IMAGE_UNAVAILABLE_TEXT, UNKNOWN_STOCK_MESSAGE,
 } from '../../scripts/constants/product-constants.js';
+import { isProductSource } from '../../scripts/config/product-sources.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -60,6 +67,12 @@ export default function decorate(block) {
   heading.tabIndex = -1;
   const refresh = button('Refresh', 'refresh');
   toolbar.append(heading, refresh);
+  const recoveryControls = element('div', 'recovery-controls');
+  const recover = button(commerceMessages.recover, 'recover');
+  const refreshAccount = button(commerceMessages.refresh, 'refresh-account');
+  const retryMerge = button(commerceMessages.retryMerge, 'retry-merge');
+  recoveryControls.append(recover, refreshAccount, retryMerge);
+  recoveryControls.hidden = true;
   const status = element('p', 'status');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-atomic', 'true');
@@ -80,7 +93,7 @@ export default function decorate(block) {
   const savedList = element('ul', 'saved-items');
   savedList.setAttribute('aria-label', 'Saved products');
   savedSection.append(savedHeading, savedList);
-  content.append(toolbar, status, warning, retrySave, actionError, list, empty);
+  content.append(toolbar, status, recoveryControls, warning, retrySave, actionError, list, empty);
   if (continueLink) content.append(continueLink);
   content.append(savedSection);
   block.replaceChildren(authored, content);
@@ -94,28 +107,39 @@ export default function decorate(block) {
   let pricing;
   let configurationError = '';
   let toast;
+  let interaction;
   const desktop = win.matchMedia(discoveryDesktopMedia);
 
   function money(amount) {
     return amount ? currency.formatMoney(amount, locale) : PRODUCT_PRICE_UNAVAILABLE_TEXT;
   }
 
-  function run(action, notification, focusTarget) {
+  function run(key, action, notification, focusTarget) {
     if (!connected || !block.isConnected) return;
     const active = doc.activeElement;
     actionError.hidden = true;
     actionError.textContent = '';
-    try {
-      action();
-      if (notification) toast.show({ ...notification, returnFocus: () => focusTarget });
-      if (active && (!active.isConnected || active.disabled || active.closest('[hidden]'))) {
-        const destination = focusTarget?.closest('[hidden]') ? heading : focusTarget;
-        destination?.focus();
-      }
-    } catch (error) {
-      actionError.textContent = error.message;
-      actionError.hidden = false;
-    }
+    const scope = commerceInteractionScope(store.getState());
+    interaction.run(key, action, {
+      notice: notification,
+      returnFocus: () => focusTarget,
+      committed: () => {
+        const restoreFocus = () => {
+          if (!connected || !block.isConnected
+          || !scope.every((value, index) => (
+            value === commerceInteractionScope(store.getState())[index]
+          ))
+          || (doc.activeElement !== active && doc.activeElement !== doc.body)) return;
+          if (active && (!active.isConnected || active.disabled || active.closest('[hidden]'))) {
+            const destination = focusTarget?.closest('[hidden]') ? heading : focusTarget;
+            destination?.focus();
+          }
+        };
+        restoreFocus();
+        queueMicrotask(restoreFocus);
+      },
+      rejected: (message) => { actionError.textContent = message; actionError.hidden = false; },
+    });
   }
 
   function createRow(id, saved, variantId) {
@@ -183,52 +207,45 @@ export default function decorate(block) {
     function productName() {
       return entry.current.product?.name ?? entry.link.textContent;
     }
-    const removeDestination = saved ? 'your saved items' : 'your cart';
-    const moveOutcome = saved ? 'moved back to your cart' : 'saved for later';
-    remove.addEventListener('click', () => run(() => (saved ? store.removeSavedItem(id, variantId)
-      : store.removeFromCart(id, variantId)), {
-      type: 'neutral',
-      title: 'Item removed',
-      message: `${productName()} has been removed from ${removeDestination}.`,
-    }, saved ? savedHeading : heading));
+    const key = `${saved ? 'saved' : 'cart'}:${cartIdentity(id, variantId)}`;
+    remove.addEventListener('click', () => run(
+      key,
+      () => (saved ? getCommerceController(doc).removeSavedItem(id, variantId)
+        : getCommerceController(doc).removeFromCart(id, variantId)),
+      commerceNotice(saved ? 'remove-saved' : 'remove-cart', productName()),
+      saved ? savedHeading : heading,
+    ));
     move.addEventListener('click', () => run(
-      () => (saved ? store.restoreSavedItem(id, variantId)
-        : store.moveCartItemToSaved(id, variantId)),
-      {
-        title: saved ? 'Moved to cart' : 'Saved for later',
-        message: `${productName()} has been ${moveOutcome}.`,
-      },
+      key,
+      () => (saved ? getCommerceController(doc).restoreSavedItem(id, variantId)
+        : getCommerceController(doc).moveCartItemToSaved(id, variantId)),
+      commerceNotice(saved ? 'restore' : 'save', productName()),
       saved ? heading : savedHeading,
     ));
-    acknowledge.addEventListener('click', () => run(
-      () => store.acknowledgeCartPriceChange(id, entry.current.currentPriceMinor, variantId),
-      null,
-      input,
-    ));
+    const acknowledgePrice = () => {
+      const price = entry.current.currentPriceMinor;
+      return getCommerceController(doc).acknowledgeCartPriceChange(id, price, variantId);
+    };
+    acknowledge.addEventListener('click', () => run(key, acknowledgePrice, null, input));
     function updateQuantity(value) {
       if (!connected || !block.isConnected) return;
       error.textContent = '';
       actionError.hidden = true;
       actionError.textContent = '';
-      try {
-        store.setCartQuantity(id, value, variantId);
-        input.setAttribute('aria-invalid', 'false');
-        const result = store.getState();
-        const committed = result.cart.find((line) => (
-          cartIdentity(line.productId, line.variantId) === cartIdentity(id, variantId)
-        ));
-        if (!committed) throw new Error('The updated cart item could not be found.');
-        toast.show({
-          key: `quantity:${cartIdentity(id, variantId)}`,
-          title: 'Quantity updated',
-          message: `${productName()} quantity updated to ${committed.quantity}.`,
-          returnFocus: () => input,
-        });
-        if (doc.activeElement?.disabled) input.focus();
-      } catch (failure) {
-        input.setAttribute('aria-invalid', 'true');
-        error.textContent = failure.message;
-      }
+      interaction.run(key, () => getCommerceController(doc).setCartQuantity(id, value, variantId), {
+        notice: { ...commerceNotice('quantity', productName(), value), key },
+        returnFocus: () => input,
+        committed: () => {
+          input.setAttribute('aria-invalid', 'false');
+          if (doc.activeElement === entry.increase || doc.activeElement === entry.decrease) {
+            input.focus();
+          }
+        },
+        rejected: (message) => {
+          input.setAttribute('aria-invalid', 'true');
+          error.textContent = message;
+        },
+      });
     }
     input.addEventListener('change', () => updateQuantity(input.valueAsNumber));
     input.addEventListener('keydown', (event) => {
@@ -237,8 +254,19 @@ export default function decorate(block) {
         updateQuantity(input.valueAsNumber);
       }
     });
-    decrease.addEventListener('click', () => updateQuantity(entry.current.quantity - 1));
-    increase.addEventListener('click', () => updateQuantity(entry.current.quantity + 1));
+    function changeQuantity(delta) {
+      const line = store.getState().cart.find((value) => (
+        cartIdentity(value.productId, value.variantId) === cartIdentity(id, variantId)
+      ));
+      if (!line) {
+        input.setAttribute('aria-invalid', 'true');
+        error.textContent = 'This cart item is no longer available. Refresh your cart.';
+        return;
+      }
+      updateQuantity(line.quantity + delta);
+    }
+    decrease.addEventListener('click', () => changeQuantity(-1));
+    increase.addEventListener('click', () => changeQuantity(1));
     return entry;
   }
 
@@ -248,15 +276,16 @@ export default function decorate(block) {
     const entry = rows.get(key);
     entry.current = line;
     const { product } = line;
-    const group = product?.variantGroups?.[0];
-    const option = group?.options.find((value) => (
-      value.id === (line.variantId ?? group.defaultVariantId)
-    ));
-    const label = option ? ` - ${group.label}: ${option.label} (${option.sku})` : '';
+    const label = line.selectionSummary ? ` - ${line.selectionSummary} (${product.sku})` : '';
     const name = `${product?.name ?? `Unavailable product (${line.productId})`}${label}`;
     entry.link.textContent = name;
-    if (product) entry.link.href = buildProductUrl(line.productId, source);
-    else entry.link.removeAttribute('href');
+    if (product) {
+      entry.link.href = buildProductUrl(
+        line.productId,
+        source,
+        resolveCartSku(product, line.variantId)?.id,
+      );
+    } else entry.link.removeAttribute('href');
     entry.description.textContent = product?.description ?? '';
     const url = product?.image || '';
     if (entry.imageUrl !== url) {
@@ -276,9 +305,8 @@ export default function decorate(block) {
       }
     }
     const snapshot = pricing?.getSnapshot();
-    const priceKey = cartPriceKey(line.productId, line.variantId);
-    const amount = saved && snapshot?.status === 'ready' && Object.hasOwn(snapshot.amounts, priceKey)
-      ? snapshot.amounts[priceKey] : line.unitPrice;
+    const amount = saved && product
+      ? selectCartUnitPrice(snapshot, line.productId, line.variantId) : line.unitPrice;
     entry.unit.textContent = money(amount);
     entry.total.textContent = money(line.lineTotal);
     let issueText = saved ? '' : line.issues.join(' ');
@@ -286,10 +314,13 @@ export default function decorate(block) {
     if (saved && (!product || product.availability === false || product.stock === 0)) {
       issueText = 'Currently unavailable.';
     }
+    if (saved && product && !canPurchaseProduct(product)) {
+      issueText = 'Purchasing SKU configurations is not available yet.';
+    }
     entry.issues.textContent = issueText;
     entry.issues.hidden = !entry.issues.textContent;
     entry.notice.hidden = !line.priceChanged;
-    entry.acknowledge.hidden = !line.priceChanged;
+    entry.acknowledge.hidden = !line.priceChanged || store.getState().commerce.mode !== 'guest';
     if (line.priceChanged) {
       const original = money({ currency: 'USD', fractionDigits: 2, minorUnits: line.referenceUnitPriceMinor });
       const current = money({ currency: 'USD', fractionDigits: 2, minorUnits: line.currentPriceMinor });
@@ -300,19 +331,28 @@ export default function decorate(block) {
     entry.increase.setAttribute('aria-label', `Increase quantity for ${name}`);
     entry.remove.setAttribute('aria-label', `Remove ${name}${saved ? ' from saved items' : ' from cart'}`);
     entry.move.setAttribute('aria-label', `${saved ? 'Move to cart:' : 'Save for later:'} ${name}`);
+    const pending = Boolean(interaction?.isPending(key));
+    entry.row.setAttribute('aria-busy', String(pending));
+    entry.remove.disabled = pending || !line.canRemove;
+    entry.move.disabled = pending || (saved ? !line.canRestore : !line.canSave);
+    entry.acknowledge.disabled = pending || !line.canChangeQuantity;
     if (!saved) {
       if (doc.activeElement !== entry.input) entry.input.value = String(line.quantity);
-      entry.decrease.disabled = line.quantity <= 1;
-      entry.increase.disabled = !product || product.availability === false
-        || selectProductCartQuantity(store.getState().cart, line.productId)
-          >= (product.stock ?? Number.MAX_SAFE_INTEGER);
-    } else entry.move.disabled = !product || product.availability === false || product.stock === 0;
+      entry.input.min = String(line.minimumQuantity);
+      entry.input.disabled = pending || !line.canChangeQuantity;
+      entry.decrease.disabled = pending || !line.canChangeQuantity
+        || line.quantity <= line.minimumQuantity;
+      entry.increase.disabled = pending || !line.canChangeQuantity
+        || !product || !canPurchaseProduct(product)
+        || selectAddCapacity(store.getState(), product, line.variantId) === 0;
+    }
     return entry.row;
   }
 
   function render(snapshot) {
     if (!connected || !block.isConnected) return;
     const ready = !configurationError && snapshot.status === 'ready';
+    const lifecycle = selectCommerceInteractionStatus(snapshot);
     block.setAttribute('aria-busy', String(!configurationError && ['idle', 'loading'].includes(snapshot.status)));
     const view = selectCart(snapshot, pricing?.getSnapshot());
     block.dataset.checkoutEligible = String(ready && view.canCheckout);
@@ -325,19 +365,32 @@ export default function decorate(block) {
     if (snapshot.catalogueRefresh.status === 'loading') message = 'Verifying current prices and stock...';
     if (!ready) message = 'Loading your cart...';
     if (snapshot.status === 'error') message = 'Products could not be loaded. Please retry.';
+    if (lifecycle.status) message = commerceMessages[lifecycle.status];
     status.textContent = configurationError || message;
     status.hidden = !status.textContent;
     const persistence = snapshot.commercePersistence;
     const unreadable = ['invalid-data', 'storage-error', 'storage-unavailable'].includes(persistence.readStatus)
       && persistence.writeStatus !== 'success';
-    const failed = unreadable || ['invalid-data', 'storage-error', 'storage-unavailable'].includes(persistence.writeStatus);
+    const failed = snapshot.commerce.mode === 'guest'
+      && (unreadable || ['invalid-data', 'storage-error', 'storage-unavailable'].includes(persistence.writeStatus));
     warning.hidden = !failed;
     retrySave.hidden = !failed || !ready;
     warning.textContent = unreadable
       ? 'Saved data could not be read. Changes remain in this session. Replacing saved data will discard its previous contents.'
       : 'Changes could not be saved. They may be lost when you leave this page.';
+    retrySave.disabled = Boolean(interaction?.isPending('persistence'));
     retrySave.textContent = unreadable ? 'Replace unreadable saved data' : 'Retry saving';
     retrySave.dataset.replace = String(unreadable);
+    recover.hidden = !lifecycle.canRecover;
+    refreshAccount.hidden = !lifecycle.canRefresh;
+    retryMerge.hidden = !lifecycle.canRetryMerge;
+    const recovering = Boolean(interaction?.isPending('recovery'));
+    [recover, refreshAccount, retryMerge].forEach((control) => {
+      control.disabled = recovering;
+      control.setAttribute('aria-busy', String(recovering));
+    });
+    recoveryControls.hidden = !lifecycle.canRecover
+      && !lifecycle.canRefresh && !lifecycle.canRetryMerge;
     empty.hidden = !ready || view.lines.length > 0;
     if (continueLink) continueLink.hidden = !ready;
     savedSection.hidden = !ready || view.saved.length === 0;
@@ -370,9 +423,27 @@ export default function decorate(block) {
     store.refreshProducts().catch(() => {});
   }
   refresh.addEventListener('click', refreshCatalogue);
-  retrySave.addEventListener('click', () => run(() => store.retryCommercePersistence(
+  retrySave.addEventListener('click', () => run('persistence', () => getCommerceController(doc).retryCommercePersistence(
     retrySave.dataset.replace === 'true',
   ), null, heading));
+  recover.addEventListener('click', () => run(
+    'recovery',
+    () => getCommerceController(doc).recoverCommerce(),
+    null,
+    heading,
+  ));
+  refreshAccount.addEventListener('click', () => run(
+    'recovery',
+    () => getCommerceController(doc).refreshCommerce(),
+    null,
+    heading,
+  ));
+  retryMerge.addEventListener('click', () => run(
+    'recovery',
+    () => getCommerceController(doc).retryGuestMerge(),
+    null,
+    heading,
+  ));
 
   function disconnect() {
     connected = false;
@@ -381,6 +452,7 @@ export default function decorate(block) {
     disposeLifecycle?.();
     observer?.disconnect();
     toast?.dispose();
+    interaction?.dispose();
   }
   function connect() {
     if (connected) return;
@@ -392,17 +464,25 @@ export default function decorate(block) {
           ? Math.max(0, doc.querySelector('header')?.getBoundingClientRect().bottom ?? 0) : 0,
       }),
     });
+    interaction = createCommerceInteraction({
+      toast,
+      isCurrent: () => connected && block.isConnected,
+      getScope: () => commerceInteractionScope(store.getState()),
+      changed: () => render(store.getState()),
+    });
     try {
       const metadata = readProductSource(doc);
       const expected = cartSourceForPath(doc.location.pathname);
-      if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)
+      if (metadata.count !== 1 || !isProductSource(metadata.value)
         || (expected && metadata.value !== expected)) throw new Error('Cart source metadata is missing, invalid or does not match this route.');
       const selection = store.resolveProductSourceSelection();
       if (!selection?.explicit || selection.source !== metadata.value) throw new Error('Cart source does not match the selected catalogue.');
       source = selection.source;
     } catch (error) { configurationError = error.message; }
     pricing = getDiscoveryPricing(block);
-    unsubscribe = store.subscribe(render);
+    unsubscribe = subscribeCommerceView(render, [
+      'status', 'cart', 'savedForLater', 'products', 'catalogueRefresh', 'commercePersistence', 'commerce',
+    ]);
     unsubscribePrices = pricing.subscribe(() => render(store.getState()));
     if (!configurationError) {
       disposeLifecycle = registerCommerceLifecycle(doc);

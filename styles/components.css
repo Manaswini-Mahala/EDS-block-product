@@ -65,12 +65,6 @@
   --ds-button-border: transparent;
 }
 
-:where(.advanced-search-filter .advanced-search-filter-active button) {
-  --ds-button-background: var(--ds-color-surface-soft);
-  --ds-button-text: var(--ds-color-action-primary);
-  --ds-button-border: var(--ds-color-action-primary);
-}
-
 :where(.product-actions .product-actions-wishlist[aria-pressed='true']) {
   --ds-button-background: var(--ds-color-selected);
 }

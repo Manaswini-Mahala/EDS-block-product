@@ -159,6 +159,8 @@ export default function decorate(block) {
     activeImage.width = 800;
     activeImage.height = 600;
     activeImage.decoding = 'async';
+    activeImage.loading = 'eager';
+    activeImage.fetchPriority = selected === 0 ? 'high' : 'auto';
     activeImage.hidden = true;
     fallback.textContent = 'Loading image...';
     fallback.hidden = false;
@@ -238,12 +240,17 @@ export default function decorate(block) {
     strip.setAttribute('role', 'group');
     strip.setAttribute('aria-label', 'Choose product image');
     strip.hidden = images.length < 2;
+    figure.append(navigation, expand);
+    layout.append(figure, strip);
+    content.append(layout, indicators, counter);
+    select(0);
     if (images.length > 1) {
       images.forEach((url, index) => {
         const button = element('button', 'product-image-gallery-thumbnail');
         button.type = 'button';
         button.title = `Image ${index + 1}`;
         button.setAttribute('aria-label', `Show ${product.name} image ${index + 1}`);
+        button.setAttribute('aria-pressed', String(index === selected));
         button.dataset.imageIndex = String(index);
         const image = element('img');
         image.alt = '';
@@ -258,15 +265,12 @@ export default function decorate(block) {
         dot.type = 'button';
         dot.title = `Show image ${index + 1} of ${images.length}`;
         dot.setAttribute('aria-label', dot.title);
+        dot.setAttribute('aria-pressed', String(index === selected));
         dot.dataset.imageIndex = String(index);
         dots.push(dot);
         indicators.append(dot);
       });
     }
-    figure.append(navigation, expand);
-    layout.append(figure, strip);
-    content.append(layout, indicators, counter);
-    select(0);
     observeThumbnails();
   }
 

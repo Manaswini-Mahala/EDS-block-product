@@ -38,9 +38,10 @@ function equal(actual, expected) {
   );
 }
 
-function input(control, value) {
+async function input(control, value) {
   control.value = value;
   control.dispatchEvent(new control.ownerDocument.defaultView.Event('input', { bubbles: true }));
+  await Promise.resolve();
 }
 
 function searchClock(frame) {
@@ -69,11 +70,17 @@ function listingIds(block) {
   return [...block.querySelectorAll('.product-listing-item')].map((row) => row.dataset.productId);
 }
 
-function selectOption(block, value) {
+async function selectOption(block, value) {
   const control = [...block.querySelectorAll('input[type="checkbox"]')]
     .find((checkbox) => checkbox.value === value);
   assert(control, `Missing checkbox ${value}`);
   control.click();
+  await Promise.resolve();
+}
+
+async function applyCriteria(result, criteria) {
+  result.store.applyFilters(criteria);
+  await Promise.resolve();
 }
 
 async function fixture(options = {}) {
@@ -86,7 +93,7 @@ async function fixture(options = {}) {
   await loaded;
   frame.contentDocument.documentElement.style.scrollbarGutter = 'stable';
   const result = await frame.contentWindow.setupListing(options.records || records, options);
-  if (options.filters) result.store.applyFilters(options.filters);
+  if (options.filters) await applyCriteria(result, options.filters);
   const unrelated = frame.contentDocument.createElement('div');
   unrelated.className = 'unrelated-content';
   unrelated.textContent = 'Unrelated authored section content';
@@ -161,7 +168,7 @@ const tests = [
       filter.querySelector('.advanced-search-filter-search'), controls];
     const tops = anchors.map((element) => element.getBoundingClientRect().top);
     assert(applied.parentElement === panel && controls.nextElementSibling === applied);
-    result.store.applyFilters({
+    await applyCriteria(result, {
       selectedCategories: optionRecords(20).map((product) => product.category),
       selectedBrands: optionRecords(20).map((product) => product.brand),
     });
@@ -170,13 +177,14 @@ const tests = [
     equal(chips.length, 40);
     assert(new Set(chips.map((chip) => chip.getBoundingClientRect().top)).size > 1);
     assert(applied.scrollWidth <= applied.clientWidth);
-    result.store.applyFilters({ selectedCategories: ['Category 0'], selectedBrands: [] });
+    await applyCriteria(result, { selectedCategories: ['Category 0'], selectedBrands: [] });
     equal(anchors.map((element) => element.getBoundingClientRect().top), tops);
     const last = applied.querySelector('[data-filter-key]');
     last.focus();
     const win = result.frame.contentWindow;
     const focusedTops = anchors.map((element) => element.getBoundingClientRect().top + win.scrollY);
     last.click();
+    await Promise.resolve();
     assert(result.frame.contentDocument.activeElement === clear);
     equal(anchors.map((element) => element.getBoundingClientRect().top + win.scrollY), focusedTops);
     await resize(result, 375);
@@ -186,13 +194,13 @@ const tests = [
     equal(mobile.querySelectorAll('.advanced-search-filter-reset').length, 1);
     const footerButton = mobile.querySelector('.advanced-search-filter-reset');
     const footerStyle = result.frame.contentWindow.getComputedStyle(footerButton);
-    equal(footerStyle.fontWeight, '600');
+    equal(footerStyle.fontWeight, '500');
     equal(footerStyle.paddingTop, '8px');
     equal(footerStyle.paddingRight, '16px');
     assert(footerButton.getBoundingClientRect().height >= 48);
     assert(!mobile.querySelector('.advanced-search-filter-dialog-header .advanced-search-filter-reset'));
     assert(mobile.contains(controls));
-    result.store.applyFilters({
+    await applyCriteria(result, {
       selectedCategories: optionRecords(20).map((product) => product.category),
       selectedBrands: optionRecords(20).map((product) => product.brand),
     });
@@ -218,6 +226,7 @@ const tests = [
     filter.querySelector('.advanced-search-filter-close').click();
     assert(controls.parentElement === panel && applied.parentElement === filter);
     clear.click();
+    await Promise.resolve();
     equal(result.store.getState().selectedCategories, []);
     equal(filter.querySelectorAll('.advanced-search-filter-applied').length, 1);
   }],
@@ -277,7 +286,7 @@ const tests = [
     const dialog = desktopDialog(result.filter);
     const search = dialog.querySelector('input[type="search"]');
     const choices = [...dialog.querySelectorAll('input[type="checkbox"]')];
-    selectOption(dialog, 'skin-care');
+    await selectOption(dialog, 'skin-care');
     const snapshot = result.store.getState();
     const ids = listingIds(result.block);
     const cases = [
@@ -332,7 +341,7 @@ const tests = [
         control.value === 'Alpha' ? '(2)' : '(1)',
       );
     });
-    selectOption(dialog, 'Alpha');
+    await selectOption(dialog, 'Alpha');
     equal(listingIds(result.block).length, 2);
     equal(choices.find((control) => control.value === 'Zeta').parentElement
       .querySelector('.advanced-search-filter-option-count').textContent, '(1)');
@@ -351,12 +360,12 @@ const tests = [
     assert(result.store.getState() === snapshot, 'Popup search never publishes filter State');
     equal(listingIds(result.block), ids);
     equal(choices.filter((control) => !control.parentElement.hidden).map((control) => control.value), ['Category 11']);
-    selectOption(dialog, 'Category 11');
+    await selectOption(dialog, 'Category 11');
     input(search, 'no such option');
     assert(choices.find((control) => control.value === 'Category 11').checked);
     assert(!dialog.querySelector('.advanced-search-filter-options-empty').hidden);
     assert(!dialog.querySelector('nav, .advanced-search-filter-alphabet'));
-    result.store.applyFilters({ selectedCategories: ['Category 3'] });
+    await applyCriteria(result, { selectedCategories: ['Category 3'] });
     assert(choices.find((control) => control.value === 'Category 3').checked);
     input(search, '');
     assert(dialog.querySelector('.advanced-search-filter-options-empty').hidden);
@@ -414,8 +423,15 @@ const tests = [
         ...records[0], id: String(index + 10), category: `Category ${index}`, brand: `Brand ${index}`,
       }));
       const result = await use({ records: products });
-      const groups = [...result.filter.querySelectorAll('.advanced-search-filter-group > .advanced-search-filter-options')];
-      groups.forEach((options) => {
+      const availability = result.filter.querySelector('[data-filter-group="availability"]');
+      equal(availability.querySelectorAll('input[type="checkbox"]').length, 2);
+      assert(!availability.querySelector('.advanced-search-filter-expand'));
+      const groups = [...result.filter.querySelectorAll(
+        '[data-filter-group="category"] > .advanced-search-filter-options, [data-filter-group="brand"] > .advanced-search-filter-options',
+      )];
+      equal(groups.length, 2);
+      await groups.reduce(async (previousGroup, options) => {
+        await previousGroup;
         const labels = [...options.children];
         const expand = options.parentElement.querySelector('.advanced-search-filter-expand');
         equal(labels.filter((label) => !label.hidden).length, Math.min(3, count));
@@ -431,6 +447,7 @@ const tests = [
           equal(choices.length, count);
           assert(choices.every((choice) => choice.getClientRects().length));
           choices[4].click();
+          await Promise.resolve();
           equal(listingIds(result.block), ['14']);
           const bounds = dialog.getBoundingClientRect();
           const anchor = options.parentElement.getBoundingClientRect();
@@ -449,7 +466,7 @@ const tests = [
           dialog.querySelector('.advanced-search-filter-options-close').click();
           equal(listingIds(result.block), ['14']);
         }
-      });
+      }, Promise.resolve());
     }, Promise.resolve());
   }],
   ['desktop popup supports native keyboard, outside dismissal and focus restoration', async (use) => {
@@ -484,6 +501,7 @@ const tests = [
     } else {
       choices[0].click();
       choices[1].click();
+      await Promise.resolve();
       dialog.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     }
     assert(!dialog.open && doc.activeElement === trigger);
@@ -504,8 +522,8 @@ const tests = [
     const brand = desktopTrigger(result.filter, 'brand');
     const dialog = desktopDialog(result.filter);
     category.click();
-    selectOption(dialog, 'Category 4');
-    selectOption(dialog, 'Category 5');
+    await selectOption(dialog, 'Category 4');
+    await selectOption(dialog, 'Category 5');
     equal(listingIds(result.block), ['14', '15']);
     brand.click();
     await resize(result, 1100);
@@ -514,15 +532,15 @@ const tests = [
     equal(category.getAttribute('aria-expanded'), 'false');
     equal(brand.getAttribute('aria-expanded'), 'true');
     equal(result.store.getState().selectedCategories, ['Category 4', 'Category 5']);
-    selectOption(dialog, 'Brand 3');
-    selectOption(dialog, 'Brand 5');
+    await selectOption(dialog, 'Brand 3');
+    await selectOption(dialog, 'Brand 5');
     equal(result.store.getState().selectedBrands, ['Brand 3', 'Brand 5']);
     equal(listingIds(result.block), ['15']);
     category.click();
     await resize(result, 1100);
     assert(dialog.open && dialog.dataset.filterGroup === 'category');
     assert([...dialog.querySelectorAll('input[type="checkbox"]')].slice(4).every((control) => control.checked));
-    selectOption(dialog, 'Category 5');
+    await selectOption(dialog, 'Category 5');
     equal(result.store.getState().selectedCategories, ['Category 4']);
     equal(result.store.getState().selectedBrands, ['Brand 3', 'Brand 5']);
     equal(listingIds(result.block), []);
@@ -544,12 +562,13 @@ const tests = [
     category.click();
     assert(dialog.querySelectorAll('input[type="checkbox"]')[4].checked);
     assert(result.frame.contentDocument.activeElement === dialog.querySelectorAll('input[type="checkbox"]')[4]);
-    result.store.applyFilters({ selectedCategories: ['Category 0', 'Category 4'] });
+    await applyCriteria(result, { selectedCategories: ['Category 0', 'Category 4'] });
     assert(dialog.querySelectorAll('input[type="checkbox"]')[0].checked && dialog.querySelectorAll('input[type="checkbox"]')[4].checked);
     const inline = category.parentElement.querySelectorAll('input');
     assert(inline[0].checked && inline[4].checked);
     equal(listingIds(result.block), ['14']);
     result.filter.querySelector('[data-filter-key="category:Category 4"]').click();
+    await Promise.resolve();
     equal(result.store.getState().selectedCategories, ['Category 0']);
     equal(result.store.getState().selectedBrands, ['Brand 4']);
     category.click();
@@ -557,6 +576,7 @@ const tests = [
     result.store.setSort('name-desc');
     result.store.setComparisonSelected('10', true);
     result.filter.querySelector('.advanced-search-filter-clear').click();
+    await Promise.resolve();
     equal(result.store.getState().selectedCategories, []);
     equal(result.store.getState().selectedBrands, []);
     equal(result.store.getState().sort, 'name-desc');
@@ -634,7 +654,7 @@ const tests = [
     const controls = result.filter.querySelector('.advanced-search-filter-controls');
     const originalInputs = [...controls.querySelectorAll('input')];
     desktopTrigger(result.filter, 'category').click();
-    selectOption(desktopDialog(result.filter), 'Category 4');
+    await selectOption(desktopDialog(result.filter), 'Category 4');
     await [320, 375, 768].reduce(async (previous, width) => {
       await previous;
       await resize(result, width);
@@ -662,11 +682,11 @@ const tests = [
     const firstTrigger = desktopTrigger(result.filter, 'category');
     const secondTrigger = desktopTrigger(second, 'brand');
     firstTrigger.click();
-    selectOption(desktopDialog(result.filter), 'Category 4');
+    await selectOption(desktopDialog(result.filter), 'Category 4');
     secondTrigger.click();
     assert(!desktopDialog(result.filter).open && desktopDialog(second).open);
     equal(firstTrigger.getAttribute('aria-expanded'), 'false');
-    selectOption(desktopDialog(second), 'Brand 5');
+    await selectOption(desktopDialog(second), 'Brand 5');
     equal(result.store.getState().selectedCategories, ['Category 4']);
     equal(result.store.getState().selectedBrands, ['Brand 5']);
     firstTrigger.click();
@@ -727,6 +747,7 @@ const tests = [
       assert(options.every((checkbox) => !checkbox.parentElement.hidden));
       options[5].click();
     });
+    await Promise.resolve();
     equal(result.store.getState().selectedCategories, ['Category 5']);
     equal(result.store.getState().selectedBrands, ['Brand 5']);
     equal(listingIds(result.block), ['15']);
@@ -738,13 +759,14 @@ const tests = [
     trigger.click();
     result.filter.querySelector('[data-group="price"]').click();
     const [minimum, maximum] = controls.querySelectorAll('input[type="number"]');
-    input(minimum, '20');
-    input(maximum, '10');
+    await input(minimum, '20');
+    await input(maximum, '10');
     result.filter.querySelector('.advanced-search-filter-apply').click();
     assert(dialog.open && minimum.getAttribute('aria-invalid') === 'true');
     result.store.setSort('name-desc');
     result.store.setComparisonSelected('10', true);
     dialog.querySelector('.advanced-search-filter-dialog-footer button').click();
+    await Promise.resolve();
     equal(result.store.getState().selectedBrands, []);
     equal(result.store.getState().selectedCategories, []);
     equal(result.store.getState().minPrice, null);
@@ -805,7 +827,7 @@ const tests = [
     await resize(result, 320);
     const trigger = result.block.querySelector('.product-listing-filter-action');
     trigger.click();
-    selectOption(result.filter, 'Computers');
+    await selectOption(result.filter, 'Computers');
     await resize(result, 1065);
     assert(!result.filter.querySelector('dialog').open);
     equal(win.document.documentElement.style.overflow, overflow);
@@ -906,7 +928,7 @@ const tests = [
   }],
   ['every active criterion is independently removable without changing the others', async (use) => {
     const result = await use();
-    result.store.applyFilters({
+    await applyCriteria(result, {
       searchQuery: 'Acme',
       selectedCategories: ['Computers', 'Displays'],
       selectedBrands: ['Acme', 'Other'],
@@ -916,15 +938,17 @@ const tests = [
     const keys = ['search', 'category:Computers', 'category:Displays', 'brand:Acme',
       'brand:Other', 'minPrice', 'maxPrice'];
     equal(result.filter.querySelectorAll('[data-filter-key]').length, 7);
-    keys.forEach((key, index) => {
+    await keys.reduce(async (previous, key, index) => {
+      await previous;
       const button = [...result.filter.querySelectorAll('[data-filter-key]')]
         .find((control) => control.dataset.filterKey === key);
       button.focus();
       button.click();
+      await Promise.resolve();
       equal(result.filter.querySelectorAll('[data-filter-key]').length, 6 - index);
       assert(!result.filter.contains(button));
       assert(result.filter.contains(result.filter.ownerDocument.activeElement));
-    });
+    }, Promise.resolve());
     equal(result.store.getState().searchQuery, '');
     equal(result.store.getState().selectedCategories, []);
     equal(result.store.getState().selectedBrands, []);
@@ -939,7 +963,7 @@ const tests = [
     equal(result.store.getState().selectedBrands, []);
     equal(result.store.getState().minPrice, null);
     equal(result.store.getState().maxPrice, null);
-    result.store.applyFilters({ selectedBrands: ['Acme'], minPrice: 0, maxPrice: 1000 });
+    await applyCriteria(result, { selectedBrands: ['Acme'], minPrice: 0, maxPrice: 1000 });
     equal(result.store.getState().selectedBrands, []);
     equal(result.store.getState().minPrice, null);
     equal(result.store.getState().maxPrice, null);
@@ -952,12 +976,13 @@ const tests = [
   }],
   ['collapsing controls preserves selections and active-filter removal', async (use) => {
     const result = await use();
-    selectOption(result.filter, 'Computers');
+    await selectOption(result.filter, 'Computers');
     const panel = result.filter.querySelector('details');
     panel.open = false;
     equal(result.store.getState().selectedCategories, ['Computers']);
     equal(listingIds(result.block), [five, one]);
     result.filter.querySelector('[data-filter-key]').click();
+    await Promise.resolve();
     equal(result.store.getState().selectedCategories, []);
     assert(!panel.open);
   }],
@@ -990,7 +1015,7 @@ const tests = [
     const movedPair = result.filter.closest('.product-discovery-pair');
     assert(movedPair && movedPair === result.block.closest('.product-discovery-pair'));
     equal(movedPair.children.length, 2);
-    result.store.applyFilters({ searchQuery: 'Portable' });
+    await applyCriteria(result, { searchQuery: 'Portable' });
     equal(listingIds(result.block), [one]);
     assert(result.filter.querySelector('[data-filter-group="price"] legend')
       .textContent.includes('USD'));
@@ -1000,7 +1025,7 @@ const tests = [
   ['stacked layout and canonical USD thresholds survive listing currency replacement', async (use) => {
     const result = await use({ currency: 'EUR' });
     assert(!result.filter.closest('.product-discovery-pair'));
-    result.store.applyFilters({ minPrice: 100 });
+    await applyCriteria(result, { minPrice: 100 });
     const minimum = () => result.filter.querySelector('[data-filter-key="minPrice"]').textContent;
     assert(minimum().includes(new Intl.NumberFormat('en', { style: 'currency', currency: 'USD' }).format(100)));
     result.block.remove();
@@ -1028,7 +1053,7 @@ const tests = [
     const parent = result.filter.parentElement;
     result.filter.remove();
     await new Promise((resolve) => { setTimeout(resolve, 0); });
-    result.store.applyFilters({ searchQuery: 'Desk' });
+    await applyCriteria(result, { searchQuery: 'Desk' });
     equal(result.filter.querySelector('input[type="search"]').value, '');
     parent.append(result.filter);
     await result.redecorateFilter(result.filter);
@@ -1053,6 +1078,7 @@ const tests = [
     equal(listingIds(result.block).length, 5);
     equal(queries, ['']);
     clock.tick(1);
+    await Promise.resolve();
     equal(result.store.getState().searchQuery, 'PORTABLE LAPTOP');
     equal(listingIds(result.block), [one]);
     equal(queries, ['', 'PORTABLE LAPTOP']);
@@ -1061,23 +1087,25 @@ const tests = [
     equal(search.value, '  PORTABLE LAPTOP  ');
     equal(result.control.calls, 1);
     unsubscribe();
-    ['Acme', 'Computers', 'workstation'].forEach((query) => {
+    await ['Acme', 'Computers', 'workstation'].reduce(async (previous, query) => {
+      await previous;
       input(search, query);
       clock.tick(300);
+      await Promise.resolve();
       equal(listingIds(result.block), []);
-    });
+    }, Promise.resolve());
   }],
   ['other filters and sorting apply immediately without overwriting a pending search draft', async (use) => {
     const result = await use();
     const clock = searchClock(result.frame);
     const search = result.filter.querySelector('input[type="search"]');
     input(search, '  LAPTOP  ');
-    selectOption(result.filter, 'Computers');
+    await selectOption(result.filter, 'Computers');
     equal(listingIds(result.block), [five, one]);
-    selectOption(result.filter, 'Acme');
+    await selectOption(result.filter, 'Acme');
     const [minimum, maximum] = result.filter.querySelectorAll('input[type="number"]');
-    input(minimum, '100');
-    input(maximum, '1000');
+    await input(minimum, '100');
+    await input(maximum, '1000');
     equal(listingIds(result.block), [five]);
     result.store.setSort('rating-desc');
     result.store.setComparisonSelected(one, true);
@@ -1085,6 +1113,7 @@ const tests = [
     equal(result.store.getState().searchQuery, '');
     equal(clock.pending(), 1);
     clock.tick(300);
+    await Promise.resolve();
     equal(result.store.getState().searchQuery, 'LAPTOP');
     equal(result.store.getState().selectedCategories, ['Computers']);
     equal(result.store.getState().selectedBrands, ['Acme']);
@@ -1097,22 +1126,25 @@ const tests = [
     const result = await use();
     const clock = searchClock(result.frame);
     const search = result.filter.querySelector('input[type="search"]');
-    result.store.applyFilters({ searchQuery: 'Acme' });
+    await applyCriteria(result, { searchQuery: 'Acme' });
     input(search, '');
     clock.tick(299);
     equal(result.store.getState().searchQuery, 'Acme');
     clock.tick(1);
     equal(result.store.getState().searchQuery, '');
+    await Promise.resolve();
     equal(listingIds(result.block).length, 5);
     input(search, 'Travel');
     result.filter.querySelector('.advanced-search-filter-clear').click();
+    await Promise.resolve();
     equal(clock.pending(), 0);
     equal(search.value, '');
     clock.tick(300);
     equal(result.store.getState().searchQuery, '');
-    result.store.applyFilters({ searchQuery: 'Acme' });
+    await applyCriteria(result, { searchQuery: 'Acme' });
     input(search, 'Portable');
     result.filter.querySelector('[data-filter-key="search"]').click();
+    await Promise.resolve();
     equal(clock.pending(), 0);
     clock.tick(300);
     equal(result.store.getState().searchQuery, '');
@@ -1123,7 +1155,7 @@ const tests = [
     const clock = searchClock(result.frame);
     const search = result.filter.querySelector('input[type="search"]');
     input(search, 'Travel');
-    result.store.applyFilters({ searchQuery: 'Desk' });
+    await applyCriteria(result, { searchQuery: 'Desk' });
     equal(clock.pending(), 0);
     clock.tick(300);
     equal(search.value, 'Desk');
@@ -1170,6 +1202,7 @@ const tests = [
     clock.tick(299);
     equal(result.block.querySelector('[aria-current="page"]').dataset.page, '2');
     clock.tick(1);
+    await Promise.resolve();
     equal(result.block.querySelector('[aria-current="page"]').dataset.page, '1');
     equal(listingIds(result.block), [two]);
     equal(result.store.getState().comparisonIds, [one]);
@@ -1186,15 +1219,16 @@ const tests = [
     equal(values(), expected);
     input(result.filter.querySelector('input[type="search"]'), 'Portable');
     clock.tick(300);
+    await Promise.resolve();
     equal(listingIds(result.block), [one]);
     equal(values(), expected);
   }],
   ['multi-select groups use existing OR and AND filtering', async (use) => {
     const result = await use();
-    selectOption(result.filter, 'Computers');
-    selectOption(result.filter, 'Displays');
+    await selectOption(result.filter, 'Computers');
+    await selectOption(result.filter, 'Displays');
     equal(listingIds(result.block), [two, five, one]);
-    selectOption(result.filter, 'Other');
+    await selectOption(result.filter, 'Other');
     equal(listingIds(result.block), []);
     assert(result.block.querySelector('.product-listing-status').textContent.includes('match your filters'));
     equal(result.control.calls, 1);
@@ -1202,9 +1236,9 @@ const tests = [
   ['inclusive price bounds and invalid drafts use shared validation', async (use) => {
     const result = await use();
     const [minimum, maximum] = result.filter.querySelectorAll('input[type="number"]');
-    input(maximum, '300');
+    await input(maximum, '300');
     equal(listingIds(result.block), [three, two]);
-    input(minimum, '300');
+    await input(minimum, '300');
     equal(listingIds(result.block), [two]);
     input(minimum, '400');
     equal(result.store.getState().minPrice, 300);
@@ -1280,15 +1314,15 @@ tests.push(
     equal(counts(), ['(3)', '(2)']);
     result.store.setComparisonSelected(two, true);
     equal(listingIds(result.block), [three, two, five, one, four]);
-    selectOption(group, 'in-stock');
+    await selectOption(group, 'in-stock');
     equal(listingIds(result.block), [five, one, four]);
-    selectOption(group, 'out-of-stock');
+    await selectOption(group, 'out-of-stock');
     equal(listingIds(result.block), [three, two, five, one, four]);
-    selectOption(group, 'in-stock');
+    await selectOption(group, 'in-stock');
     equal(listingIds(result.block), [three, two]);
-    selectOption(group, 'out-of-stock');
+    await selectOption(group, 'out-of-stock');
     equal(listingIds(result.block), [three, two, five, one, four]);
-    result.store.applyFilters({
+    await applyCriteria(result, {
       searchQuery: 'portable',
       selectedCategories: ['Computers'],
       selectedBrands: ['Acme'],
@@ -1298,7 +1332,7 @@ tests.push(
     });
     equal(listingIds(result.block), [one]);
     equal(counts(), ['(3)', '(2)']);
-    result.store.applyFilters({ selectedAvailability: ['out-of-stock'] });
+    await applyCriteria(result, { selectedAvailability: ['out-of-stock'] });
     equal(listingIds(result.block), []);
     assert(result.block.querySelector('.product-listing-status').textContent.includes('match your filters'));
     equal(result.store.getState().comparisonIds, [two]);
@@ -1317,16 +1351,18 @@ tests.push(
     result.store.setComparisonSelected(two, true);
     result.block.querySelector('[data-action="next"]').click();
     equal(result.block.querySelector('[aria-current="page"]').dataset.page, '2');
-    selectOption(group, 'in-stock');
+    await selectOption(group, 'in-stock');
     equal(result.block.querySelector('[aria-current="page"]').dataset.page, '1');
     const chip = result.filter.querySelector('[data-filter-key="availability:in-stock"]');
     assert(chip.textContent.includes('Availability: In stock'));
     equal(chip.getAttribute('aria-label'), 'Remove Availability: In stock');
     chip.click();
+    await Promise.resolve();
     equal(result.store.getState().selectedAvailability, []);
-    selectOption(group, 'in-stock');
-    selectOption(group, 'out-of-stock');
+    await selectOption(group, 'in-stock');
+    await selectOption(group, 'out-of-stock');
     result.filter.querySelector('[data-filter-key="availability:out-of-stock"]').click();
+    await Promise.resolve();
     equal(result.store.getState().selectedAvailability, ['in-stock']);
     result.filter.querySelector('.advanced-search-filter-clear').click();
     equal(result.store.getState().selectedAvailability, []);
@@ -1377,21 +1413,22 @@ tests.push(
     equal(listingIds(result.block).length, 8);
     more.click();
     equal(listingIds(result.block).length, 16);
-    result.store.applyFilters({ selectedAvailability: ['in-stock'] });
+    await applyCriteria(result, { selectedAvailability: ['in-stock'] });
     equal(listingIds(result.block), products.filter((product) => product.stock > 0)
       .slice(0, 8).map((product) => product.id));
     more.click();
     equal(listingIds(result.block).length, 16);
-    result.store.applyFilters({ selectedAvailability: ['out-of-stock', 'in-stock'] });
+    await applyCriteria(result, { selectedAvailability: ['out-of-stock', 'in-stock'] });
     equal(listingIds(result.block), products.slice(0, 8).map((product) => product.id));
     more.click();
-    result.store.applyFilters({ selectedAvailability: [] });
+    await applyCriteria(result, { selectedAvailability: [] });
     equal(listingIds(result.block).length, 16, 'Both and neither must preserve the effective batch');
-    result.store.applyFilters({ selectedAvailability: ['out-of-stock'] });
+    await applyCriteria(result, { selectedAvailability: ['out-of-stock'] });
     equal(listingIds(result.block), products.filter((product) => product.stock === 0)
       .slice(0, 8).map((product) => product.id));
     more.click();
     result.store.clearFilters();
+    await Promise.resolve();
     equal(listingIds(result.block), products.slice(0, 8).map((product) => product.id));
     equal(result.store.getState().comparisonIds, [products[1].id]);
     assert(result.store.getState().cart === cart);
@@ -1407,11 +1444,112 @@ tests.push(
       .map((badge) => badge.textContent), ['(0)', '(0)']);
     equal(group.querySelectorAll('input[type="checkbox"]').length, 2);
     assert(!group.querySelector('button'));
-    selectOption(group, 'out-of-stock');
+    await selectOption(group, 'out-of-stock');
     assert(result.block.querySelector('.product-listing-status').textContent.includes('No products'));
     result.filter.querySelector('.advanced-search-filter-clear').click();
     equal(result.store.getState().selectedAvailability, []);
     equal(result.control.calls, 1);
+  }],
+);
+
+tests.push(
+  ['Event Bus: authoritative changes update independent views exactly once', async (use) => {
+    const result = await use();
+    const win = result.frame.contentWindow;
+    const { applicationEvents, APPLICATION_EVENTS } = result.events;
+    const facts = [];
+    const off = applicationEvents.subscribe(APPLICATION_EVENTS.FILTERS_CHANGED, (payload) => {
+      facts.push(payload);
+    });
+    const counts = [0, 0, 0, 0];
+    const cleanups = counts.map((unused, index) => result.subscribeDiscoveryView(() => {
+      counts[index] += 1;
+    }, ['products', 'status']));
+    equal(counts, [1, 1, 1, 1]);
+    counts.fill(0);
+    const renders = [];
+    const observer = new win.MutationObserver((mutations) => renders.push(...mutations));
+    observer.observe(result.block, { attributes: true, attributeFilter: ['aria-busy'] });
+    result.store.applyFilters({ searchQuery: 'Laptop', selectedBrands: ['Acme'] });
+    equal(facts.length, 0);
+    await new Promise((resolve) => { win.setTimeout(resolve, 0); });
+    equal(facts.length, 1);
+    equal(facts[0].changedKeys, ['searchQuery', 'selectedBrands']);
+    equal(facts[0].source, source);
+    equal(counts, [1, 1, 1, 1]);
+    equal(renders.length, 1);
+    equal(result.block.querySelector('.product-listing-count').textContent, '1-2 of 2 products');
+    equal(result.filter.querySelectorAll('.advanced-search-filter-active button').length, 2);
+    result.store.applyFilters({ searchQuery: ' Laptop ', selectedBrands: ['Acme'] });
+    try { result.store.applyFilters({ minPrice: -1 }); } catch { /* Expected invalid criteria. */ }
+    await new Promise((resolve) => { win.setTimeout(resolve, 0); });
+    equal(facts.length, 1);
+    equal(renders.length, 1);
+    result.filter.querySelector('[data-filter-key="brand:Acme"]').click();
+    await new Promise((resolve) => { win.setTimeout(resolve, 0); });
+    equal(facts[1].changedKeys, ['selectedBrands']);
+    result.filter.querySelector('.advanced-search-filter-clear').click();
+    await new Promise((resolve) => { win.setTimeout(resolve, 0); });
+    equal(facts[2].changedKeys, ['searchQuery']);
+    cleanups.forEach((cleanup) => { cleanup(); cleanup(); });
+    counts.fill(0);
+    result.store.applyFilters({ searchQuery: 'Desk' });
+    await new Promise((resolve) => { win.setTimeout(resolve, 0); });
+    equal(counts, [0, 0, 0, 0]);
+    observer.disconnect();
+    off();
+  }],
+  ['Event Bus: reusable count and summary render outside discovery blocks and clean up', async (use) => {
+    const result = await use();
+    const doc = result.frame.contentDocument;
+    const win = result.frame.contentWindow;
+    const { default: createResultCount } = await import('../components/result-count/result-count.js');
+    const { default: createFilterSummary } = await import('../components/filter-summary/filter-summary.js');
+    const { selectProducts } = await import('../scripts/selectors/product-selectors.js');
+    const count = createResultCount({ document: doc });
+    const summary = createFilterSummary({
+      document: doc, onClear: () => result.store.clearFilters(),
+    });
+    const host = doc.createElement('aside');
+    host.append(count.element, summary.element);
+    doc.body.append(host);
+    summary.connect();
+    summary.connect();
+    const offCount = result.subscribeDiscoveryView((snapshot) => count.update({
+      status: snapshot.status, total: selectProducts(snapshot).length,
+    }), ['products', 'status']);
+    const offSummary = result.subscribeDiscoveryView((snapshot) => summary.update({
+      items: snapshot.searchQuery ? [{
+        key: 'search',
+        label: `Search: ${snapshot.searchQuery}`,
+        onRemove: () => result.store.applyFilters({ searchQuery: '' }),
+      }] : [],
+      disabled: false,
+      tabIndex: 0,
+    }), ['status']);
+    equal(count.element.textContent, '5 products');
+    result.store.applyFilters({ searchQuery: 'Laptop' });
+    await new Promise((resolve) => { win.setTimeout(resolve, 0); });
+    equal(count.element.textContent, '2 products');
+    equal(summary.active.children.length, 1);
+    const standaloneStyle = win.getComputedStyle(summary.active.querySelector('button'));
+    const inlineStyle = win.getComputedStyle(result.filter.querySelector('[data-filter-key="search"]'));
+    ['backgroundColor', 'borderColor', 'borderRadius', 'fontWeight', 'minHeight', 'padding']
+      .forEach((property) => equal(standaloneStyle[property], inlineStyle[property]));
+    summary.active.querySelector('button').focus();
+    summary.active.querySelector('button').click();
+    await new Promise((resolve) => { win.setTimeout(resolve, 0); });
+    equal(result.store.getState().searchQuery, '');
+    assert(doc.activeElement === summary.clear);
+    result.store.applyFilters({ searchQuery: 'Desk' });
+    await new Promise((resolve) => { win.setTimeout(resolve, 0); });
+    summary.disconnect();
+    summary.disconnect();
+    summary.clear.click();
+    equal(result.store.getState().searchQuery, 'Desk');
+    offCount();
+    offSummary();
+    host.remove();
   }],
 );
 

@@ -8,6 +8,7 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import createWorkflow from '../scripts/checkout/payment-workflow.js';
 import createRecovery from '../scripts/services/payment-recovery-service.js';
 import * as paymentConstants from '../scripts/constants/payment-constants.js';
+import { customerId, recoveryKey, recoveryRaw } from './customer-payment-fixtures.mjs';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -18,6 +19,8 @@ const paymentSource = await readFile(paymentUrl, 'utf8');
 
 async function fixture({
   source = 'local', status = 'idle', submit, check, loadQr = async () => {}, settleCart,
+  mobile = '+15555550100',
+  items = [{ productId: 'P001', quantity: 1 }],
 } = {}) {
   const { document, Event } = parseHTML('<html lang="en"><body></body></html>');
   const storage = new Map();
@@ -52,6 +55,8 @@ async function fixture({
     },
     addEventListener() {},
     removeEventListener() {},
+    setInterval: () => 1,
+    clearInterval() {},
   };
   Object.defineProperty(document, 'defaultView', { value: win });
   let activeElement = document.body;
@@ -94,7 +99,7 @@ async function fixture({
   };
   let snapshot = {
     appState: {
-      cart: [{ productId: 'P001', quantity: 1 }],
+      cart: items,
       payment: { status, upiQr: 'data:image/png;base64,fictional' },
       checkoutDetails: {
         billingSameAsDelivery: true,
@@ -119,6 +124,11 @@ async function fixture({
     snapshot = { ...snapshot, payment, appState: { ...snapshot.appState, payment } };
     [...listeners].forEach((listener) => listener(snapshot));
   }
+  function publishCod(codVerification) {
+    const payment = { ...snapshot.payment, codVerification };
+    snapshot = { ...snapshot, payment, appState: { ...snapshot.appState, payment } };
+    [...listeners].forEach((listener) => listener(snapshot));
+  }
   const context = {
     getSnapshot: () => ({ ...snapshot, paymentRecovery: recovery.peek() }),
     subscribe: (listener) => {
@@ -129,17 +139,46 @@ async function fixture({
       return () => listeners.delete(notify);
     },
     loadUpiQr: loadQr,
+    codIntentIdentity: () => 'synthetic-checkout-intent',
+    clearCodVerification: () => publishCod(null),
+    loadCodProfile: async () => publishCod({
+      status: mobile ? 'idle' : 'missing',
+      maskedMobile: mobile ? '********0100' : null,
+    }),
+    sendCodOtp: async () => publishCod({
+      status: 'pending',
+      intent: 'synthetic-checkout-intent',
+      challengeId: order.orderId,
+      maskedMobile: '********0100',
+      expiresAt: Date.now() + 300000,
+      resendAt: Date.now() + 30000,
+    }),
+    verifyCodOtp: async (code) => {
+      if (code !== '012345') {
+        publishCod({ ...snapshot.payment.codVerification, status: 'error', errorCode: 'COD_CODE_INVALID' });
+        throw Object.assign(new Error('Invalid simulated code'), { code: 'COD_CODE_INVALID' });
+      }
+      publishCod({ ...snapshot.payment.codVerification, status: 'verified', errorCode: null });
+    },
     validatePaymentBilling: () => {
       billingChecks += 1;
       return !Object.keys(snapshot.paymentEntry.details.errors.billing).length;
     },
-    submitPayment: async (payment, id) => {
+    submitPayment: async (payment, id, options) => {
+      options.onPrepared(items);
+      if (!options.canSubmit() || !options.onDispatch()) {
+        throw Object.assign(new Error('Retired dispatch'), { code: 'PAYMENT_SUPERSEDED' });
+      }
       requests.push({ payment: JSON.parse(JSON.stringify(payment)), id });
       publishPayment('processing');
       try {
         const raw = submit ? await submit(payment, id) : { status: 'successful', order };
-        const result = { submissionId: id, orderId: raw.order?.orderId ?? null, ...raw,
-          ...(raw.order ? { order: { source, ...raw.order } } : {}) };
+        const result = {
+          submissionId: id,
+          orderId: raw.order?.orderId ?? null,
+          ...raw,
+          ...(raw.order ? { order: { source, ...raw.order } } : {}),
+        };
         publishPayment(result.status);
         return result;
       } catch (error) {
@@ -150,18 +189,26 @@ async function fixture({
     checkPaymentSubmission: async (id) => {
       lookups.push(id);
       const raw = check ? await check(id) : { status: 'successful', order };
-      const result = { submissionId: id, orderId: raw.order?.orderId ?? null, ...raw,
-        ...(raw.order ? { order: { source, ...raw.order } } : {}) };
+      const result = {
+        submissionId: id,
+        orderId: raw.order?.orderId ?? null,
+        ...raw,
+        ...(raw.order ? { order: { source, ...raw.order } } : {}),
+      };
       publishPayment(result.status);
       return result;
     },
   };
-  const recovery = createRecovery({ source, getStorage: () => win.localStorage });
+  const recovery = createRecovery({
+    source, customerId, isCurrent: () => true, getStorage: () => win.localStorage,
+  });
   const workflow = createWorkflow({
-    source, recovery,
+    source,
+    recovery,
     createSubmissionId: () => win.crypto.randomUUID(),
     submitPayment: context.submitPayment,
     checkPaymentSubmission: context.checkPaymentSubmission,
+    discoverPaymentSubmission: async () => null,
     clearPurchasedCartOnce: (id, lines) => {
       removals.push({ id, lines });
       return settleCart ? settleCart(id, lines) : true;
@@ -170,7 +217,16 @@ async function fixture({
   });
   context.recoverOrSubmitPayment = workflow.recoverOrSubmitPayment;
   workflow.refreshRecovery();
+  context.subscribeView = context.subscribe;
   const dependencies = {
+    '../../scripts/controllers/protected-navigation.js': { default: () => ({ canAccess: () => true }) },
+    '../../scripts/events/application-events.js': {
+      APPLICATION_EVENTS: {
+        CART_CHANGED: 'cart.changed',
+        SHIPPING_CHANGED: 'checkout.shipping.changed',
+        PAYMENT_STATE_CHANGED: 'payment.state.changed',
+      },
+    },
     '../../scripts/constants/payment-constants.js': paymentConstants,
     '../../scripts/controllers/order-context.js': {
       default: () => context,
@@ -234,8 +290,11 @@ async function fixture({
     storage,
     refreshRecovery: workflow.refreshRecovery,
     emptyCart: () => {
-      snapshot = { ...snapshot, appState: { ...snapshot.appState, cart: [] },
-        order: { ...snapshot.order, cart: { lines: [] }, canProceed: false } };
+      snapshot = {
+        ...snapshot,
+        appState: { ...snapshot.appState, cart: [] },
+        order: { ...snapshot.order, cart: { lines: [] }, canProceed: false },
+      };
       [...listeners].forEach((listener) => listener(snapshot));
     },
     detach: () => {
@@ -289,6 +348,18 @@ async function fixture({
       [...listeners].forEach((listener) => listener(snapshot));
     },
     publishPayment,
+    publishCod,
+    verifyCod: async () => {
+      await new Promise(setImmediate);
+      if (context.getSnapshot().paymentRecovery?.ticket) return;
+      block.querySelector('.payment-cod-send').click();
+      await new Promise(setImmediate);
+      const otp = block.querySelector('.payment-cod-input');
+      otp.value = '012345';
+      otp.dispatchEvent(new Event('input'));
+      block.querySelector('.payment-cod-verify').click();
+      await new Promise(setImmediate);
+    },
     fillCard,
     selectMethod: (method) => selectRadio(block.querySelector(`.payment-methods input[value="${method}"]`)),
     selectOption: (option) => selectRadio(block.querySelector(`.payment-upi-options input[value="${option}"]`)),
@@ -306,10 +377,55 @@ async function fixture({
   };
 }
 
+test('COD blocks admission until verification and clears OTP evidence on detach', async () => {
+  const setup = await fixture();
+  setup.selectMethod('cod');
+  await new Promise(setImmediate);
+  assert.equal(setup.block.querySelector('.payment-pay').disabled, true);
+  await setup.pay();
+  assert.equal(setup.requests.length, 0);
+  setup.block.querySelector('.payment-cod-send').click();
+  await new Promise(setImmediate);
+  assert.equal(setup.block.querySelector('.payment-cod-resend').disabled, true);
+  const otp = setup.block.querySelector('.payment-cod-input');
+  otp.value = '999999'; otp.dispatchEvent(new setup.document.defaultView.Event('input'));
+  setup.block.querySelector('.payment-cod-verify').click();
+  await new Promise(setImmediate);
+  assert.equal(otp.getAttribute('aria-invalid'), 'true');
+  assert.equal(setup.block.querySelector('.payment-pay').disabled, true);
+  setup.publishCod({ ...setup.snapshot().payment.codVerification, expiresAt: Date.now() - 1 });
+  assert.match(setup.block.querySelector('.payment-cod-status').textContent, /expired/);
+  assert.equal(otp.disabled, true);
+  setup.publishCod({ ...setup.snapshot().payment.codVerification, expiresAt: Date.now() + 300000 });
+  otp.value = '012345'; otp.dispatchEvent(new setup.document.defaultView.Event('input'));
+  setup.block.querySelector('.payment-cod-verify').click();
+  await new Promise(setImmediate);
+  assert.equal(otp.value, '');
+  assert.equal(otp.getAttribute('aria-invalid'), 'false');
+  assert.equal(setup.block.querySelector('.payment-pay').disabled, false);
+  assert.equal(JSON.stringify(setup.snapshot()).includes('012345'), false);
+  assert.equal(setup.storage.size, 0);
+  setup.detach();
+  assert.equal(setup.snapshot().payment.codVerification, null);
+});
+
+test('missing registered mobile links to My Profile and cannot admit COD', async () => {
+  const setup = await fixture({ mobile: null });
+  setup.selectMethod('cod');
+  await new Promise(setImmediate);
+  const profile = setup.block.querySelector('.payment-cod-profile');
+  assert.equal(profile.hidden, false);
+  assert.equal(profile.getAttribute('href'), '/account/profile');
+  assert.equal(setup.block.querySelector('.payment-cod-send').hidden, true);
+  assert.equal(setup.block.querySelector('.payment-pay').disabled, true);
+  await setup.pay();
+  assert.equal(setup.requests.length, 0);
+});
+
 test('completed payment recovers with an empty cart and invalid payment or checkout fields', async () => {
   const setup = await fixture();
   const id = '11111111-1111-4111-8111-111111111111';
-  setup.storage.set('product-discovery.payment-submission.v1.local', id);
+  setup.storage.set(recoveryKey(), recoveryRaw(id, [{ productId: 'P001', quantity: 1 }]));
   setup.refreshRecovery();
   setup.emptyCart();
   setup.failVerification();
@@ -385,8 +501,7 @@ test('simulation disclosure defaults to success, preserves choices and keeps the
         setup.selectOption(option);
         if (option === 'id') setup.fillUpi('demo@poc');
       }
-      if (method === 'cod') setup.selectContact(outcome);
-      else setup.selectOutcome(outcome);
+      if (method === 'cod') { setup.selectContact(outcome); await setup.verifyCod(); } else setup.selectOutcome(outcome);
       assert.equal(setup.block.querySelector('.payment-pay').disabled, false);
       await setup.pay();
       const expected = { method, outcome };
@@ -397,7 +512,8 @@ test('simulation disclosure defaults to success, preserves choices and keeps the
       assert.equal(setup.requests.length, 1);
       assert.equal(setup.removals.length, 1);
       assert.equal(setup.navigations.length, 1);
-      assert.equal(setup.storage.size, 0);
+      assert.equal(setup.storage.size, 1);
+      assert.equal(JSON.parse(setup.storage.get(recoveryKey(source))).submissionId, setup.requests[0].id);
       const methodLabel = setup.block.querySelector(`.payment-method:has(input[value="${method}"])`);
       assert.equal(methodLabel.querySelector('svg').getAttribute('aria-hidden'), 'true');
       assert.equal(methodLabel.querySelector('input').checked, true);
@@ -409,7 +525,7 @@ test('shared feedback distinguishes failure, confirmed timeout, uncertainty and 
   for (const [status, tone, text] of [
     ['failed', 'error', /failed/],
     ['timed_out', 'warning', /timed out/],
-    ['unknown', 'warning', /uncertain.*check its status before retrying/],
+    ['unknown', 'warning', /unresolved.*Check Payment/],
     ['processing', 'processing', /previous simulated submission/],
   ]) {
     const setup = await fixture({ status });
@@ -430,6 +546,7 @@ test('confirmed failures and timeouts use the shared status across methods', asy
   ]) {
     const setup = await fixture({ submit: async () => ({ status: resultStatus }) });
     setup.selectMethod(method);
+    if (method === 'cod') await setup.verifyCod();
     if (method === 'card') setup.fillCard();
     await setup.pay();
     assert.equal(setup.block.querySelector('.payment-status').dataset.tone, tone);
@@ -545,6 +662,7 @@ test('switching methods preserves independent review state and COD needs no card
   assert.ok([...setup.block.querySelectorAll('.payment-card-form input')].slice(1)
     .every((field) => field.getAttribute('aria-invalid') === 'false'));
   setup.selectMethod('cod');
+  await setup.verifyCod();
   assert.equal(setup.block.querySelector('.payment-pay').disabled, false);
   await setup.pay();
   assert.equal(setup.requests.length, 1);
@@ -593,18 +711,18 @@ test('processing protects submission and disclosure changes preserve the uncerta
   setup.block.querySelector('summary').click();
   await setup.pay();
   assert.equal(setup.requests.length, 1);
-  assert.deepEqual([...setup.storage.values()], [firstId]);
+  assert.equal(JSON.parse(setup.storage.get(recoveryKey())).submissionId, firstId);
   finish({ status: 'unknown' });
   await new Promise((resolve) => { setImmediate(resolve); });
   assert.equal(setup.block.querySelector('.payment-status').dataset.tone, 'warning');
   setup.selectOutcome('success');
-  assert.deepEqual([...setup.storage.values()], [firstId]);
+  assert.equal(JSON.parse(setup.storage.get(recoveryKey())).submissionId, firstId);
   assert.equal(setup.snapshot().payment.status, 'unknown');
   await setup.pay();
   assert.deepEqual(setup.lookups, [firstId]);
   assert.equal(setup.requests.length, 1);
   assert.equal(setup.removals.length, 1);
-  assert.equal(setup.storage.size, 0);
+  assert.equal(setup.storage.size, 1);
 });
 
 test('uncertain transport errors keep warning feedback and the existing submission for recovery', async () => {
@@ -613,6 +731,7 @@ test('uncertain transport errors keep warning feedback and the existing submissi
     check: async () => ({ status: 'processing' }),
   });
   setup.selectMethod('cod');
+  await setup.verifyCod();
   await setup.pay();
   const { id } = setup.requests[0];
   assert.equal(setup.block.querySelector('.payment-status').dataset.tone, 'warning');
@@ -622,7 +741,7 @@ test('uncertain transport errors keep warning feedback and the existing submissi
   assert.deepEqual(setup.lookups, [id]);
   assert.equal(setup.requests.length, 1);
   assert.equal(setup.block.querySelector('.payment-status').dataset.tone, 'processing');
-  assert.deepEqual([...setup.storage.values()], [id]);
+  assert.equal(JSON.parse(setup.storage.get(recoveryKey())).submissionId, id);
   assert.equal(setup.removals.length, 0);
 });
 
@@ -632,6 +751,7 @@ test('billing editing stays quiet and payment attempts validate fields before cr
     setup.selectMethod(method);
     if (method === 'card') setup.fillCard();
     const independent = setup.snapshot().appState.checkoutDetails.billingAddress;
+    if (method === 'cod') await setup.verifyCod();
     setup.setBilling(false, { addressLine1: 'Enter an address.' });
     assert.equal(setup.block.querySelector('.payment-status').hidden, true);
     assert.equal(setup.block.querySelector('.payment-issues').textContent, '');
@@ -666,15 +786,16 @@ test('genuine recovered-checkout failures remain visible and block payment', asy
   assert.equal(setup.requests.length, 0);
 });
 
-const pendingSubmissionKey = 'product-discovery.payment-submission.v1.local';
+const pendingSubmissionKey = recoveryKey();
 const recoveryId = '11111111-1111-4111-8111-111111111111';
 
 for (const outcome of ['successful', 'failed', 'timed_out', 'unknown', 'not-found']) {
   test(`detached recovery cannot commit ${outcome} effects or start another submission`, async () => {
     const pending = Promise.withResolvers();
     const setup = await fixture({ check: () => pending.promise });
-    setup.storage.set(pendingSubmissionKey, recoveryId);
+    setup.storage.set(pendingSubmissionKey, recoveryRaw(recoveryId, [{ productId: 'P001', quantity: 1 }]));
     setup.selectMethod('cod');
+    await setup.verifyCod();
     await setup.pay();
     setup.detach();
     const status = setup.block.querySelector('.payment-status').textContent;
@@ -690,7 +811,7 @@ for (const outcome of ['successful', 'failed', 'timed_out', 'unknown', 'not-foun
     assert.equal(setup.requests.length, 0);
     assert.equal(setup.navigations.length, 0);
     assert.equal(setup.removals.length, 0);
-    assert.equal(setup.storage.get(pendingSubmissionKey), recoveryId);
+    assert.equal(JSON.parse(setup.storage.get(pendingSubmissionKey)).submissionId, recoveryId);
     assert.equal(setup.block.querySelector('.payment-status').textContent, status);
   });
 }
@@ -703,6 +824,7 @@ test('a replacement Payment recovers completion and uses the real cart journal e
     lines: [{ productId: 'P001', variantId: 'red', quantity: 1 }],
   };
   const setup = await fixture({
+    items: order.lines,
     submit: () => pending.promise,
     check: async () => ({ status: 'successful', order }),
     settleCart: clearPurchasedCartOnce,
@@ -732,13 +854,16 @@ test('a replacement Payment recovers completion and uses the real cart journal e
   t.after(setup.detach);
   const commerceKey = 'product-discovery.commerce.v3.local';
   const cart = [
-    { productId: 'P001', variantId: 'red', quantity: 3, referenceUnitPriceMinor: 100 },
+    {
+      productId: 'P001', variantId: 'red', quantity: 3, referenceUnitPriceMinor: 100,
+    },
     { productId: 'P002', quantity: 1, referenceUnitPriceMinor: 200 },
   ];
   setup.storage.set(commerceKey, JSON.stringify({
     version: 3, source: 'local', cart, wishlistIds: ['P002'], savedForLater: [],
   }));
   setup.selectMethod('cod');
+  await setup.verifyCod();
   await setup.pay();
   const { id } = setup.requests[0];
   setup.replace();
@@ -746,14 +871,15 @@ test('a replacement Payment recovers completion and uses the real cart journal e
   await new Promise(setImmediate);
   assert.equal(setup.navigations.length, 0);
   assert.equal(setup.removals.length, 0);
-  assert.equal(setup.storage.get(pendingSubmissionKey), id);
+  assert.equal(JSON.parse(setup.storage.get(pendingSubmissionKey)).submissionId, id);
   setup.selectMethod('cod');
+  await setup.verifyCod();
   await setup.pay();
   assert.deepEqual(setup.lookups, [id]);
   assert.equal(setup.requests.length, 1);
   assert.equal(setup.navigations.length, 1);
   assert.equal(setup.removals.length, 1);
-  assert.equal(setup.storage.has(pendingSubmissionKey), false);
+  assert.equal(setup.storage.has(pendingSubmissionKey), true);
   const after = JSON.parse(setup.storage.get(commerceKey));
   assert.deepEqual(after.cart, [{ ...cart[0], quantity: 2 }, cart[1]]);
   assert.deepEqual(after.wishlistIds, ['P002']);
@@ -768,6 +894,7 @@ test('retired errors and finalizers cannot unlock a reconnected activation check
   const current = Promise.withResolvers();
   const setup = await fixture({ submit: () => old.promise, check: () => current.promise });
   setup.selectMethod('cod');
+  await setup.verifyCod();
   await setup.pay();
   const { id } = setup.requests[0];
   setup.detach();
@@ -778,7 +905,7 @@ test('retired errors and finalizers cannot unlock a reconnected activation check
   await new Promise(setImmediate);
   assert.equal(setup.block.querySelector('.payment-pay').disabled, true);
   assert.equal(setup.block.querySelector('.payment-status').dataset.tone, 'processing');
-  assert.equal(setup.storage.get(pendingSubmissionKey), id);
+  assert.equal(JSON.parse(setup.storage.get(pendingSubmissionKey)).submissionId, id);
   current.resolve({ status: 'processing' });
   await new Promise(setImmediate);
   assert.equal(setup.block.querySelector('.payment-pay').disabled, false);
@@ -805,15 +932,16 @@ test('an old submission cannot clear a newer recovery marker or reconcile its ca
   const pending = Promise.withResolvers();
   const setup = await fixture({ submit: () => pending.promise });
   setup.selectMethod('cod');
+  await setup.verifyCod();
   await setup.pay();
   const newer = '33333333-3333-4333-8333-333333333333';
-  setup.storage.set(pendingSubmissionKey, newer);
+  setup.storage.set(pendingSubmissionKey, recoveryRaw(newer, [{ productId: 'P001', quantity: 1 }]));
   pending.resolve({
     status: 'successful',
     order: { orderId: recoveryId, lines: [{ productId: 'P001', quantity: 1 }] },
   });
   await new Promise(setImmediate);
-  assert.equal(setup.storage.get(pendingSubmissionKey), newer);
+  assert.equal(JSON.parse(setup.storage.get(pendingSubmissionKey)).submissionId, newer);
   assert.equal(setup.navigations.length, 0);
   assert.equal(setup.removals.length, 0);
   await setup.pay();
@@ -821,40 +949,41 @@ test('an old submission cannot clear a newer recovery marker or reconcile its ca
   assert.equal(setup.requests.length, 1);
   assert.equal(setup.navigations.length, 1);
   assert.equal(setup.removals.length, 1);
-  assert.equal(setup.storage.has(pendingSubmissionKey), false);
+  assert.equal(JSON.parse(setup.storage.get(pendingSubmissionKey)).submissionId, newer);
 });
 
-test('storage-denied submission keeps in-memory recovery without deleting a different stored marker', async (t) => {
+test('storage-denied submission cannot dispatch or delete a different stored marker', async (t) => {
   const pending = Promise.withResolvers();
   const setup = await fixture({ submit: () => pending.promise });
   let readable = false;
   const storage = setup.document.defaultView.localStorage;
-  setup.storage.set(pendingSubmissionKey, recoveryId);
+  const original = recoveryRaw(recoveryId, [{ productId: 'P001', quantity: 1 }]);
+  setup.storage.set(pendingSubmissionKey, original);
   t.mock.method(storage, 'getItem', (key) => {
     if (!readable) throw new Error('Storage unavailable');
     return setup.storage.get(key) ?? null;
   });
   t.mock.method(storage, 'setItem', () => { throw new Error('Storage write denied'); });
   setup.selectMethod('cod');
+  await setup.verifyCod();
   await setup.pay();
-  const { id } = setup.requests[0];
-  assert.notEqual(id, recoveryId);
+  assert.equal(setup.requests.length, 0);
+  assert.match(setup.block.querySelector('.payment-status').textContent, /Enable local storage/);
+  assert.equal(setup.storage.get(pendingSubmissionKey), original);
   readable = true;
-  pending.resolve({ status: 'unknown' });
-  await new Promise(setImmediate);
-  assert.equal(setup.block.querySelector('.payment-status').dataset.tone, 'warning');
-  assert.equal(setup.storage.get(pendingSubmissionKey), recoveryId);
+  setup.refreshRecovery();
   await setup.pay();
-  assert.deepEqual(setup.lookups, [id]);
-  assert.equal(setup.requests.length, 1);
+  assert.deepEqual(setup.lookups, [recoveryId]);
+  assert.equal(setup.requests.length, 0);
   assert.equal(setup.navigations.length, 1);
   assert.equal(setup.removals.length, 1);
-  assert.equal(setup.storage.get(pendingSubmissionKey), recoveryId);
+  assert.equal(setup.storage.get(pendingSubmissionKey), original);
 });
 
 test('cart publication can retire a successful Payment view before navigation', async () => {
   const setup = await fixture({ settleCart: () => { setup.replace(); return true; } });
   setup.selectMethod('cod');
+  await setup.verifyCod();
   await setup.pay();
   assert.equal(setup.removals.length, 1);
   assert.equal(setup.navigations.length, 0);

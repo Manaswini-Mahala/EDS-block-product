@@ -1,8 +1,16 @@
 import { readProductRoute } from '../utils/product-navigation.js';
-import { resolveProductVariant } from '../selectors/product-variant-selectors.js';
+import { canPurchaseProduct } from '../selectors/cart-selectors.js';
+import {
+  resolveDefaultVariantSelections, resolveSelectedSku, resolveEffectiveProduct,
+  findMatchingSkus, selectCompatibleVariantOptions, selectSkuAvailability,
+  updateVariantSelections, variantSelectionSummary,
+} from '../selectors/product-variant-selectors.js';
 
 /** @typedef {import('../models/product-detail').ProductDetailSnapshot} ProductDetailSnapshot */
 /** @typedef {import('../models/product-discovery').ProductDiscoveryState} ProductDiscoveryState */
+/** @typedef {import('../models/product').Product} Product */
+/** @typedef {import('../models/product-detail').ProductDetailVariantState} VariantState */
+/** @typedef {VariantState & {readonly product: Product | null}} VariantView */
 
 /**
  * @param {object} options
@@ -13,7 +21,7 @@ import { resolveProductVariant } from '../selectors/product-variant-selectors.js
  * () => import('../models/product-discovery').ProductSourceSelection | null,
  * resolveProductSourceSelection:
  * () => import('../models/product-discovery').ProductSourceSelection | null }} options.store
- * @param {import('../models/services').ProductPricingServiceContract} options.pricing
+ * @param {import('../models/product-discovery').ProductPricingServiceContract} options.pricing
  * @param {() => import('../config/product-source').ProductSourceMetadata} options.readSource
  * @param {unknown} [options.url]
  * @returns {import('../models/product-detail').ProductDetailContext}
@@ -49,6 +57,22 @@ export default function createProductDetailContext({
   /** @type {Readonly<Record<string, string>>} */
   let selectedVariants = Object.freeze({});
   let variantRevision = 0;
+  /** @type {Product | null} */
+  let selectionProduct = null;
+  let selectionsInitialized = false;
+  let configurationLost = false;
+  /** @type {VariantView | null} */
+  let projected = null;
+  /** @type {Product | null} */
+  let projectedProduct = null;
+  /** @type {Readonly<Record<string, string>> | null} */
+  let projectedSelections = null;
+  /** @type {Product | null} */
+  let effectiveCatalogue = null;
+  /** @type {Product | null} */
+  let effectiveProduct = null;
+  /** @type {string | null} */
+  let effectiveSkuId = null;
 
   /**
    * @param {ProductDiscoveryState} appState
@@ -63,6 +87,74 @@ export default function createProductDetailContext({
     }
     if (appState.status === 'ready' && !selection) return invalidSource;
     return null;
+  }
+
+  /** @param {Product} product @returns {VariantView | null} */
+  function projectVariants(product) {
+    const groups = product.variants?.groups ?? product.variantGroups ?? Object.freeze([]);
+    if (selectionProduct !== product) {
+      if (!selectionsInitialized) {
+        const token = route.status === 'selected' ? route.skuId : undefined;
+        const requested = token === undefined ? undefined
+          : findMatchingSkus(product).find((sku) => sku.id === token);
+        if (token !== undefined && !requested) return null;
+        selectedVariants = requested?.selections ?? resolveDefaultVariantSelections(product);
+        selectionsInitialized = true;
+      } else {
+        const removed = projected?.selectedSkuId
+          && !findMatchingSkus(product).some((sku) => sku.id === projected?.selectedSkuId);
+        if (removed) configurationLost = true;
+        const retained = removed ? {} : Object.fromEntries(
+          Object.entries(selectedVariants).filter(([id, value]) => (
+            groups.some((group) => group.id === id
+              && group.options.some((option) => option.id === value))
+          )),
+        );
+        if (Object.keys(retained).length !== Object.keys(selectedVariants).length) {
+          selectedVariants = Object.freeze(retained);
+          variantRevision += 1;
+        }
+      }
+      selectionProduct = product;
+    }
+    if (projected && projectedProduct === product
+      && projectedSelections === selectedVariants) return projected;
+    const sku = resolveSelectedSku(product, selectedVariants);
+    const available = sku ? selectSkuAvailability(product, sku.id).available : false;
+    /** @type {VariantState['variantStatus']} */
+    let variantStatus = 'none';
+    if (sku) variantStatus = available ? 'resolved' : 'sold-out';
+    else if (groups.length || configurationLost) {
+      variantStatus = findMatchingSkus(product, selectedVariants).length
+        ? 'incomplete' : 'nonexistent';
+    }
+    let resolved = groups.length || configurationLost ? null : product;
+    if (sku) {
+      if (effectiveCatalogue !== product || effectiveSkuId !== sku.id) {
+        effectiveProduct = resolveEffectiveProduct(product, sku.id);
+        effectiveCatalogue = product;
+        effectiveSkuId = sku.id;
+      }
+      resolved = effectiveProduct;
+    }
+    const defaults = resolveDefaultVariantSelections(product);
+    projected = Object.freeze({
+      catalogueProduct: product,
+      product: resolved,
+      variantGroups: groups,
+      variantSelections: selectedVariants,
+      variantOptions: selectCompatibleVariantOptions(product, selectedVariants),
+      variantStatus,
+      selectedSkuId: sku?.id ?? null,
+      selectionSummary: variantSelectionSummary(product, selectedVariants),
+      defaultVariantSelected: !groups.length || (sku !== null
+        && groups.every((group) => selectedVariants[group.id] === defaults[group.id])),
+      canPurchase: canPurchaseProduct(product)
+        && (variantStatus === 'none' || variantStatus === 'resolved'),
+    });
+    projectedProduct = product;
+    projectedSelections = selectedVariants;
+    return projected;
   }
 
   /** @returns {ProductDetailSnapshot} */
@@ -105,14 +197,30 @@ export default function createProductDetailContext({
         ...common, route, status: 'not-found', product: null, error: null,
       });
     }
-    const resolved = resolveProductVariant(product, selectedVariants);
+    const variants = projectVariants(product);
+    if (!variants) {
+      return Object.freeze({
+        ...common, route, status: 'invalid-configuration', product: null, error: null,
+      });
+    }
+    if (variants.product === null) {
+      return Object.freeze({
+        ...common,
+        ...variants,
+        route,
+        status: 'configuration-required',
+        product: null,
+        variantRevision,
+        error: null,
+      });
+    }
     return Object.freeze({
       ...common,
+      ...variants,
       route,
       status: 'ready',
-      product: resolved.product,
-      variantSelections: resolved.selectedVariantIds,
-      defaultVariantSelected: resolved.isDefault,
+      product: variants.product,
+      variantRevision,
       error: null,
     });
   }
@@ -177,18 +285,21 @@ export default function createProductDetailContext({
   /** @param {string} groupId @param {string} optionId */
   function selectVariant(groupId, optionId) {
     const current = getSnapshot();
-    if (current.status !== 'ready') throw new Error('Product variants are not ready.');
-    const group = current.appState.products.find((product) => product.id === route.productId)
-      ?.variantGroups?.find((entry) => entry.id === groupId);
-    if (!group || !group.options.some((option) => option.id === optionId)) {
-      throw new RangeError('Unknown product variant.');
+    if (current.status !== 'ready' && current.status !== 'configuration-required') {
+      throw new Error('Product variants are not ready.');
     }
-    if (selectedVariants[groupId] === optionId
-      || (!selectedVariants[groupId] && group.defaultVariantId === optionId)) return current;
-    const next = /** @type {Record<string, string>} */ ({ ...selectedVariants });
-    if (group.defaultVariantId === optionId) delete next[groupId];
-    else next[groupId] = optionId;
-    selectedVariants = Object.freeze(next);
+    const next = updateVariantSelections(
+      current.catalogueProduct,
+      selectedVariants,
+      groupId,
+      optionId,
+    );
+    if (Object.keys(next).length === Object.keys(selectedVariants).length
+      && Object.entries(next).every(([id, value]) => (
+        selectedVariants[id] === value
+      ))) return current;
+    selectedVariants = next;
+    configurationLost = false;
     variantRevision += 1;
     refresh();
     return getSnapshot();

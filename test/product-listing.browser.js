@@ -129,6 +129,11 @@ async function setup(products, options = {}) {
   }));
   window.fetch = async (input) => {
     const url = new URL(input, window.location.href).href;
+    if (new URL(url).pathname === '/v1/customer/auth/session') {
+      return new Response(JSON.stringify({ code: 'INVALID_SESSION' }), {
+        status: 401, headers: { 'Content-Type': 'application/json' },
+      });
+    }
     if (url === new URL('/index.plain.html', window.location.href).href) {
       control.configurationCalls += 1;
       if (control.configurationMode === 'error') throw new Error('Configuration unavailable');
@@ -184,6 +189,7 @@ async function setup(products, options = {}) {
     };
   };
   const store = await import('../scripts/state/app-state.js');
+  const { authState } = await import('../scripts/state/auth-state.js');
   const { default: decorate } = await import('../blocks/product-listing/product-listing.js');
   const context = await import('../scripts/controllers/product-discovery-context.js');
   const fixtureRoot = document.getElementById('fixture');
@@ -285,6 +291,8 @@ async function setup(products, options = {}) {
     let header;
     let summary;
     if (shell) {
+      const { initializeAuthentication } = await import('../scripts/controllers/auth-controller.js');
+      await initializeAuthentication(document);
       document.body.append(fixtureRoot, node('footer'));
       const { fetch } = window;
       window.fetch = (input, ...args) => {
@@ -304,7 +312,8 @@ async function setup(products, options = {}) {
       document.body.prepend(header);
       await import('../blocks/header/header.js');
       await waitFor(
-        () => header.querySelector('.nav-cart-count'),
+        () => header.querySelector('.nav-cart-count')
+          && authState.getSnapshot().status === 'anonymous',
         'The EDS Header did not initialize',
       );
       const { default: decorateSummary } = await import('../blocks/order-summary/order-summary.js');
@@ -315,8 +324,66 @@ async function setup(products, options = {}) {
     }
     await waitFor(() => store.getState().catalogueRefresh.status === 'ready');
     return {
-      cart, header, summary, errors,
+      cart,
+      header,
+      summary,
+      errors,
+      redecorateCart: () => decorateCart(cart),
+      async redecorateSummary() {
+        const { default: decorateSummary } = await import('../blocks/order-summary/order-summary.js');
+        decorateSummary(summary);
+      },
     };
+  }
+  async function mountShipping(presentation) {
+    const { fetch } = window;
+    window.fetch = (input, ...args) => {
+      if (new URL(input, window.location.href).pathname === '/test/fixtures/shipping-da-presentation.json') {
+        return Promise.resolve(new Response(JSON.stringify(presentation)));
+      }
+      return fetch(input, ...args);
+    };
+    const { default: decorateShipping } = await import('../blocks/shipping-method/shipping-method.js');
+    const shipping = node('div');
+    shipping.className = 'shipping-method';
+    [
+      ['Heading', 'Shipping Method'], ['Description', 'Choose delivery'],
+      ['Schema version', '1'], ['Methods', '/test/fixtures/shipping-da-presentation.json'],
+    ].forEach(([key, value]) => {
+      const row = node('div');
+      const cell = node('div');
+      if (key === 'Methods') {
+        const link = node('a', 'Methods');
+        link.href = value;
+        cell.append(link);
+      } else cell.textContent = value;
+      row.append(node('div', key), cell);
+      shipping.append(row);
+    });
+    appendBlock(shipping, 'shipping-method');
+    decorateShipping(shipping);
+    await waitFor(() => shipping.dataset.shippingStatus === 'ready');
+    return { shipping, redecorate: () => decorateShipping(shipping) };
+  }
+  async function mountHeader() {
+    const { default: decorateHeader } = await import('../blocks/header/header.js');
+    const header = node('header');
+    document.body.prepend(header);
+    await decorateHeader(header);
+    return { header, redecorate: () => decorateHeader(header) };
+  }
+  async function mountRecommendation(values) {
+    const { default: decorateRecommendation } = await import('../blocks/ai-product-recommendation/ai-product-recommendation.js');
+    const recommendation = node('div');
+    recommendation.className = 'ai-product-recommendation';
+    values.forEach((value) => {
+      const row = node('div');
+      row.append(node('div', value));
+      recommendation.append(row);
+    });
+    appendBlock(recommendation, 'ai-product-recommendation');
+    decorateRecommendation(recommendation);
+    return recommendation;
   }
   const block = options.noListing ? null : mount(options.currency);
   async function waitForPrices() {
@@ -328,9 +395,15 @@ async function setup(products, options = {}) {
   return {
     block,
     store,
+    events: await import('../scripts/events/application-events.js'),
+    subscribeDiscoveryView: (await import('../scripts/controllers/discovery-subscriptions.js')).default,
+    subscribeCommerceView: (await import('../scripts/controllers/commerce-subscriptions.js')).default,
+    orderContext: (await import('../scripts/controllers/order-context.js')).default,
+    authState,
     control,
     currencyControl,
     waitForPrices,
+    waitFor,
     mount,
     decorate,
     context,
@@ -339,6 +412,9 @@ async function setup(products, options = {}) {
     mountComparison,
     redecorateComparison,
     mountCart,
+    mountShipping,
+    mountHeader,
+    mountRecommendation,
   };
 }
 
@@ -478,7 +554,7 @@ const tests = [
     buttons.forEach((button, index) => {
       const style = win.getComputedStyle(button);
       equal(style.fontSize, '14px');
-      equal(style.fontWeight, '600');
+      equal(style.fontWeight, '500');
       equal(style.borderRadius, '6px');
       equal(style.borderTopWidth, '1px');
       equal(style.gap, '8px');
@@ -530,7 +606,7 @@ const tests = [
       const style = win.getComputedStyle(select);
       if (width >= 1065) {
         equal(style.appearance, 'none');
-        equal(style.paddingRight, '40px');
+        equal(style.paddingRight, '36px');
         equal(style.borderRadius, '6px');
         equal(win.getComputedStyle(wrapper, '::after').pointerEvents, 'none');
         assert(select.getBoundingClientRect().height >= 44);
@@ -633,6 +709,7 @@ const tests = [
     equal((await result.store.initialize()).selectedCurrency, 'EUR');
     equal(result.store.getState().error, null);
     equal(result.currencyControl.readKeys, [
+      `product-discovery.commerce.v3.${source}`,
       `product-discovery.commerce.v2.${source}`, `product-discovery.commerce.v1.${source}`,
     ]);
     equal(result.control.calls, 1);
@@ -657,6 +734,7 @@ const tests = [
     assert(catalogue.every((product) => product.sourceCurrency === 'USD'));
     assert(Object.isFrozen(catalogue) && Object.isFrozen(catalogue[0]));
     result.store.applyFilters({ searchQuery: 'Acme' });
+    await Promise.resolve();
     result.mount();
     equal(result.store.getState().products, catalogue);
     equal(result.control.calls, 1);
@@ -726,6 +804,7 @@ const tests = [
     );
     block.querySelector('input').click();
     result.store.applyFilters({ searchQuery: 'a', selectedBrands: ['Acme'] });
+    await Promise.resolve();
     equal(ids(block), [beta]);
     change(block.querySelector('select'), 'price-desc');
     equal(ids(block), [alpha]);
@@ -773,7 +852,7 @@ const tests = [
     const heading = block.querySelector('.product-listing-heading');
     const description = block.querySelector('.product-listing-intro');
     const view = result.frame.contentWindow;
-    equal(view.getComputedStyle(heading).fontSize, '20px');
+    equal(view.getComputedStyle(heading).fontSize, '24px');
     equal(view.getComputedStyle(heading).color, 'rgb(33, 9, 61)');
     equal(view.getComputedStyle(description).color, 'rgb(74, 50, 100)');
     await [1280, 768, 320].reduce(async (previous, width) => {
@@ -852,16 +931,20 @@ const tests = [
       block.querySelector('[data-action="next"]').click();
       equal(block.querySelector('[aria-current="page"]').dataset.page, '2');
     };
-    [
+    await [
       { searchQuery: 'a' }, { selectedCategories: ['Computers', 'Displays'] },
       { selectedBrands: ['Acme'] }, { minPrice: 0 }, { maxPrice: 2000 },
-    ].forEach((filters) => {
+    ].reduce(async (previous, filters) => {
+      await previous;
       store.clearFilters();
+      await Promise.resolve();
       goToSecond();
       store.applyFilters(filters);
+      await Promise.resolve();
       equal(block.querySelector('[aria-current="page"]').dataset.page, '1');
-    });
+    }, Promise.resolve());
     store.clearFilters();
+    await Promise.resolve();
     goToSecond();
     store.setSort('name-asc');
     equal(ids(block), [alpha]);
@@ -869,10 +952,12 @@ const tests = [
     store.setComparisonSelected(alpha, true);
     equal(block.querySelector('[aria-current="page"]').dataset.page, '2');
     store.applyFilters({ searchQuery: 'no matches' });
+    await Promise.resolve();
     equal(ids(block), []);
     assert(block.querySelector('.product-listing-pagination').hidden);
     equal(block.querySelector('.product-listing-count').textContent, '0 of 0 products');
     store.clearFilters();
+    await Promise.resolve();
     equal(ids(block), [alpha]);
     assert(block.querySelector(`[data-product-id="${alpha}"] input`).checked);
     equal(control.calls, 1);
@@ -983,11 +1068,11 @@ const tests = [
               assert(media.clientWidth >= 63 && media.clientWidth <= 96);
               equal(win.getComputedStyle(media).backgroundColor, 'rgb(248, 248, 248)');
               equal(nameStyle.fontSize, '16px');
-              equal(nameStyle.fontWeight, '600');
+              equal(nameStyle.fontWeight, '500');
               equal(priceStyle.fontSize, '16px');
               equal(priceStyle.fontWeight, '700');
-              equal(win.getComputedStyle(content).gap, '4px');
-              equal(win.getComputedStyle(card).paddingTop, '12px');
+              equal(win.getComputedStyle(content).gap, width < 450 ? '2px' : '4px');
+              equal(win.getComputedStyle(card).paddingTop, width < 450 ? '8px' : '12px');
               const description = card.querySelector('.product-listing-description');
               equal(win.getComputedStyle(description).fontSize, '13px');
               ['meta', 'rating', 'availability', 'compare'].forEach((field) => {
@@ -999,10 +1084,10 @@ const tests = [
               assert(compare.getBoundingClientRect().height >= 44);
               equal(card.querySelector('input').getBoundingClientRect().width, 20);
             } else {
-              equal(nameStyle.fontSize, width < 1065 ? '16px' : '20px');
+              equal(nameStyle.fontSize, '18px');
               equal(nameStyle.fontWeight, '700');
-              equal(priceStyle.fontSize, width < 1065 ? '18px' : '22px');
-              equal(win.getComputedStyle(content).gap, '10px');
+              equal(priceStyle.fontSize, '22px');
+              equal(win.getComputedStyle(content).rowGap, '8px');
             }
             equal(card.querySelector('a').getAttribute('href'), buildProductUrl(catalogue[index].id, source));
           });
@@ -1028,13 +1113,16 @@ const tests = [
     const result = await ready(await use(catalogue, { pageSize: null }));
     const { block, store } = result;
     const navigation = block.querySelector('.product-listing-pagination');
-    [0, 1, 5, 6, 7, 12, 13].forEach((count) => {
+    await [0, 1, 5, 6, 7, 12, 13].reduce(async (previous, count) => {
+      await previous;
       store.applyFilters({ maxPrice: count });
+      await Promise.resolve();
       equal(ids(block).length, Math.min(count, 6));
       equal(navigation.hidden, count <= 6);
       if (count > 6) assert(navigation.querySelector(`[data-action="page"][data-page="${Math.ceil(count / 6)}"]`));
-    });
+    }, Promise.resolve());
     store.clearFilters();
+    await Promise.resolve();
     const firstCheckbox = block.querySelector('input');
     firstCheckbox.click();
     navigation.querySelector('[data-action="next"]').click();
@@ -1047,15 +1135,18 @@ const tests = [
     equal(navigation.querySelector('[aria-current="page"]').dataset.page, '2');
     equal(store.getState().comparisonIds, [itemId(0), itemId(6)]);
     store.applyFilters({ selectedCategories: ['Subset'] });
+    await Promise.resolve();
     equal(block.querySelector('.product-listing-count').textContent, '1-6 of 7 products');
     assert(block.querySelector('input') === firstCheckbox && firstCheckbox.checked);
     navigation.querySelector('[data-action="next"]').click();
     equal(ids(block), [itemId(6)]);
     equal(block.querySelector('.product-listing-count').textContent, '7-7 of 7 products');
     store.applyFilters({ maxPrice: 6 });
+    await Promise.resolve();
     equal(block.querySelector('.product-listing-count').textContent, '1-6 of 6 products');
     assert(navigation.hidden);
     store.clearFilters();
+    await Promise.resolve();
     navigation.querySelector('[data-action="page"][data-page="3"]').click();
     equal(ids(block), [itemId(12)]);
     store.setSort('price-desc');
@@ -1081,7 +1172,7 @@ const tests = [
     [result.block, filter, comparison].forEach((block) => {
       equal(style(block).color, 'rgb(33, 9, 61)');
       equal(style(block).fontSize, '14px');
-      equal(style(block.querySelector('h2')).fontSize, '20px');
+      equal(style(block.querySelector('h2')).fontSize, '24px');
       equal(style(block.querySelector('h2')).fontFamily, style(block).fontFamily);
       equal(style(block).getPropertyValue('--product-accent').trim(), '#8500df');
     });
@@ -1221,7 +1312,7 @@ const tests = [
     ['Alpha Laptop', 'Acme', 'Computers', '1,200', '4.5', 'Portable workstation', 'In stock']
       .forEach((text) => assert(alphaRow.textContent.includes(text), text));
     assert(block.querySelector(`[data-product-id="${beta}"]`).textContent.includes('Out of stock'));
-    assert(block.querySelector(`[data-product-id="${gamma}"]`).textContent.includes('0 out of 5'));
+    equal(block.querySelector(`[data-product-id="${gamma}"] .ds-rating`).getAttribute('aria-label'), 'Rating: 0 out of 5');
     assert(block.querySelector(`[data-product-id="${delta}"]`).textContent.includes('Price unavailable'));
   }],
   ['all five sort controls update shared state and listing', async (use) => {
@@ -1243,8 +1334,10 @@ const tests = [
   ['external filters and sorting update the listing without fetching', async (use) => {
     const { block, store, control } = await ready(await use());
     store.applyFilters({ searchQuery: 'alpha', selectedCategories: ['Computers'], maxPrice: 1200 });
+    await Promise.resolve();
     equal(ids(block), [alpha]);
     store.clearFilters();
+    await Promise.resolve();
     store.setSort('name-desc');
     equal(ids(block), [gamma, delta, beta, alpha]);
     equal(block.querySelector('select').value, 'name-desc');
@@ -1264,6 +1357,7 @@ const tests = [
     check(second, alpha).click();
     assert(!check(result.block, alpha).checked && !check(result.block, delta).disabled);
     result.store.applyFilters({ searchQuery: 'no matches' });
+    await Promise.resolve();
     equal(result.store.getState().comparisonIds, [beta, gamma]);
     equal(result.control.calls, 1);
   }],
@@ -1298,12 +1392,14 @@ const tests = [
         result.store.setSort('price-desc');
         equal(ids(result.block), [alpha, beta, gamma, delta]);
         result.store.applyFilters({ minPrice: 300, maxPrice: 1200 });
+        await Promise.resolve();
         equal(ids(result.block), [alpha, beta]);
         assert(filter.textContent.includes('Price range (USD)'));
         assert(filter.querySelector('[data-filter-key="minPrice"]').textContent.includes('$300.00'));
         assert(result.store.getState().products === sourceProducts);
         equal(sourceProducts.find((product) => product.id === alpha).price, 1200);
         result.store.clearFilters();
+        await Promise.resolve();
       }, Promise.resolve());
       equal(result.control.calls, 1);
       equal(result.control.rateCalls, 1);
@@ -1404,6 +1500,7 @@ const tests = [
     assert(empty.block.querySelector('[role="status"]').textContent.includes('available yet'));
     const result = await ready(await use());
     result.store.applyFilters({ searchQuery: 'not present' });
+    await Promise.resolve();
     assert(result.block.querySelector('[role="status"]').textContent.includes('match your filters'));
     equal(ids(result.block), []);
   }],
@@ -1413,7 +1510,7 @@ const tests = [
     equal(valid.alt, 'Alpha Laptop');
     valid.loading = 'eager';
     const missing = block.querySelector(`[data-product-id="${delta}"]`);
-    missing.querySelector('img').loading = 'eager';
+    missing.querySelector('img')?.setAttribute('loading', 'eager');
     await waitFor(() => valid.complete && valid.naturalWidth > 0);
     await waitFor(() => !missing.querySelector('img'));
     assert(!missing.querySelector('.product-listing-image-fallback').hidden);
@@ -1423,11 +1520,11 @@ const tests = [
     const { block } = await ready(await use([{
       id: source === 'dummyjson' ? '1' : 'safe',
       name: '<img src=x onerror=alert(1)>',
-      image: './photo.png',
+      image: '../icons/store.svg',
       description: '<script>danger()</script>',
     }]));
     const image = block.querySelector('img');
-    assert(image.src.endsWith('/data/photo.png'));
+    assert(image.src.endsWith('/icons/store.svg'));
     assert(!block.querySelector('.product-listing-content img, .product-listing-content script'));
     assert(block.textContent.includes('<script>danger()</script>'));
   }],
@@ -1502,26 +1599,30 @@ tests.push(
     increase.click();
     await waitFor(() => doc.querySelector('.toast-notification:not([hidden])'));
     const toast = doc.querySelector('.toast-notification');
+    await waitFor(() => !increase.disabled);
     for (let count = 0; count < 30; count += 1) increase.click();
-    equal(result.store.getState().cart[0].quantity, 32);
+    await waitFor(() => !increase.disabled);
+    equal(result.store.getState().cart[0].quantity, 3);
     equal(doc.querySelectorAll('.toast-notification').length, 1);
     assert(doc.querySelector('.toast-notification') === toast);
-    equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 32.');
-    equal(header.querySelector('.nav-cart-count').textContent, '32');
+    equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 3.');
+    equal(header.querySelector('.nav-cart-count').textContent, '3');
     assert(
-      cart.querySelector('.shopping-cart-line-total').textContent.includes('320'),
+      cart.querySelector('.shopping-cart-line-total').textContent.includes('30'),
       'Cart line total did not update immediately',
     );
     assert(
-      summary.querySelector('.order-summary-subtotal').textContent.includes('320'),
+      summary.querySelector('.order-summary-subtotal').textContent.includes('30'),
       'Order Summary subtotal did not update immediately',
     );
     assert(summary.querySelector('.order-summary-total').textContent !== originalTotal);
     cart.querySelector('.shopping-cart-decrease').click();
-    equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 31.');
+    await waitFor(() => !increase.disabled);
+    equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 2.');
     const quantity = cart.querySelector('.shopping-cart-quantity');
     quantity.value = '5';
     quantity.dispatchEvent(new result.frame.contentWindow.Event('change', { bubbles: true }));
+    await waitFor(() => !increase.disabled);
     equal(result.store.getState().cart[0].quantity, 5);
     equal(toast.querySelector('p').textContent, 'Alpha Laptop quantity updated to 5.');
     equal(header.querySelector('.nav-cart-count').textContent, '5');
@@ -1610,9 +1711,9 @@ tests.push(
     const staleRestore = cart.querySelector('.shopping-cart-restore');
     result.store.removeSavedItem(alpha);
     staleRestore.click();
-    assert(cart.querySelector('.shopping-cart-action-error').textContent);
+    await waitFor(() => cart.querySelector('.shopping-cart-action-error').textContent);
     assert(!cart.querySelector('.shopping-cart-action-error').hidden);
-    assert(!doc.querySelector('.toast-notification'));
+    equal(doc.querySelector('.toast-notification').dataset.type, 'error');
     equal(result.store.getState().savedForLater.length, 0);
     result.currencyControl.failure = 'setItem';
     result.store.addToCart(alpha, 1);

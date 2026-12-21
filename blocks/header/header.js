@@ -4,8 +4,17 @@ import { decorateIcons, getMetadata } from '../../scripts/aem.js';
 import { loadFragment } from '../fragment/fragment.js';
 import readProductSource from '../../scripts/config/product-source.js';
 import {
-  getState, subscribe, initialize, getProductSourceSelection, resolveProductSourceSelection,
+  getState, initialize, getProductSourceSelection, resolveProductSourceSelection,
 } from '../../scripts/state/app-state.js';
+import { isProductSource } from '../../scripts/config/product-sources.js';
+import subscribeCommerceView from '../../scripts/controllers/commerce-subscriptions.js';
+import { selectCommerceReadiness } from '../../scripts/selectors/commerce-selectors.js';
+import { authState } from '../../scripts/state/auth-state.js';
+import getAuthController from '../../scripts/controllers/auth-controller.js';
+import { applicationEvents, APPLICATION_EVENTS } from '../../scripts/events/application-events.js';
+import { accountNavigation as accountConfig } from '../../scripts/config/access-policy.js';
+import { authRoutes } from '../../scripts/config/auth-forms.js';
+import { buildAuthModeUrl, validateAuthDestination } from '../../scripts/utils/auth-navigation.js';
 
 const CART_BADGE_DISPLAY_LIMIT = 99n;
 const instances = new WeakMap();
@@ -107,6 +116,77 @@ async function buildHeader(block) {
   announcement.setAttribute('role', 'status');
   announcement.setAttribute('aria-atomic', 'true');
   tools.append(announcement);
+  const authoredSignIn = [...tools.querySelectorAll('a[href]')].find((link) => {
+    const url = new URL(link.href, doc.location.href);
+    return url.origin === doc.location.origin && url.pathname === authRoutes.login;
+  });
+  const account = doc.createElement('div');
+  account.className = 'nav-account';
+  const signIn = authoredSignIn || doc.createElement('a');
+  if (authoredSignIn) authoredSignIn.replaceWith(account);
+  else tools.append(account);
+  signIn.classList.add('ds-button', 'ds-button-primary', 'nav-action');
+  signIn.textContent = accountConfig.signIn;
+  signIn.href = buildAuthModeUrl(
+    'login',
+    validateAuthDestination(`${doc.location.pathname}${doc.location.search}`, doc.location.href) ?? '/',
+    doc.location.href,
+  );
+  const accountDrop = doc.createElement('div');
+  accountDrop.className = 'nav-drop';
+  const accountToggle = doc.createElement('button');
+  accountToggle.type = 'button';
+  accountToggle.className = 'nav-action ds-button ds-button-primary';
+  accountToggle.setAttribute('aria-expanded', 'false');
+  const accountLabel = doc.createElement('span');
+  const profileIcon = doc.createElement('span');
+  profileIcon.className = 'icon icon-user';
+  profileIcon.setAttribute('aria-hidden', 'true');
+  profileIcon.hidden = true;
+  accountToggle.append(profileIcon, accountLabel);
+  decorateIcons(accountToggle);
+  function updateAccountToggle(label, authenticated = false) {
+    accountLabel.textContent = label;
+    accountLabel.classList.toggle('ds-visually-hidden', authenticated);
+    profileIcon.hidden = !authenticated;
+    accountToggle.setAttribute('aria-label', label);
+    accountToggle.classList.toggle('nav-account-profile', authenticated);
+    accountToggle.classList.toggle('ds-button-icon', authenticated);
+    accountToggle.classList.toggle('ds-button-quiet', authenticated);
+    accountToggle.classList.toggle('ds-button-primary', !authenticated);
+  }
+  const accountList = doc.createElement('ul');
+  accountList.className = 'nav-account-destinations';
+  accountList.id = `${nav.id}-account`;
+  accountToggle.setAttribute('aria-controls', accountList.id);
+  const customerName = doc.createElement('li');
+  customerName.className = 'nav-account-name';
+  accountList.append(customerName);
+  const destinations = accountConfig.destinations.filter((item) => item.enabled).map((item) => {
+    const row = doc.createElement('li');
+    const link = doc.createElement('a');
+    link.textContent = item.label;
+    link.href = item.path;
+    row.append(link);
+    accountList.append(row);
+    return row;
+  });
+  function accountAction(label) {
+    const row = doc.createElement('li');
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    row.append(button);
+    accountList.append(row);
+    return { row, button };
+  }
+  const signOut = accountAction(accountConfig.signOut);
+  const retryAuth = accountAction(accountConfig.retry);
+  accountDrop.append(accountToggle, accountList);
+  const authAnnouncement = doc.createElement('span');
+  authAnnouncement.className = 'ds-visually-hidden';
+  authAnnouncement.setAttribute('role', 'status');
+  account.append(signIn, accountDrop, authAnnouncement);
   const hamburger = doc.createElement('div');
   hamburger.className = 'nav-hamburger';
   const toggle = doc.createElement('button');
@@ -133,11 +213,56 @@ async function buildHeader(block) {
   let disposeCommerce;
   let savedOverflow;
   let lastQuantity;
+  let lastCartInputs;
+  let lastAuthInputs;
 
   function closeDropdowns() {
-    sections.querySelectorAll('.nav-drop > button').forEach((button) => {
+    nav.querySelectorAll('.nav-drop > button').forEach((button) => {
       button.setAttribute('aria-expanded', 'false');
     });
+  }
+
+  function renderAuthentication() {
+    if (!connected || !block.isConnected) return;
+    const snapshot = authState.getSnapshot();
+    const { status, customer, operation } = snapshot;
+    const inputs = [status, snapshot.reason, customer?.fullName,
+      operation.kind, operation.phase, operation.failure];
+    if (lastAuthInputs?.every((value, index) => value === inputs[index])) return;
+    lastAuthInputs = inputs;
+    const focused = account.contains(doc.activeElement);
+    const authenticated = status === 'authenticated';
+    const pending = operation.phase === 'pending';
+    account.dataset.authStatus = status;
+    signIn.hidden = status !== 'anonymous';
+    accountDrop.hidden = status === 'anonymous';
+    let accountName = accountConfig.checking;
+    if (authenticated) accountName = accountConfig.account;
+    else if (status === 'unavailable') accountName = accountConfig.unavailable;
+    updateAccountToggle(accountName, authenticated);
+    accountToggle.disabled = status === 'unknown'
+      && (pending || ['initial', 'logout'].includes(snapshot.reason));
+    customerName.textContent = authenticated ? customer.fullName : '';
+    customerName.hidden = !authenticated;
+    destinations.forEach((row) => { row.hidden = !authenticated; });
+    signOut.row.hidden = !authenticated;
+    signOut.button.disabled = pending;
+    retryAuth.row.hidden = !['unknown', 'unavailable'].includes(status) || pending;
+    retryAuth.button.disabled = pending;
+    if (!authenticated) accountToggle.setAttribute('aria-expanded', 'false');
+    authAnnouncement.textContent = '';
+    if (operation.kind === 'logout') {
+      if (pending) authAnnouncement.textContent = 'Signing out...';
+      else if (operation.phase === 'failed') {
+        authAnnouncement.textContent = 'Sign out could not be confirmed. Check your session.';
+      } else if (status === 'anonymous' && operation.phase === 'succeeded') {
+        authAnnouncement.textContent = 'Signed out.';
+      }
+    }
+    if (focused && status === 'anonymous') {
+      if (desktop.matches || nav.getAttribute('aria-expanded') === 'true') signIn.focus();
+      else toggle.focus();
+    }
   }
 
   function setMenu(open) {
@@ -159,9 +284,14 @@ async function buildHeader(block) {
   function renderCart(snapshot, available = true) {
     if (!connected || !block.isConnected || !block.contains(wrapper)) return;
     const source = getProductSourceSelection();
+    const inputs = [snapshot?.status, snapshot?.cart, snapshot?.commerce, available, source];
+    if (lastCartInputs?.every((value, index) => value === inputs[index])) return;
+    lastCartInputs = inputs;
     if (available && source) cart.href = buildCartUrl(source.source);
     else cart.removeAttribute('href');
-    const ready = available && snapshot?.status === 'ready';
+    const commerce = snapshot ? selectCommerceReadiness(snapshot) : null;
+    const ready = available && snapshot?.status === 'ready'
+      && commerce?.ready && commerce.mode !== 'blocked';
     let status = 'unavailable';
     if (available && snapshot?.status === 'loading') status = 'loading';
     if (ready) status = 'ready';
@@ -188,10 +318,19 @@ async function buildHeader(block) {
     try {
       if (doc.location.pathname === '/product') {
         const context = getProductDetailContext(doc);
-        unsubscribe = context.subscribe((snapshot) => {
+        let previousContext;
+        const offContext = context.subscribe((snapshot) => {
+          const inputs = [snapshot.appState.status, snapshot.route.status, snapshot.status];
+          if (previousContext?.every((value, index) => value === inputs[index])) return;
+          previousContext = inputs;
           renderCart(snapshot.appState, snapshot.route.status === 'selected'
             && snapshot.status !== 'loading-error');
         });
+        const offCart = subscribeCommerceView((snapshot) => {
+          const detail = context.getSnapshot();
+          renderCart(snapshot, detail.route.status === 'selected' && detail.status !== 'loading-error');
+        }, ['status', 'cart', 'commerce']);
+        unsubscribe = () => { offCart(); offContext(); };
         return;
       }
       const metadata = readProductSource(doc);
@@ -203,12 +342,12 @@ async function buildHeader(block) {
       }
       if (!selection) {
         if (!cartSource && metadata.count === 0) {
-          unsubscribe = subscribe((snapshot) => {
+          unsubscribe = subscribeCommerceView((snapshot) => {
             renderCart(snapshot, Boolean(getProductSourceSelection()));
-          });
+          }, ['status', 'cart', 'commerce']);
           return;
         }
-        if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) {
+        if (metadata.count !== 1 || !isProductSource(metadata.value)) {
           renderCart(null, false);
           return;
         }
@@ -222,7 +361,7 @@ async function buildHeader(block) {
         renderCart(null, false);
         return;
       }
-      unsubscribe = subscribe(renderCart);
+      unsubscribe = subscribeCommerceView(renderCart, ['status', 'cart', 'commerce']);
       if (getState().status === 'idle' && selection.explicit) initialize().catch(() => {});
     } catch {
       renderCart(null, false);
@@ -235,6 +374,8 @@ async function buildHeader(block) {
     unsubscribe?.();
     disposeCommerce?.();
     unsubscribe = null;
+    lastCartInputs = undefined;
+    lastAuthInputs = undefined;
     controller.abort();
     observer.disconnect();
     setMenu(false);
@@ -260,7 +401,7 @@ async function buildHeader(block) {
     }, { signal });
     nav.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      const expanded = sections.querySelector('.nav-drop > button[aria-expanded="true"]');
+      const expanded = nav.querySelector('.nav-drop > button[aria-expanded="true"]');
       if (desktop.matches && expanded) {
         closeDropdowns();
         expanded.focus();
@@ -273,11 +414,33 @@ async function buildHeader(block) {
       if (!nav.contains(event.relatedTarget)) setMenu(false);
     }, { signal });
     desktop.addEventListener('change', () => setMenu(false), { signal });
+    win.addEventListener('pagehide', () => {
+      closeDropdowns();
+      customerName.textContent = '';
+      updateAccountToggle(accountConfig.checking);
+      lastAuthInputs = undefined;
+    }, { signal });
+    win.addEventListener('pageshow', (event) => {
+      if (event.persisted) renderAuthentication();
+    }, { signal });
+    signOut.button.addEventListener('click', () => {
+      getAuthController().logout().catch(() => {
+        if (connected) authAnnouncement.textContent = 'Sign out could not be confirmed. Check your session.';
+      });
+    }, { signal });
+    retryAuth.button.addEventListener('click', () => {
+      getAuthController().restoreSession().catch(() => {
+        if (connected) authAnnouncement.textContent = 'Authentication is unavailable. Try again later.';
+      });
+    }, { signal });
+    [APPLICATION_EVENTS.AUTH_STATE_CHANGED, APPLICATION_EVENTS.AUTH_OPERATION_CHANGED]
+      .forEach((name) => applicationEvents.subscribe(name, renderAuthentication, { signal }));
     observer = new win.MutationObserver(() => {
       if (!block.isConnected || !block.contains(wrapper)) disconnect();
     });
     observer.observe(doc.body, { childList: true, subtree: true });
     setMenu(false);
+    renderAuthentication();
     disposeCommerce = registerCommerceLifecycle(doc);
     connectCart();
   }

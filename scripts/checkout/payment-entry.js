@@ -52,7 +52,7 @@ export function readCheckoutDefinition(document, url, source) {
   return Object.freeze(definitions);
 }
 
-/** @param {import('../models/order').PaymentEntryState} state @param {number} [now] */
+/** @param {import('../models/checkout').PaymentEntryState} state @param {number} [now] */
 export function paymentDraftReady(state, now = Date.now(), billingRequired = false) {
   const app = state.getState();
   const draft = app.checkoutDraft;
@@ -79,7 +79,7 @@ export function paymentDraftReady(state, now = Date.now(), billingRequired = fal
   });
 }
 
-/** @param {import('../models/order').PaymentEntryOptions} settings */
+/** @param {import('../models/checkout').PaymentEntryOptions} settings */
 export default function createPaymentEntry({
   state, document, source,
   fetchImpl = (...args) => fetch(...args), loadFields,

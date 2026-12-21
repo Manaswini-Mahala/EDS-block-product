@@ -6,8 +6,8 @@ const labels = {
   contact: 'Contact Information', address: 'Delivery Address', shipping: 'Shipping Method', summary: 'Order Summary',
 };
 
-/** @param {import('../models/order').CheckoutDetailsInput} input
- * @returns {import('../models/order').CheckoutDetailsResult} */
+/** @param {import('../models/checkout').CheckoutDetailsInput} input
+ * @returns {import('../models/checkout').CheckoutDetailsResult} */
 export function validateCheckoutDetails(input) {
   let billingErrors = {};
   if (input.billingRequired) {
@@ -47,11 +47,11 @@ export function validateCheckoutDetails(input) {
     valid: checkoutValid && !Object.keys(errors.billing).length,
   });
 }
-/** @typedef {import('../models/order').CheckoutRole} CheckoutRole */
-/** @typedef {import('../models/order').CheckoutSectionResult} SectionResult */
+/** @typedef {import('../models/checkout').CheckoutRole} CheckoutRole */
+/** @typedef {import('../models/checkout').CheckoutSectionResult} SectionResult */
 
-/** @param {import('../models/order').CheckoutValidationInput} input
- * @returns {import('../models/order').CheckoutValidationResult} */
+/** @param {import('../models/checkout').CheckoutValidationInput} input
+ * @returns {import('../models/checkout').CheckoutValidationResult} */
 export default function validateCheckout(input) {
   const reasons = [];
   const details = validateCheckoutDetails(input);

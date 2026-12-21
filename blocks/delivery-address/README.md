@@ -1,5 +1,18 @@
 # Delivery Address (Block 12.2)
 
+## Gate 9D saved addresses
+
+On Checkout delivery mode only, the block adds a saved-address selector, Enter
+Manually action and independent saved-address retry. Existing authoring rows and the
+six-field sheet are unchanged. Billing mode does not load or select saved addresses.
+
+Automatic default population occurs at most once per activation and never overwrites
+an existing delivery draft or manual intent, even when fields have been cleared.
+Explicit selection confirms replacement of current fields. Geography is resolved
+before an atomic delivery commit; account loading failure leaves authenticated manual
+entry available. Selection/editing does not write the address book or update profile,
+contact, billing or historical orders. Saved address metadata is not persisted.
+
 ## Block 13.4 Configuration
 
 The existing block now supports an optional unique `Address type` row: `delivery`

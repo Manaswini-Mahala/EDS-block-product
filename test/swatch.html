@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Isolated Swatch Tests</title>
+    <link rel="stylesheet" href="../components/swatch/swatch.css">
+    <script type="module" src="./swatch.browser.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Isolated Swatch Tests</h1>
+      <ol id="test-results"></ol>
+      <div id="fixture"></div>
+      <h2>Native keyboard verification</h2>
+      <p>Focus 8 GB. ArrowRight skips the disabled option and selects unavailable 16 GB.
+        ArrowLeft returns to 8 GB. Tab moves to the independent Color group.</p>
+      <div id="keyboard-fixture"></div>
+      <p id="keyboard-result" role="status">No keyboard selections yet.</p>
+    </main>
+  </body>
+</html>

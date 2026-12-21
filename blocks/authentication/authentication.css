@@ -1,0 +1,37 @@
+@import url("../../components/authentication-view/authentication-view.css");
+
+main > .section.authentication-container {
+  margin: 0;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 12% 95%, #ffac58, transparent 24%),
+    radial-gradient(ellipse at 18% 20%, #fff5fd, transparent 48%),
+    linear-gradient(135deg, #ecc0ff, #eab3ff 45%, #d790f0);
+}
+
+main > .section > .authentication-wrapper {
+  max-width: none;
+  padding: 0;
+}
+
+.authentication {
+  position: relative;
+  isolation: isolate;
+}
+
+.authentication::before,
+.authentication::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 100%;
+  height: 45%;
+  border-radius: 50%;
+  background: #f9deff;
+  opacity: 0.45;
+  transform: rotate(-20deg);
+  pointer-events: none;
+}
+
+.authentication::before { right: -45%; top: -10%; }
+.authentication::after { left: -30%; bottom: -30%; transform: rotate(20deg); }
+.authentication-status { padding: 32px; color: var(--ds-color-error); }

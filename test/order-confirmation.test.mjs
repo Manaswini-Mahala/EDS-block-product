@@ -7,6 +7,7 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import checkoutConfig, { shippingMethods } from '../scripts/config/checkout.js';
 import { countries } from '../scripts/config/countries.js';
 import { states, cities } from '../scripts/config/address-geography.js';
+import { fulfillment } from './customer-payment-fixtures.mjs';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -17,6 +18,7 @@ const amount = { currency: 'USD', fractionDigits: 2, minorUnits: 200 };
 const zero = { ...amount, minorUnits: 0 };
 const totals = { subtotal: amount, discount: zero, shipping: zero, tax: zero, total: amount };
 const historicalOrder = {
+  version: 1, fulfillment, paymentStatus: 'due_on_delivery',
   orderId: '11111111-1111-4111-8111-111111111111',
   orderReference: 'ORD-HISTORICAL',
   source: 'local',
@@ -48,6 +50,8 @@ async function fixture({
   const reconciliations = [];
   let products = [];
   let refreshes = 0;
+  let authorized = true;
+  const accessListeners = new Set();
   const win = {
     navigator: { clipboard: { writeText: clipboard } },
     MutationObserver: class {
@@ -62,6 +66,16 @@ async function fixture({
   };
   Object.defineProperty(document, 'defaultView', { value: win });
   const dependencies = {
+    '../../scripts/controllers/protected-navigation.js': {
+      default: () => ({
+        canAccess: () => authorized,
+        subscribe(listener) { accessListeners.add(listener); listener(); return () => accessListeners.delete(listener); },
+      }),
+    },
+    '../../scripts/events/application-events.js': {
+      APPLICATION_EVENTS: { AUTH_STATE_CHANGED: 'auth.state.changed' },
+      applicationEvents: { subscribe: () => () => {} },
+    },
     '../../scripts/state/app-state.js': {
       getState: () => ({ products }),
       refreshProducts: async () => {
@@ -116,6 +130,7 @@ async function fixture({
     Event,
     reconciliations,
     refreshes: () => refreshes,
+    setAuthorized(value) { authorized = value; [...accessListeners].forEach((listener) => listener()); },
     detach: () => {
       block.remove();
       observers.filter((observer) => !observer.disconnected).forEach((observer) => observer.callback());
@@ -142,11 +157,11 @@ test('Confirmation renders a valid historical order while local cart cleanup rem
   assert.match(setup.block.querySelector('.order-confirmation-cart-warning').textContent, /order is confirmed/);
 });
 
-test('Confirmation cannot render a retired catalogue refresh into a detached view', async () => {
+test('Confirmation never requests current catalogue data and cannot update a detached view', async () => {
   const pending = Promise.withResolvers();
   const setup = await fixture({ refresh: () => pending.promise });
   await tick();
-  assert.equal(setup.refreshes(), 1);
+  assert.equal(setup.refreshes(), 0);
   setup.detach();
   const before = setup.block.innerHTML;
   pending.resolve();

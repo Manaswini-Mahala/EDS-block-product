@@ -2,10 +2,10 @@ import {
   applyFilters, clearFilters, getState, initialize, subscribe,
 } from '../../scripts/state/app-state.js';
 import { registerDiscovery } from '../../scripts/controllers/product-discovery-context.js';
+import subscribeDiscoveryView from '../../scripts/controllers/discovery-subscriptions.js';
+import createFilterSummary from '../../components/filter-summary/filter-summary.js';
+import { applicationEvents, APPLICATION_EVENTS } from '../../scripts/events/application-events.js';
 import productDiscoveryConfig, { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
-import {
-  DISCOVERY_FILTER_REQUEST_EVENT, DISCOVERY_FILTER_STATUS_EVENT,
-} from '../../scripts/constants/product-constants.js';
 import createDiscoveryDialog from '../../scripts/utils/product-discovery-dialog.js';
 import { selectAvailability } from '../../scripts/selectors/product-selectors.js';
 
@@ -62,16 +62,15 @@ export default function decorate(block) {
   search.type = 'search';
   search.placeholder = config['search placeholder'] || 'Search products';
   searchLabel.append(search);
-  const active = node('div', 'advanced-search-filter-active');
-  active.setAttribute('role', 'group');
-  active.setAttribute('aria-label', 'Active filters');
-  const activeStatus = node('p', 'advanced-search-filter-sr-only');
-  activeStatus.setAttribute('role', 'status');
-  const clear = node('button', 'advanced-search-filter-clear', 'Clear all filters');
-  clear.type = 'button';
-  const applied = node('section', 'advanced-search-filter-applied');
-  applied.setAttribute('aria-label', 'Applied filters');
-  applied.append(active, activeStatus, clear);
+  let clearAll;
+  const summary = createFilterSummary({ document: block.ownerDocument, onClear: () => clearAll() });
+  const {
+    element: applied, active, status: activeStatus, clear,
+  } = summary;
+  applied.classList.add('advanced-search-filter-applied');
+  active.classList.add('advanced-search-filter-active');
+  activeStatus.classList.add('advanced-search-filter-sr-only');
+  clear.classList.add('advanced-search-filter-clear');
   const panel = node('details', 'advanced-search-filter-panel');
   panel.open = true;
   panel.append(node('summary', '', 'Filter options'));
@@ -241,8 +240,8 @@ export default function decorate(block) {
   let searchTimer = null;
   let appliedSearch = getState().searchQuery;
   let writingPrice = false;
-  const chips = new Map();
-  let chipKeys = [];
+  let activeCount = 0;
+  let scopeId;
   const desktop = window.matchMedia(discoveryDesktopMedia);
   let pairedListing = null;
   let mobileDialog;
@@ -442,19 +441,24 @@ export default function decorate(block) {
     }
   }
 
-  function reportPresentation(count = chipKeys.length) {
-    block.dispatchEvent(new CustomEvent(DISCOVERY_FILTER_STATUS_EVENT, {
-      detail: {
-        count, available: !controls.disabled, dialogId: dialog.id,
-      },
-    }));
+  function reportPresentation(count = activeCount) {
+    if (scopeId) {
+      applicationEvents.publish(APPLICATION_EVENTS.FILTER_STATUS_CHANGED, {
+        scopeId,
+        count,
+        available: getState().status === 'ready' && !warning,
+        dialogId: dialog.id,
+      });
+    }
   }
 
-  block.addEventListener(DISCOVERY_FILTER_REQUEST_EVENT, (event) => {
-    if (!pairedListing || event.detail?.listing !== pairedListing) return;
-    if (event.detail.action === 'open') openPanel(event.detail.trigger);
-    else reportPresentation();
-  });
+  function requestFilter(event) {
+    if (!pairedListing || event.scopeId !== scopeId) return;
+    const trigger = block.ownerDocument.getElementById(event.triggerId);
+    if (event.action === 'open') {
+      if (trigger && pairedListing.contains(trigger)) openPanel(trigger);
+    } else reportPresentation();
+  }
   opener.addEventListener('click', () => openPanel(opener));
   close.addEventListener('click', closePanel);
   apply.addEventListener('click', () => {
@@ -576,40 +580,13 @@ export default function decorate(block) {
         items.push([key, label, () => removeFilter({ [key]: null })]);
       });
     }
-    const focused = document.activeElement;
-    const focusedIndex = [...active.children].indexOf(focused);
-    items.forEach(([key, text, remove]) => {
-      if (!chips.has(key)) {
-        const button = node('button');
-        button.type = 'button';
-        button.dataset.filterKey = key;
-        button.addEventListener('click', remove);
-        const icon = node('span', 'advanced-search-filter-remove', 'x');
-        icon.setAttribute('aria-hidden', 'true');
-        button.append(node('span'), icon);
-        chips.set(key, button);
-      }
-      const button = chips.get(key);
-      button.firstElementChild.textContent = text;
-      button.setAttribute('aria-label', `Remove ${text}`);
-      button.title = `Remove ${text}`;
-      button.disabled = Boolean(warning);
-      button.tabIndex = desktop.matches ? 0 : -1;
+    summary.update({
+      items: items.map(([key, label, onRemove]) => ({ key, label, onRemove })),
+      disabled: Boolean(warning),
+      clearDisabled: snapshot.status !== 'ready' || Boolean(warning),
+      tabIndex: desktop.matches ? 0 : -1,
     });
-    const keys = items.map(([key]) => key);
-    if (keys.length !== chipKeys.length || keys.some((key, index) => key !== chipKeys[index])) {
-      active.replaceChildren(...keys.map((key) => chips.get(key)));
-      if (focusedIndex >= 0) {
-        const next = keys.includes(focused.dataset.filterKey) ? focused
-          : active.children[Math.min(focusedIndex, keys.length - 1)] || clear;
-        next.focus({ preventScroll: true });
-      }
-      chipKeys = keys;
-    }
-    [...chips.keys()].forEach((key) => { if (!keys.includes(key)) chips.delete(key); });
-    active.hidden = !items.length;
-    const message = `${items.length} active filters.`;
-    if (activeStatus.textContent !== message) activeStatus.textContent = message;
+    activeCount = items.length;
     reportPresentation(items.length);
   }
 
@@ -634,7 +611,6 @@ export default function decorate(block) {
     if (!ready) cancelSearch();
     search.disabled = !ready;
     controls.disabled = !ready;
-    clear.disabled = !ready;
     [opener, footerClear, apply].forEach((button) => { button.disabled = !ready; });
     if (!ready) {
       closePanel();
@@ -642,7 +618,6 @@ export default function decorate(block) {
     }
     if (!writingSearch && searchTimer === null) search.value = snapshot.searchQuery;
     updateOptions(snapshot);
-    renderActive(snapshot);
     Object.entries(choiceGroups).forEach(([key, group]) => {
       const { field } = group;
       const inputs = [...groups[key].inputs, ...(optionsGroup === groups[key] ? dialogInputs : [])];
@@ -703,17 +678,26 @@ export default function decorate(block) {
       writingPrice = false;
     }
   }));
-  function clearAll() {
+  clearAll = () => {
     cancelSearch();
     resetPriceDraft();
+    const previous = getState();
     clearFilters();
-    render(getState());
-  }
-  [clear, footerClear].forEach((button) => button.addEventListener('click', clearAll));
+    if (getState() === previous) render(previous);
+  };
+  footerClear.addEventListener('click', clearAll);
   let unsubscribe;
+  let unsubscribeSummary;
+  let unsubscribeRequest;
   let disposeContext;
   function connect() {
     if (unsubscribe) return;
+    summary.connect();
+    unsubscribeRequest = applicationEvents.subscribe(
+      APPLICATION_EVENTS.FILTER_REQUESTED,
+      requestFilter,
+    );
+    unsubscribeSummary = subscribeDiscoveryView(renderActive, ['status']);
     mobileDialog = createDiscoveryDialog(dialog, {
       onClose: () => panel.insertBefore(controls, applied.parentElement === panel ? applied : null),
       fallbackFocus: () => search,
@@ -723,6 +707,7 @@ export default function decorate(block) {
       group: config['discovery group'],
       sidebar: config.layout?.toLowerCase() === 'sidebar',
       onContext: (context) => {
+        scopeId = context.scopeId;
         if (pairedListing && pairedListing !== context.listing) {
           closePanel();
           closeOptions();
@@ -732,15 +717,23 @@ export default function decorate(block) {
         if (pricing !== context.pricing) {
           unsubscribePricing?.();
           pricing = context.pricing;
-          unsubscribePricing = pricing.subscribe(() => render(getState()));
+          unsubscribePricing = pricing.subscribe(() => {
+            render(getState());
+            renderActive(getState());
+          });
         }
         responsivePanel();
         render(getState());
+        renderActive(getState());
       },
       onDisconnect: () => {
         mobileDialog.dispose();
         closeOptions(false);
         cancelSearch();
+        summary.disconnect();
+        unsubscribeSummary?.();
+        unsubscribeRequest?.();
+        scopeId = null;
         unsubscribe?.();
         unsubscribe = null;
         unsubscribePricing?.();

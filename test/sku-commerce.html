@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="custom-meta-key" content="product-source">
+    <meta name="custom-meta-value" content="local">
+    <title>SKU Commerce Tests</title>
+    <link rel="stylesheet" href="../styles/tokens.css">
+    <link rel="stylesheet" href="../styles/styles.css">
+    <link rel="stylesheet" href="../styles/components.css">
+    <link rel="stylesheet" href="../blocks/product-information/product-information.css">
+    <link rel="stylesheet" href="../blocks/product-actions/product-actions.css">
+    <link rel="stylesheet" href="../blocks/shopping-cart/shopping-cart.css">
+    <link rel="stylesheet" href="../blocks/order-summary/order-summary.css">
+    <script type="importmap">
+      {"imports":{"../scripts/config/checkout.js":"./sku-commerce-config.js"}}
+    </script>
+    <script type="module" src="./sku-commerce.browser.js"></script>
+  </head>
+  <body class="appear">
+    <main>
+      <h1>Isolated synthetic SKU commerce</h1>
+      <ol id="test-results"></ol>
+      <div class="section">
+        <div class="product-information"></div>
+        <div class="product-actions"></div>
+        <div class="shopping-cart"></div>
+        <div class="order-summary"></div>
+      </div>
+    </main>
+  </body>
+</html>

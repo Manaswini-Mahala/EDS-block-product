@@ -1,6 +1,7 @@
 import {
   getDiscoveryPricing, getProductDetailContext,
 } from '../../scripts/controllers/product-discovery-context.js';
+import createSwatchGroup from '../../components/swatch/swatch.js';
 import {
   hasProductDemonstration, productDemonstrationDisclosure, productDetailMessage,
   productSpecificationLabel, watchProductDetail,
@@ -150,8 +151,10 @@ export default function decorate(block) {
   const original = element('p');
   original.append(originalLabel, originalPrice);
   comparison.append(original, savings);
-  const variantSelector = element('fieldset', 'product-information-variants');
-  const variantCards = element('div', 'product-information-variant-cards');
+  const variantSelector = element('div', 'product-information-variants');
+  const variantHelp = element('p', 'product-information-variant-help');
+  variantHelp.id = `product-information-variant-help-${sequence}`;
+  variantHelp.hidden = true;
   const description = element('p', 'product-information-description');
   const summaries = element('dl', 'product-information-summaries');
   summaries.setAttribute('aria-label', 'Product specification highlights');
@@ -165,6 +168,7 @@ export default function decorate(block) {
     priceRow,
     comparison,
     priceNotice,
+    variantHelp,
     variantSelector,
     summaries,
     features,
@@ -175,44 +179,66 @@ export default function decorate(block) {
   block.replaceChildren(authored, status, retry, content);
   let currentProduct;
   let currentSource;
-  let currentVariantGroup;
-  let variantInputs = new Map();
-  let selectedVariantLabel;
+  const variantViews = new Map();
 
-  function renderVariantOptions(product, snapshot) {
-    const group = product.variantGroups?.[0] ?? null;
-    variantSelector.hidden = !group;
-    if (!group) {
-      currentVariantGroup = null;
-      variantInputs = new Map();
-      return;
-    }
-    if (group !== currentVariantGroup) {
-      currentVariantGroup = group;
-      variantInputs = new Map();
-      const legend = element('legend', 'product-information-variant-label');
-      selectedVariantLabel = element('span', 'product-information-variant-selected');
-      legend.append(doc.createTextNode(`${group.label}: `), selectedVariantLabel);
-      variantCards.replaceChildren(...group.options.map((option) => {
-        const card = element('label', 'product-information-variant-card');
-        const radio = element('input', 'product-information-variant-radio');
-        radio.type = 'radio';
-        radio.name = `product-information-variant-${sequence}-${group.id}`;
-        radio.value = option.id;
-        radio.addEventListener('change', () => {
-          if (radio.checked) detailContext.selectVariant(group.id, option.id);
+  function clearVariantViews() {
+    variantViews.forEach(({ view }) => view.disconnect());
+    variantViews.clear();
+    variantSelector.replaceChildren();
+  }
+
+  function renderVariantOptions(snapshot) {
+    const groups = snapshot.variantGroups;
+    const modern = snapshot.catalogueProduct.variants?.legacy === false;
+    if (variantSelector.hidden !== !groups.length) variantSelector.hidden = !groups.length;
+    if (variantHelp.hidden !== !modern) variantHelp.hidden = !modern;
+    const helpText = modern
+      ? 'Choose any option to change configuration. Conflicting choices are cleared; unavailable options remain selectable.'
+      : '';
+    if (variantHelp.textContent !== helpText) variantHelp.textContent = helpText;
+    variantViews.forEach(({ view }, id) => {
+      if (!groups.some((group) => group.id === id)) {
+        view.disconnect();
+        view.element.remove();
+        variantViews.delete(id);
+      }
+    });
+    groups.forEach((group, index) => {
+      let entry = variantViews.get(group.id);
+      if (entry?.group !== group) {
+        const signature = JSON.stringify({
+          id: group.id,
+          label: group.label,
+          options: group.options.map(({ id, label, presentation }) => (
+            { id, label, presentation }
+          )),
         });
-        const label = element('span', 'product-information-variant-option', option.label);
-        card.append(radio, label);
-        variantInputs.set(option.id, radio);
-        return card;
-      }));
-      variantSelector.replaceChildren(legend, variantCards);
-      variantSelector.setAttribute('aria-describedby', demonstration.id);
-    }
-    const selected = snapshot.variantSelections[group.id] ?? group.defaultVariantId;
-    variantInputs.forEach((radio, id) => { radio.checked = id === selected; });
-    selectedVariantLabel.textContent = group.options.find((option) => option.id === selected)?.label || '';
+        if (entry?.signature !== signature) {
+          entry?.view.disconnect();
+          entry?.view.element.remove();
+          entry = {
+            signature,
+            view: createSwatchGroup(group, {
+              document: doc,
+              describedBy: `${demonstration.id} ${variantHelp.id}`,
+              onSelect: (groupId, optionId) => detailContext.selectVariant(groupId, optionId),
+            }),
+          };
+          variantViews.set(group.id, entry);
+        }
+        entry.group = group;
+      }
+      if (variantSelector.children[index] !== entry.view.element) {
+        variantSelector.insertBefore(entry.view.element, variantSelector.children[index] ?? null);
+      }
+      entry.view.update({
+        selectedOptionId: snapshot.variantSelections[group.id] ?? null,
+        optionStates: modern ? Object.fromEntries((snapshot.variantOptions[group.id] ?? [])
+          .map((option) => [
+            option.id, { unavailable: !option.compatible || !option.available },
+          ])) : {},
+      });
+    });
   }
 
   function render(snapshot) {
@@ -220,12 +246,25 @@ export default function decorate(block) {
     block.setAttribute('aria-busy', String(snapshot.status === 'loading'));
     status.textContent = productDetailMessage(snapshot);
     retry.hidden = snapshot.status !== 'loading-error';
-    const contentHidden = snapshot.status !== 'ready';
+    const contentHidden = snapshot.status !== 'ready' && snapshot.status !== 'configuration-required';
     if (content.hidden !== contentHidden) content.hidden = contentHidden;
-    if (snapshot.status !== 'ready') return;
-    const { product } = snapshot;
+    if (contentHidden) {
+      currentProduct = null;
+      clearVariantViews();
+      return;
+    }
     currentSource = snapshot.route.source;
-    renderVariantOptions(product, snapshot);
+    renderVariantOptions(snapshot);
+    if (snapshot.status === 'configuration-required') {
+      currentProduct = null;
+      title.textContent = snapshot.catalogueProduct.name;
+      [badge, subtitle, ratingRow, comparison, priceNotice, summaries, features, metadata,
+        description, demonstration, discount].forEach((node) => { node.hidden = true; });
+      price.textContent = PRODUCT_PRICE_UNAVAILABLE_TEXT;
+      return;
+    }
+    if (ratingRow.hidden) ratingRow.hidden = false;
+    const { product } = snapshot;
     if (product !== currentProduct) {
       currentProduct = product;
       const isDemonstration = hasProductDemonstration(product);
@@ -303,7 +342,7 @@ export default function decorate(block) {
       ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
     if (price.textContent !== priceText) price.textContent = priceText;
     const { quote } = snapshot.pricing;
-    const priceComparison = typeof product.originalPrice === 'number'
+    const priceComparison = !hasProductDemonstration(product) && typeof product.originalPrice === 'number'
       ? pricing.formatComparisonAmounts(product.price, product.originalPrice, locale) : null;
     const originalText = priceComparison?.original || '';
     const comparisonHidden = priceComparison === null;
@@ -327,11 +366,13 @@ export default function decorate(block) {
 
   let events = null;
   const lifecycle = watchProductDetail(block, render, () => {
+    variantViews.forEach(({ view }) => view.disconnect());
     events?.abort();
     events = null;
   }, { title, disclosure: demonstration });
   function bindEvents() {
     if (events || !block.isConnected) return;
+    variantViews.forEach(({ view }) => view.connect());
     events = new AbortController();
     retry.addEventListener('click', () => { lifecycle.retry(); }, { signal: events.signal });
     writeReview.addEventListener('click', () => {

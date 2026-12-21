@@ -1,0 +1,179 @@
+.authentication-view {
+  --auth-ink: #580080;
+  --auth-action: #9000c9;
+  --auth-orange: #c43c00;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ds-space-10);
+  max-width: 1120px;
+  margin: auto;
+  padding: var(--ds-space-10) var(--ds-space-4);
+  color: var(--auth-ink);
+}
+
+.authentication-view [hidden] { display: none; }
+
+.authentication-view-card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 510px;
+  margin: auto;
+  padding: var(--ds-space-6);
+  border-radius: 24px;
+  background: var(--ds-color-surface);
+}
+
+.authentication-view-heading {
+  margin: 0 0 var(--ds-space-5);
+  color: var(--auth-ink);
+  font-size: 36px;
+  line-height: 1.2;
+}
+
+.authentication-view .generic-form-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ds-space-4);
+}
+
+.authentication-view .generic-form-field { grid-column: 1 / -1; min-width: 0; }
+.authentication-view .generic-form-required { display: none; }
+.authentication-view .generic-form-error { color: var(--ds-color-error); margin: var(--ds-space-1) 0 0; }
+.authentication-view .generic-form-help { margin: var(--ds-space-1) 0; }
+.authentication-view .ds-label { display: block; color: var(--auth-ink); font-weight: 700; margin-bottom: var(--ds-space-1); }
+.authentication-view .generic-form-choices { position: relative; }
+
+.authentication-view .ds-control {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: var(--ds-space-2) var(--ds-space-4);
+  border: 1px solid #9d7fb6;
+  border-radius: 10px;
+  background: white;
+  color: var(--auth-ink);
+}
+
+.authentication-view .ds-control::placeholder { color: #795e94; opacity: 1; }
+.authentication-view .ds-control[aria-invalid="true"] { border-color: var(--ds-color-error); }
+
+.authentication-view [data-field-id="email"] .ds-control,
+.authentication-view [data-field-id="password"] .ds-control,
+.authentication-view [data-field-id="newPassword"] .ds-control,
+.authentication-view [data-field-id="confirmPassword"] .ds-control { padding-left: 56px; }
+.authentication-view .generic-form-password .ds-control { padding-right: 56px; }
+
+.authentication-view [data-field-id="email"] .generic-form-choices::before,
+.authentication-view .generic-form-password::before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  top: 13px;
+  width: 22px;
+  height: 22px;
+  background: #795e94;
+  mask: url("../../icons/mail.svg") center / contain no-repeat;
+  pointer-events: none;
+}
+
+.authentication-view .generic-form-password::before { mask-image: url("../../icons/lock.svg"); }
+
+.authentication-view .generic-form-password-toggle {
+  position: absolute;
+  right: 4px;
+  top: 2px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: transparent;
+  font-size: 0;
+  cursor: pointer;
+}
+
+.authentication-view .generic-form-password-toggle::before {
+  content: "";
+  position: absolute;
+  inset: 11px;
+  background: #795e94;
+  mask: url("../../icons/eye-off.svg") center / contain no-repeat;
+}
+
+.authentication-view .generic-form-password-toggle[data-visible="true"]::before { mask-image: url("../../icons/eye.svg"); }
+
+.authentication-view-remember { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ds-space-2); }
+.authentication-view .generic-form-checkbox-row { display: flex; align-items: center; gap: var(--ds-space-3); }
+.authentication-view .generic-form-checkbox-row .ds-label { margin: 0; font-weight: 400; }
+.authentication-view .ds-checkbox { width: 20px; height: 20px; margin: 0; accent-color: var(--auth-action); }
+.authentication-view .authentication-view-forgot { border: 0; padding: 0; background: none; color: var(--auth-action); font-size: 14px; }
+
+.authentication-view-submit,
+.authentication-view-continue,
+.authentication-view-retry {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 50px;
+  margin-top: var(--ds-space-6);
+  border: 0;
+  border-radius: 22px;
+  background: var(--auth-action);
+  color: white;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.authentication-view button:disabled { cursor: not-allowed; }
+.authentication-view-submit:disabled { opacity: var(--ds-opacity-disabled); }
+.authentication-view-submit:hover:not(:disabled) { background: var(--ds-color-action-primary-hover); }
+.authentication-view-logout { margin-top: var(--ds-space-4); padding: var(--ds-space-2); width: 100%; border: 0; background: transparent; color: var(--auth-ink); cursor: pointer; }
+.authentication-view :is(button, a, input):focus-visible { outline: var(--ds-focus-ring); outline-offset: var(--ds-focus-offset); }
+.authentication-view-error { color: var(--ds-color-error); }
+
+.authentication-view-status,
+.authentication-view-error,
+.authentication-view-success { margin: var(--ds-space-3) 0; }
+.authentication-view-divider { display: flex; align-items: center; gap: var(--ds-space-4); margin-top: var(--ds-space-6); color: #795e94; }
+
+.authentication-view-divider::before,
+.authentication-view-divider::after { content: ""; height: 1px; flex: 1; background: #dac7e9; }
+.authentication-view-alternate { margin: var(--ds-space-4) 0 0; text-align: center; }
+.authentication-view .authentication-view-alternate-link { color: var(--auth-orange); font-weight: 700; }
+.authentication-view-requirements { padding-left: var(--ds-space-4); margin: var(--ds-space-2) 0 0; list-style: none; font-size: 13px; color: var(--ds-color-muted); }
+.authentication-view-requirement[data-met="true"] { color: var(--ds-color-success); }
+.authentication-view-artwork { display: none; }
+
+.authentication-view-description { margin: 0 0 var(--ds-space-6); line-height: 1.5; }
+.authentication-view-instructions { margin: var(--ds-space-6) 0 0; padding: var(--ds-space-4); border-radius: 12px; background: #f6e5ff; line-height: 1.5; }
+.authentication-view-instruction-heading { display: block; margin-bottom: var(--ds-space-2); }
+.authentication-view-recovery .authentication-view-alternate { padding-top: var(--ds-space-5); border-top: 1px solid #dac7e9; }
+.authentication-view-recovery .authentication-view-alternate-link { color: var(--auth-ink); }
+
+@media (width >= 900px) {
+  .authentication-view {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 510px);
+    min-height: 610px;
+    box-sizing: border-box;
+  }
+
+  .authentication-view-card { grid-column: 2; padding: 36px; }
+  .authentication-view-heading { font-size: 40px; }
+
+  .authentication-view-artwork {
+    display: grid;
+    align-items: center;
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    min-height: 440px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 55% 35%, #ffc17d, #ffd7d5 55%, transparent 72%);
+  }
+
+  .authentication-view-artwork img { display: block; width: 100%; height: auto; object-fit: contain; }
+  .authentication-view-artwork-fallback { text-align: center; }
+}

@@ -2,11 +2,11 @@ import {
   clearComparison, getState, initialize, setComparisonSelected, subscribe,
 } from '../../scripts/state/app-state.js';
 import { registerDiscovery } from '../../scripts/controllers/product-discovery-context.js';
+import { applicationEvents, APPLICATION_EVENTS } from '../../scripts/events/application-events.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 import createDiscoveryDialog from '../../scripts/utils/product-discovery-dialog.js';
 import {
   PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT, PRODUCT_IMAGE_UNAVAILABLE_TEXT,
-  DISCOVERY_COMPARISON_REQUEST_EVENT,
 } from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
@@ -140,6 +140,7 @@ export default function decorate(block) {
   let mobileDialog;
   let pricing;
   let unsubscribePricing;
+  let scopeId;
   const locale = block.ownerDocument.documentElement.lang || undefined;
   const formatter = (id) => pricing?.formatPrice(id, locale)
     ?? (pricing?.getSnapshot().status === 'error'
@@ -196,7 +197,9 @@ export default function decorate(block) {
   }
 
   function requestComparison(event) {
-    if (event.detail?.listing === listing) openSheet(event.detail.trigger);
+    if (!primary || event.scopeId !== scopeId) return;
+    const trigger = block.ownerDocument.getElementById(event.triggerId);
+    if (trigger && listing?.contains(trigger)) openSheet(trigger);
   }
 
   function responsiveComparison() {
@@ -356,6 +359,7 @@ export default function decorate(block) {
     }
   }
 
+  let unsubscribeRequest;
   function connect() {
     if (unsubscribe) return;
     mobileDialog = createDiscoveryDialog(dialog, {
@@ -367,12 +371,16 @@ export default function decorate(block) {
         : listing?.querySelector('.product-listing-comparison-action:not([hidden])')
           || listing?.querySelector('.product-listing-products')),
     });
-    block.addEventListener(DISCOVERY_COMPARISON_REQUEST_EVENT, requestComparison);
+    unsubscribeRequest = applicationEvents.subscribe(
+      APPLICATION_EVENTS.COMPARISON_REQUESTED,
+      requestComparison,
+    );
     desktop.addEventListener('change', responsiveComparison);
     disposeContext = registerDiscovery(block, {
       role: 'comparison',
       group,
       onContext: (context) => {
+        scopeId = context.scopeId;
         primary = context.comparison === block;
         const nextListing = primary ? context.comparisonListing : null;
         if (listing !== nextListing) {
@@ -399,7 +407,8 @@ export default function decorate(block) {
         primary = false;
         mobileDialog.dispose();
         resizeObserver?.disconnect();
-        block.removeEventListener(DISCOVERY_COMPARISON_REQUEST_EVENT, requestComparison);
+        unsubscribeRequest?.();
+        scopeId = null;
         desktop.removeEventListener('change', responsiveComparison);
         unsubscribe?.();
         unsubscribe = null;

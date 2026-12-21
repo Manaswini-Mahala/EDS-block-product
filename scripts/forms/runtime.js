@@ -11,9 +11,11 @@ export default function normalizeFieldRuntime(schema, input = {}) {
     const field = schema.fields.find((item) => item.id === id);
     const entry = typeof id === 'string' ? input[id] : undefined;
     if (!field || !isRecord(entry)
-      || Reflect.ownKeys(entry).some((key) => !['options', 'disabled', 'help'].includes(String(key)))
+      || Reflect.ownKeys(entry).some((key) => !['options', 'disabled', 'readOnly', 'help'].includes(String(key)))
       || Reflect.ownKeys(entry).some((key) => typeof key !== 'string')
       || (Object.hasOwn(entry, 'disabled') && typeof entry.disabled !== 'boolean')
+      || (Object.hasOwn(entry, 'readOnly') && (typeof entry.readOnly !== 'boolean'
+        || !['text', 'email', 'tel', 'password', 'date'].includes(field.type)))
       || (Object.hasOwn(entry, 'help') && (typeof entry.help !== 'string' || entry.help.length > 500))) {
       throw new TypeError('Invalid or unknown runtime field.');
     }

@@ -11,6 +11,15 @@ import { selectAddCapacity } from '../scripts/selectors/cart-selectors.js';
 import { buildCartUrl, buildProductUrl } from '../scripts/utils/product-navigation.js';
 import productDiscoveryConfig, { discoveryDesktopMedia } from '../scripts/config/product-discovery.js';
 import * as productConstants from '../scripts/constants/product-constants.js';
+import createProductCard from '../components/product-card/product-card.js';
+import createResultCount from '../components/result-count/result-count.js';
+import createFilterSummary from '../components/filter-summary/filter-summary.js';
+import { APPLICATION_EVENTS } from '../scripts/events/application-events.js';
+import createConsumerCommands from '../scripts/controllers/internal/commerce-consumer-commands.js';
+import createCommerceInteraction, { commerceInteractionScope } from '../scripts/utils/commerce-interaction.js';
+import { selectCommerceReadiness } from '../scripts/selectors/commerce-selectors.js';
+import { initialCommerceLifecycle, commerceNotice } from '../scripts/config/commerce.js';
+import createAuthState from '../scripts/state/auth-state.js';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -26,10 +35,43 @@ const dialogUrl = new URL('../scripts/utils/product-discovery-dialog.js', import
 const dialogSource = await readFile(dialogUrl, 'utf8');
 const toastUrl = new URL('../scripts/utils/toast-notification.js', import.meta.url);
 const toastSource = await readFile(toastUrl, 'utf8');
+const subscriptionsSource = await readFile(new URL('../scripts/controllers/discovery-subscriptions.js', import.meta.url), 'utf8');
+
+async function settleCommerce() {
+  for (let index = 0; index < 12; index += 1) await Promise.resolve();
+}
+
+function commerceClock() {
+  let time = 0;
+  let sequence = 0;
+  const timers = new Map();
+  return {
+    Date: { now: () => time },
+    setTimeout(callback, delay) {
+      sequence += 1;
+      const id = sequence;
+      timers.set(id, { callback, at: time + delay });
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
+    tick(duration) {
+      const end = time + duration;
+      for (;;) {
+        const next = [...timers].filter(([, timer]) => timer.at <= end)
+          .sort((first, second) => first[1].at - second[1].at)[0];
+        if (!next) break;
+        time = next[1].at;
+        timers.delete(next[0]);
+        next[1].callback();
+      }
+      time = end;
+    },
+  };
+}
 
 async function fixture({
   source = 'local', size = 21, mobile = true, observer = true,
-  status = 'ready', width, cartError,
+  status = 'ready', width, cartError, clock,
 } = {}) {
   const records = Array.from({ length: size }, (unused, index) => ({
     id: source === 'local' ? `P${index}` : index + 1,
@@ -62,9 +104,26 @@ async function fixture({
     comparisonLimit: 3,
     cart: [],
     wishlistIds: [],
+    commerce: { ...initialCommerceLifecycle(), status: 'ready', source },
     commercePersistence: { writeStatus: 'success' },
   };
   const { document, CustomEvent, Event } = parseHTML('<html lang="en"><body></body></html>');
+  const view = document.defaultView;
+  function BrowserMutationObserver(callback) {
+    return new view.MutationObserver((mutations, owner) => {
+      // Linkedom reports attribute nodes as child-list changes; browsers do not.
+      const changes = mutations.filter((record) => (record.type === 'attributes'
+        ? record.attributeName === 'hidden'
+        : [...record.addedNodes, ...record.removedNodes].some((node) => node.nodeType !== 2)));
+      if (changes.length) callback(changes, owner);
+    });
+  }
+  Object.defineProperty(document, 'defaultView', {
+    value: new Proxy(view, {
+      get: (target, name) => (name === 'MutationObserver'
+        ? BrowserMutationObserver : Reflect.get(target, name)),
+    }),
+  });
   Object.defineProperty(document, 'baseURI', { value: 'http://localhost:3000/' });
   document.documentElement.style.overflow = '';
   let active = document.body;
@@ -160,9 +219,26 @@ async function fixture({
     resizeObservers.push(entry);
     return entry;
   }
+  const eventListeners = new Map();
+  const applicationEvents = {
+    publish(name, payload) { [...(eventListeners.get(name) ?? [])].forEach((fn) => fn(payload)); },
+    subscribe(name, listener) {
+      if (!eventListeners.has(name)) eventListeners.set(name, new Set());
+      eventListeners.get(name).add(listener);
+      return () => eventListeners.get(name).delete(listener);
+    },
+  };
   function publish(changes) {
+    const changedKeys = productConstants.DISCOVERY_FILTER_KEYS.filter((key) => (
+      key in changes && changes[key] !== snapshot[key]
+    ));
     snapshot = { ...snapshot, ...changes };
     [...listeners].forEach((listener) => listener(snapshot));
+    if (changedKeys.length) {
+      applicationEvents.publish(APPLICATION_EVENTS.FILTERS_CHANGED, {
+        source, changedKeys,
+      });
+    }
   }
   const state = {
     getState: () => snapshot,
@@ -194,8 +270,12 @@ async function fixture({
     },
     applyFilters: publish,
     clearFilters: () => publish({
-      searchQuery: '', selectedCategories: [], selectedBrands: [], selectedAvailability: [],
-      minPrice: null, maxPrice: null,
+      searchQuery: '',
+      selectedCategories: [],
+      selectedBrands: [],
+      selectedAvailability: [],
+      minPrice: null,
+      maxPrice: null,
     }),
   };
   let priceSnapshot = { status: 'ready' };
@@ -214,7 +294,14 @@ async function fixture({
     const comparison = [...registrations].find(([, options]) => options.role === 'comparison')?.[0] ?? null;
     registrations.forEach((options) => {
       options.onContext({
-        filter, listing, comparison, comparisonListing: listing, pricing, warning: '', listingWarning: '',
+        scopeId: 'fixture-discovery',
+        filter,
+        listing,
+        comparison,
+        comparisonListing: listing,
+        pricing,
+        warning: '',
+        listingWarning: '',
       });
     });
   }
@@ -233,7 +320,23 @@ async function fixture({
       return dispose;
     },
   };
+  const consumer = createConsumerCommands({
+    state,
+    guest: state,
+    account: () => { throw new Error('Guest fixture cannot access account operations.'); },
+    identity: createAuthState(),
+    now: Date.now,
+    operationId: () => { throw new Error('Guest fixture cannot create operation IDs.'); },
+  });
   const dependencies = {
+    '../../scripts/controllers/commerce-controller.js': { getCommerceController: () => consumer },
+    '../../scripts/utils/commerce-interaction.js': { default: createCommerceInteraction, commerceInteractionScope },
+    '../../scripts/selectors/commerce-selectors.js': { selectCommerceReadiness },
+    '../../scripts/config/commerce.js': { commerceNotice },
+    '../../components/product-card/product-card.js': { default: createProductCard },
+    '../../components/result-count/result-count.js': { default: createResultCount },
+    '../../components/filter-summary/filter-summary.js': { default: createFilterSummary },
+    '../../scripts/events/application-events.js': { applicationEvents, APPLICATION_EVENTS },
     '../../scripts/constants/product-constants.js': productConstants,
     '../../scripts/state/app-state.js': state,
     '../../scripts/selectors/cart-selectors.js': { selectAddCapacity },
@@ -243,12 +346,13 @@ async function fixture({
     '../../scripts/config/product-discovery.js': { default: productDiscoveryConfig, discoveryDesktopMedia },
   };
   const context = createContext({
+    console,
     document,
     CustomEvent,
     URL,
-    setTimeout,
-    clearTimeout,
-    Date,
+    setTimeout: clock?.setTimeout ?? setTimeout,
+    clearTimeout: clock?.clearTimeout ?? clearTimeout,
+    Date: clock?.Date ?? Date,
     window: { matchMedia, ResizeObserver, ...(observer ? { IntersectionObserver: Observer } : {}) },
   });
   const module = new SourceTextModule(listingSource, {
@@ -256,6 +360,7 @@ async function fixture({
     identifier: listingUrl.href,
     initializeImportMeta: (meta) => { meta.url = listingUrl.href; },
   });
+  const subscriptionsModule = new SourceTextModule(subscriptionsSource, { context });
   const dialogModule = new SourceTextModule(dialogSource, {
     context, identifier: dialogUrl.href,
   });
@@ -272,6 +377,7 @@ async function fixture({
     }, { context });
   });
   function linkDependency(specifier) {
+    if (specifier === '../../scripts/controllers/discovery-subscriptions.js') return subscriptionsModule;
     if (specifier === '../../scripts/utils/product-discovery-dialog.js') return dialogModule;
     if (specifier === '../../scripts/utils/toast-notification.js') return toastModule;
     const exports = dependencies[specifier];
@@ -280,6 +386,7 @@ async function fixture({
       Object.entries(exports).forEach(([name, value]) => this.setExport(name, value));
     }, { context });
   }
+  await subscriptionsModule.link((specifier) => linkDependency(`../../scripts/${specifier.substring(3)}`));
   await module.link(linkDependency);
   await module.evaluate();
   function mount() {
@@ -388,7 +495,8 @@ const activeObserver = (setup, block = setup.block) => setup.observers.find((obs
     const original = cards(setup.block);
     const observer = activeObserver(setup);
     setup.setWidth(1064);
-    assert.deepEqual(cards(setup.block), original);
+    assert.equal(cards(setup.block).length, original.length);
+    assert(cards(setup.block).every((card, index) => card === original[index]));
     assert.equal(activeObserver(setup), observer);
     setup.setWidth(1065);
     assert.equal(cards(setup.block).length, 6);
@@ -800,7 +908,8 @@ test('comparison, cart, wishlist and currency updates preserve visible count and
     wishlistIds: ['saved'],
   });
   setup.changeCurrency();
-  assert.deepEqual(cards(setup.block), original);
+  assert.equal(cards(setup.block).length, original.length);
+  assert(cards(setup.block).every((card, index) => card === original[index]));
   assert.equal(activeObserver(setup), observer);
   assert.equal(original[0].querySelector('input').checked, true);
   assert.equal(original[12].querySelector('input').disabled, true);
@@ -859,7 +968,7 @@ test('multiple instances, repeat decoration and disconnected callbacks remain is
   const setup = await fixture();
   const second = setup.mount();
   setup.redecorate();
-  assert.equal(setup.subscriptionCount(), 2);
+  assert.equal(setup.subscriptionCount(), 4);
   assert.equal(setup.observers.length, 2);
   const observer = activeObserver(setup);
   observer.intersect();
@@ -869,22 +978,26 @@ test('multiple instances, repeat decoration and disconnected callbacks remain is
   observer.intersect();
   assert.equal(cards(setup.block).length, 16);
   setup.dispose();
-  assert.equal(setup.subscriptionCount(), 1);
+  assert.equal(setup.subscriptionCount(), 2);
   activeObserver(setup, second).intersect();
   assert.equal(cards(second).length, 16);
   setup.dispose(second);
+  assert.equal(setup.subscriptionCount(), 0);
   assert.equal(setup.mediaListenerCount(), 0);
 });
 
 test('loading and error states hide progressive controls and release the observer', async () => {
   const setup = await fixture({ status: 'loading' });
   assert.equal(cards(setup.block).length, 0);
+  assert.equal(setup.block.querySelector('.product-listing-count').textContent, '');
   assert.equal(setup.observers.length, 0);
   assert.match(setup.block.querySelector('.product-listing-status').textContent, /Loading/);
   setup.publish({ status: 'ready' });
   assert.equal(cards(setup.block).length, 8);
+  assert.equal(setup.block.querySelector('.product-listing-count').textContent, '1-8 of 21 products');
   const observer = activeObserver(setup);
   setup.publish({ status: 'error' });
+  assert.equal(setup.block.querySelector('.product-listing-count').textContent, '');
   assert.equal(observer.disconnected, true);
   assert.equal(setup.block.querySelector('.product-listing-progress').hidden, true);
   assert.equal(setup.block.querySelector('.product-listing-retry').hidden, false);
@@ -893,14 +1006,14 @@ test('loading and error states hide progressive controls and release the observe
 });
 
 ['local', 'dummyjson'].forEach((source) => {
-  test(`${source}: cart additions use one source-aware toast and temporary button feedback`, async (context) => {
-    context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-    const setup = await fixture({ source });
+  test(`${source}: cart additions use one source-aware toast and temporary button feedback`, async () => {
+    const clock = commerceClock();
+    const setup = await fixture({ source, clock });
     const original = cards(setup.block);
     const button = original[0].querySelector('.product-listing-add');
     button.focus();
     button.click();
-    await Promise.resolve();
+    await settleCommerce();
     const toast = setup.document.querySelector('.toast-notification');
     assert.equal(toast.querySelector('strong').textContent, 'Added to cart');
     assert.equal(toast.querySelector('p').textContent, 'Product 0 has been added to your cart.');
@@ -911,62 +1024,64 @@ test('loading and error states hide progressive controls and release the observe
     assert.equal(button.querySelector('.product-listing-add-label').textContent, 'Add to cart');
     assert.equal(setup.document.activeElement, button);
     assert.equal(setup.snapshot().cart[0].quantity, 1);
-    assert.deepEqual(cards(setup.block), original);
-    context.mock.timers.tick(1999);
+    assert.equal(cards(setup.block).length, original.length);
+    assert(cards(setup.block).every((card, index) => card === original[index]));
+    clock.tick(1999);
     assert.equal(button.dataset.added, 'true');
-    context.mock.timers.tick(1);
+    clock.tick(1);
     assert.equal(button.dataset.added, undefined);
     assert.equal(button.querySelector('.product-listing-add-success').hidden, true);
     assert.equal(setup.document.activeElement, button);
-    context.mock.timers.tick(3000);
+    clock.tick(3000);
     assert.equal(toast.dataset.leaving, 'true');
-    context.mock.timers.tick(180);
+    clock.tick(180);
     assert.equal(setup.document.querySelector('.toast-notification'), null);
     setup.dispose();
   });
 });
 
-test('consecutive additions preserve independent button timers, card identity and cart quantities', async (context) => {
-  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const setup = await fixture();
+test('consecutive additions preserve independent button timers, card identity and cart quantities', async () => {
+  const clock = commerceClock();
+  const setup = await fixture({ clock });
   setup.block.querySelector('.product-listing-views button:last-child').click();
   activeObserver(setup).intersect();
   const original = cards(setup.block);
   const first = original[0].querySelector('.product-listing-add');
   const next = original[12].querySelector('.product-listing-add');
   first.click();
-  await Promise.resolve();
-  context.mock.timers.tick(1000);
+  await settleCommerce();
+  clock.tick(1000);
   next.click();
-  await Promise.resolve();
+  await settleCommerce();
   assert.equal(setup.document.querySelectorAll('.toast-notification').length, 1);
   assert.match(setup.document.querySelector('.toast-notification-message').textContent, /Product 12/);
-  context.mock.timers.tick(1000);
+  clock.tick(1000);
   assert.equal(first.dataset.added, undefined);
   assert.equal(next.dataset.added, 'true');
   next.click();
-  await Promise.resolve();
-  context.mock.timers.tick(1000);
+  await settleCommerce();
+  clock.tick(1000);
   assert.equal(next.dataset.added, 'true');
   const cartEntry = setup.snapshot().cart.find(
     (entry) => entry.productId === original[12].dataset.productId,
   );
   assert.equal(cartEntry.quantity, 2);
   assert.equal(setup.snapshot().cart.reduce((total, entry) => total + entry.quantity, 0), 3);
-  assert.deepEqual(cards(setup.block), original);
+  assert.equal(cards(setup.block).length, original.length);
+  assert(cards(setup.block).every((card, index) => card === original[index]));
   assert.equal(setup.block.dataset.view, 'list');
   setup.dispose();
   assert.equal(next.dataset.added, undefined);
-  context.mock.timers.tick(10000);
+  clock.tick(10000);
   assert.equal(setup.document.querySelector('.toast-notification'), null);
 });
 
-test('existing stock errors create an error toast without cart mutations or successful button feedback', async (context) => {
-  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const setup = await fixture({ cartError: new RangeError('Cart quantity exceeds product stock.') });
+test('existing stock errors create an error toast without cart mutations or successful button feedback', async () => {
+  const clock = commerceClock();
+  const setup = await fixture({ clock, cartError: new RangeError('Cart quantity exceeds product stock.') });
   const button = cards(setup.block)[0].querySelector('.product-listing-add');
   button.click();
-  await Promise.resolve();
+  await settleCommerce();
   const toast = setup.document.querySelector('.toast-notification');
   assert.equal(toast.dataset.type, 'error');
   assert.equal(toast.querySelector('p').textContent, 'Cart quantity exceeds product stock.');
@@ -975,20 +1090,20 @@ test('existing stock errors create an error toast without cart mutations or succ
   assert.equal(button.querySelector('.product-listing-add-success').hidden, true);
   assert.equal(setup.snapshot().cart.length, 0);
   assert.equal(setup.block.querySelector('.product-listing-feedback').textContent, '');
-  context.mock.timers.tick(5000);
+  clock.tick(5000);
   assert.equal(toast.dataset.leaving, undefined);
   setup.dispose();
 });
 
-test('toast positioning follows desktop Header and mobile discovery bars across the shared breakpoint', async (context) => {
-  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const setup = await fixture({ width: 1064 });
+test('toast positioning follows desktop Header and mobile discovery bars across the shared breakpoint', async () => {
+  const clock = commerceClock();
+  const setup = await fixture({ width: 1064, clock });
   const filter = await setup.mountFilter();
   const comparison = await setup.mountComparison();
   setup.publish({ comparisonIds: [setup.snapshot().products[0].id] });
   const button = cards(setup.block)[1].querySelector('.product-listing-add');
   button.click();
-  await Promise.resolve();
+  await settleCommerce();
   const toast = setup.document.querySelector('.toast-notification');
   assert.equal(toast.dataset.placement, 'bottom');
   assert.equal(toast.style.getPropertyValue('--toast-offset'), '128px');
@@ -996,12 +1111,12 @@ test('toast positioning follows desktop Header and mobile discovery bars across 
   setup.dispose(filter);
   setup.dispose();
   assert.equal(setup.document.querySelector('.toast-notification'), null);
-  const desktopSetup = await fixture({ width: 1065 });
+  const desktopSetup = await fixture({ width: 1065, clock });
   const header = desktopSetup.document.createElement('header');
   header.getBoundingClientRect = () => ({ bottom: 72 });
   desktopSetup.document.body.prepend(header);
   cards(desktopSetup.block)[0].querySelector('.product-listing-add').click();
-  await Promise.resolve();
+  await settleCommerce();
   const desktopToast = desktopSetup.document.querySelector('.toast-notification');
   assert.equal(desktopToast.dataset.placement, 'top');
   assert.equal(desktopToast.style.getPropertyValue('--toast-offset'), '72px');

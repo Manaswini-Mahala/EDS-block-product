@@ -83,6 +83,7 @@ export default function createCurrencyRateCache({ provider, now = Date.now } = {
     return time;
   }
 
+  /** @returns {Promise<readonly import('../models/currency').ExchangeRate[]>} */
   function loadRates({ refresh = false } = {}) {
     if (refresh) cached = null;
     if (inFlight) {

@@ -1,3 +1,5 @@
+@import url('../../components/product-card/product-card.css');
+
 .ai-product-recommendation {
   --recommendation-ink: #21093d;
   --recommendation-accent: #8500df;

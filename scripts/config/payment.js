@@ -1,24 +1,20 @@
+/* eslint-env es2021 */
+import customerHttp from './customer-http.js';
+import { commerceLifecycleEnabled } from './commerce.js';
+
+export const accountCartPaymentsEnabled = commerceLifecycleEnabled;
+
 const local = Object.freeze({
+  ...customerHttp,
   mode: 'mock',
-  backendOrigin: 'http://localhost:3002',
-  allowedOrigins: Object.freeze(['http://localhost:3000', 'http://localhost:4191']),
+  accountCartEnabled: accountCartPaymentsEnabled,
   timeoutMs: 45000,
   maximumBytes: 1048576,
-});
-
-const hosted = Object.freeze({
-  ...local,
-  backendOrigin: 'https://skillful-dedication-production-d1764fa4.up.railway.app',
-  allowedOrigins: Object.freeze([
-    'https://main--eds-block-product--manaswini-mahala.aem.page',
-    'https://main--eds-block-product--manaswini-mahala.aem.live',
-  ]),
 });
 
 /** @param {string} origin */
 export function resolvePaymentConfig(origin) {
   if (local.allowedOrigins.includes(origin)) return local;
-  if (hosted.allowedOrigins.includes(origin)) return hosted;
   return null;
 }
 

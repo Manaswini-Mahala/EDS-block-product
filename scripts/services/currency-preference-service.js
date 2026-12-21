@@ -28,9 +28,9 @@ export default function createCurrencyPreferenceService({
   let selectedCurrency;
   /** @type {CurrencyCode | undefined} */
   let defaultCurrency;
-  /** @type {import('../models/currency').CurrencyPreferenceSource} */
+  /** @type {import('../models/product-discovery').CurrencyPreferenceSource} */
   let selectedSource = 'fallback';
-  /** @type {import('../models/currency').CurrencyPreferenceSource} */
+  /** @type {import('../models/product-discovery').CurrencyPreferenceSource} */
   let defaultSource = 'fallback';
 
   /** @returns {CurrencyCode} */

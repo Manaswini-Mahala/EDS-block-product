@@ -2,9 +2,10 @@ import productDiscoveryConfig from '../scripts/config/product-discovery.js';
 import currencyConfig, { supportedCurrencies } from '../scripts/config/currency.js';
 import * as productService from '../scripts/services/product-service.js';
 import type { CatalogueProduct, Product, DummyJSONProduct, DummyJSONResponse } from '../scripts/models/product';
-import type { Currency, CurrencyCode, CurrencyDefinition, ExchangeRate, Money, PricingSnapshot } from '../scripts/models/currency';
+import type { Currency, CurrencyCode, CurrencyDefinition, ExchangeRate, Money } from '../scripts/models/currency';
+import type { PricingSnapshot, ProductPricingServiceContract } from '../scripts/models/product-discovery';
 import type { ProductDiscoveryConfig, ProductDiscoveryState, ProductSourceSelection } from '../scripts/models/product-discovery';
-import type { ProductServiceContract, NormalizedProductServiceContract, CurrencyServiceContract, ProductPricingServiceContract } from '../scripts/models/services';
+import type { ProductServiceContract, NormalizedProductServiceContract, CurrencyServiceContract } from '../scripts/models/services';
 import type { CartEntry, CommerceState, PersistedCommerce } from '../scripts/models/commerce';
 import type { ProductRouteSelection, ProductDetailSnapshot, ProductDetailContext } from '../scripts/models/product-detail';
 import { buildProductUrl, readProductRoute } from '../scripts/utils/product-navigation.js';
@@ -12,17 +13,111 @@ import createCommercePersistenceService from '../scripts/services/commerce-persi
 import createProductDetailContext from '../scripts/controllers/product-detail-context.js';
 import type { CommercePersistenceServiceContract, CommerceReadResult, CommerceWriteResult } from '../scripts/models/services';
 import type { FormValues } from '../scripts/models/forms';
-import type { ShippingPresentation } from '../scripts/models/order';
+import type { ShippingPresentation } from '../scripts/models/checkout';
 import { validateShippingPresentation } from '../scripts/config/shipping-presentation.js';
 import validateCheckout from '../scripts/checkout/validation.js';
-import type { CheckoutValidationInput, CheckoutValidationResult } from '../scripts/models/order';
-import type { CheckoutDraft } from '../scripts/models/order';
+import type { CheckoutValidationInput, CheckoutValidationResult } from '../scripts/models/checkout';
+import type { CheckoutDraft, OrderReadiness } from '../scripts/models/checkout';
 import createCheckoutDraftService from '../scripts/services/checkout-draft-service.js';
 import createPaymentService from '../scripts/services/payment-service.js';
 import type { PaymentService, PaymentState, PaymentStatus, PaymentSubmissionInput } from '../scripts/models/payment';
 import type { PaymentWorkflowOutcome, PaymentWorkflowOwner, PaymentRecoverySnapshot } from '../scripts/models/payment';
 import createPaymentWorkflow from '../scripts/checkout/payment-workflow.js';
 import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
+import createPaymentCommands from '../scripts/state/internal/payment-commands.js';
+import createCheckoutDetailsCommands from '../scripts/state/internal/checkout-details-commands.js';
+import createCheckoutPreferencesCommands from '../scripts/state/internal/checkout-preferences-commands.js';
+import createCheckoutPersistenceService from '../scripts/services/checkout-persistence-service.js';
+import createCouponService, { cartFingerprint } from '../scripts/services/coupon-service.js';
+import { calculateOrderTotals, calculateDisplayTotals, selectOrder } from '../scripts/selectors/order-selectors.js';
+import type { CheckoutReadResult, CheckoutWriteResult } from '../scripts/models/services';
+import type { CheckoutPreferences, CouponValidationResult, OrderCalculation, OrderTotals } from '../scripts/models/order';
+import type { PaymentSubmissionResult, ApiErrorResponse, UpiQrResponse } from '../scripts/models/api';
+import type { CompletedOrderLine } from '../scripts/models/order';
+import { selectCart } from '../scripts/selectors/cart-selectors.js';
+import * as appState from '../scripts/state/app-state.js';
+import { selectProducts } from '../scripts/selectors/product-selectors.js';
+import { isProductSource, productSources } from '../scripts/config/product-sources.js';
+import type { ProductSource } from '../scripts/models/product';
+import type { ProductVariantDefinition, ProductSku } from '../scripts/models/product';
+import type { SwatchGroup } from '../components/swatch/swatch.types';
+import {
+  normalizeProductVariants, findMatchingSkus, resolveSelectedSku,
+} from '../scripts/selectors/product-variant-selectors.js';
+
+const skuDefinition: ProductVariantDefinition = {
+  groups: [
+    { id: 'color', label: 'Color', options: [{ id: 'red', label: 'Red', presentation: { kind: 'color', value: '#f00' } }] },
+    { id: 'size', label: 'Size', options: [{ id: 'small', label: 'S', presentation: { kind: 'text' } }] },
+  ],
+  skus: [{ id: 'red-small', sku: 'MERCHANT-R-S', selections: { color: 'red', size: 'small' }, overrides: {} }],
+  defaultSkuId: 'red-small',
+  inventory: 'shared',
+};
+const skuProduct: Product = normalizeProductVariants(
+  { id: 'fixture', name: 'Fixture', sourceCurrency: 'USD', price: 20 },
+  skuDefinition, undefined,
+);
+const skuMatches: readonly ProductSku[] = findMatchingSkus(skuProduct, { color: 'red' });
+const completeSku: ProductSku | null = resolveSelectedSku(skuProduct, { color: 'red', size: 'small' });
+const swatchCompatibleAxis: SwatchGroup = skuDefinition.groups[0];
+void [skuMatches, completeSku, swatchCompatibleAxis];
+
+declare const sourceInput: unknown;
+if (isProductSource(sourceInput)) {
+  const source: ProductSource = sourceInput;
+  const homepage: string = productSources[source].homepagePath;
+  void homepage;
+}
+// @ts-expect-error Source definitions are immutable.
+productSources.local.homepagePath = '/changed/';
+// @ts-expect-error Only registered source identities are accepted.
+const unsupportedSource: ProductSource = 'other';
+void unsupportedSource;
+
+const canonicalSnapshot: ProductDiscoveryState = appState.getState();
+const initialization: Promise<ProductDiscoveryState> = appState.initialize();
+const stopCanonicalSubscription: () => void = appState.subscribe((snapshot) => {
+  const paymentOrderId: string | null = snapshot.payment.orderId;
+  const products: readonly Product[] = snapshot.products;
+  void [paymentOrderId, products];
+});
+const selectedCanonicalProducts: Product[] = selectProducts(canonicalSnapshot);
+// @ts-expect-error Canonical payment state remains immutable.
+canonicalSnapshot.payment.orderId = 'changed';
+// @ts-expect-error Public sorting commands accept only supported sort values.
+appState.setSort('unsupported');
+void [initialization, stopCanonicalSubscription, selectedCanonicalProducts];
+
+selectCart({
+  products: [], cart: [], savedForLater: [], catalogueRefresh: { status: 'ready' },
+}, { status: 'ready', amounts: {}, quote: null });
+calculateOrderTotals({ products: [], cart: [] });
+cartFingerprint({ products: [], cart: [] }, 'local');
+createCouponService().validateCoupon('COUPON', { source: 'local', hasItems: true });
+
+declare const submissionResult: PaymentSubmissionResult;
+if (submissionResult.status === 'successful') {
+  const orderId: string = submissionResult.orderId;
+  const completedOrder = submissionResult.order.lines;
+  void [orderId, completedOrder];
+} else {
+  const noOrderId: null = submissionResult.orderId;
+  void noOrderId;
+}
+// @ts-expect-error Success requires an order.
+const missingCompletedOrder: PaymentSubmissionResult = {
+  submissionId: 'fixture', status: 'successful', orderId: 'fixture', updatedAt: 0,
+};
+declare const completedLine: CompletedOrderLine;
+const defaultVariantLine: CompletedOrderLine = {
+  ...completedLine, variantLabel: 'Default', sku: 'DEFAULT',
+};
+// @ts-expect-error Variant metadata is paired, including for the default variant.
+const incompleteVariantLine: CompletedOrderLine = { ...completedLine, variantLabel: 'Default', sku: undefined };
+const errorResponse: ApiErrorResponse = { code: 'FUTURE_VALIDATED_CODE' };
+const qrResponse: UpiQrResponse = { imageDataUrl: 'data:image/png;base64,fixture' };
+void [missingCompletedOrder, defaultVariantLine, incompleteVariantLine, errorResponse, qrResponse];
 
 declare const workflowOutcome: PaymentWorkflowOutcome;
 declare const workflowOwner: PaymentWorkflowOwner;
@@ -44,6 +139,60 @@ if (recoverySnapshot.ticket) {
 void createPaymentWorkflow;
 void createPaymentRecoveryService;
 
+declare const commandState: ProductDiscoveryState;
+const paymentCommands = createPaymentCommands({
+  getState: () => commandState,
+  publishPayment: (payment) => ({ ...commandState, payment }),
+  resolveSourceSelection: () => ({ source: 'local', explicit: true }),
+});
+const checkedSubmission: Promise<import('../scripts/models/payment').PaymentSubmissionResult> =
+  paymentCommands.checkPaymentSubmission('submission');
+const completedPaymentOrder: Promise<import('../scripts/models/order').CompletedOrderSnapshot> =
+  paymentCommands.loadCompletedOrder('order');
+const loadedQr: Promise<string> = paymentCommands.loadUpiQr();
+const resetPaymentState: ProductDiscoveryState = paymentCommands.resetPayment();
+void checkedSubmission;
+void completedPaymentOrder;
+void loadedQr;
+void resetPaymentState;
+
+const detailsCommands = createCheckoutDetailsCommands({
+  getState: () => commandState,
+  publishDetails: (changes) => ({ ...commandState, ...changes }),
+  resolveSourceSelection: () => ({ source: 'local', explicit: true }),
+});
+const initializedDraft: ProductDiscoveryState = detailsCommands.initializeCheckoutDraft();
+const updatedContact: ProductDiscoveryState = detailsCommands.setContactDetails({ firstName: 'Example' });
+const updatedAddress: ProductDiscoveryState =
+  detailsCommands.setDeliveryAddressDetails({ addressLine1: 'Example' }, 'billing');
+const confirmedDelivery: FormValues | null = detailsCommands.getConfirmedDeliveryDetails('order');
+const confirmedContact: Readonly<{ fullName: string }> | null =
+  detailsCommands.getConfirmedContactDetails('order');
+const associatedDraft: boolean = detailsCommands.associateOrderDraft('order');
+void initializedDraft;
+void updatedContact;
+void updatedAddress;
+void confirmedDelivery;
+void confirmedContact;
+void associatedDraft;
+
+const preferencesCommands = createCheckoutPreferencesCommands({
+  getState: () => commandState,
+  publishCheckout: (checkout) => ({ ...commandState, checkout }),
+  getSourceSelection: () => ({ source: 'local', explicit: true }),
+});
+const initializedPreferences: ProductDiscoveryState =
+  preferencesCommands.initializeCheckoutPreferences();
+const selectedShipping: ProductDiscoveryState = preferencesCommands.setShippingMethod('express');
+const couponAttempt: Promise<ProductDiscoveryState> | null = preferencesCommands.applyCoupon('COUPON');
+const couponRevalidation: Promise<ProductDiscoveryState> | null = preferencesCommands.revalidateCoupon();
+const reconciledCoupon: void = preferencesCommands.reconcileCoupon(commandState);
+void initializedPreferences;
+void selectedShipping;
+void couponAttempt;
+void couponRevalidation;
+void reconciledCoupon;
+
 const paymentService: PaymentService = createPaymentService();
 const pendingPayment: PaymentStatus = 'processing';
 declare const paymentState: PaymentState;
@@ -52,8 +201,16 @@ const paymentInput: PaymentSubmissionInput = {
   source: 'local', items: [{ productId: 'P001', quantity: 1 }], shippingMethodId: 'standard',
   couponCode: null, expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
   payment: { method: 'card', outcome: 'success' },
+  fulfillment: {
+    recipientName: 'Synthetic Customer', email: 'synthetic@example.test', mobile: '+91 9876543210',
+    deliveryAddress: { line1: 'Synthetic street', line2: '', city: 'Bengaluru', region: 'Karnataka',
+      postalCode: '560001', countryCode: 'IN' },
+  },
 };
 paymentService.submitOrder(paymentInput, '11111111-1111-4111-8111-111111111111');
+const submittedPayment: Promise<import('../scripts/models/payment').PaymentSubmissionResult> =
+  paymentCommands.submitPayment(paymentInput, 'submission', { service: paymentService, canSubmit: () => true });
+void submittedPayment;
 paymentService.getSubmission('11111111-1111-4111-8111-111111111111');
 paymentService.getOrder('22222222-2222-4222-8222-222222222222');
 // @ts-expect-error UPI IDs must stay in the browser and are never transmitted.
@@ -118,6 +275,40 @@ declare const currencyService: CurrencyServiceContract;
 declare const normalizedService: NormalizedProductServiceContract;
 declare const productPricing: ProductPricingServiceContract;
 
+declare const checkoutPreferences: CheckoutPreferences;
+const checkoutPersistence = createCheckoutPersistenceService();
+const checkoutRead: CheckoutReadResult = checkoutPersistence.read('local');
+const checkoutWrite: CheckoutWriteResult =
+  checkoutPersistence.write('local', checkoutPreferences);
+if (checkoutRead.status === 'success') {
+  const restoredPreferences: CheckoutPreferences = checkoutRead.data;
+  void restoredPreferences;
+}
+const couponService = createCouponService({
+  loadConfiguration: () => ({ coupons: [] }),
+  request: (code, context) => code.length > 0 && context.hasItems,
+});
+const asynchronousCouponService = createCouponService({
+  loadConfiguration: async () => ({ coupons: [] }),
+  request: async (code, context) => code.length > 0 && context.hasItems,
+});
+const fingerprint: string = cartFingerprint(commandState, 'local');
+const couponValidation: Promise<CouponValidationResult> = couponService.validateCoupon('CODE', {
+  source: 'local', fingerprint, hasItems: true,
+});
+const orderCalculation: OrderCalculation = calculateOrderTotals(commandState);
+if (orderCalculation.status === 'ready') {
+  const displayTotals: OrderTotals =
+    calculateDisplayTotals([{ lineTotal: money }], orderCalculation.totals, quote, currencyService);
+  void displayTotals;
+}
+const orderReadiness: OrderReadiness =
+  selectOrder(commandState, null, commandState.checkout, currencyService);
+void checkoutWrite;
+void asynchronousCouponService;
+void couponValidation;
+void orderReadiness;
+
 const listingPrice: string | null = productPricing.formatPrice(normalizedProduct.id, 'en');
 const comparisonPrice: string | null = productPricing.formatPrice(normalizedProduct.id, 'en');
 const filterThreshold: string | null = productPricing.formatUsd(300, 'en');
@@ -148,6 +339,9 @@ const formatted: string = currencyService.formatMoney(converted, 'en-IN');
 const requestedRate: Promise<ExchangeRate> = currencyService.getRate('USD', 'INR');
 const requestedProducts: Promise<readonly Product[]> = normalizedService.loadProducts();
 const state: ProductDiscoveryState = {
+  commerce: { mode: 'guest', status: 'ready', source: 'local', owner: null,
+    backendRevision: null, stale: false, wishlistMetadata: {}, operation: null, failure: null,
+    recoveryStatus: 'clear', blockReason: null },
   payment: paymentState,
   checkoutDraft: { readStatus: 'idle', writeStatus: 'idle', expiresAt: null },
   products: [normalizedProduct], status: 'ready', error: null, searchQuery: '',
@@ -302,6 +496,8 @@ const readyDetail: ProductDetailSnapshot = {
   product: normalizedProduct, error: null, appState: state,
   pricing: { ...pricing, amounts: { '1': money }, comparisons: {} },
   variantRevision: 0, variantSelections: {}, defaultVariantSelected: true,
+  catalogueProduct: normalizedProduct, variantGroups: [], variantOptions: {},
+  variantStatus: 'none', selectedSkuId: null, selectionSummary: '', canPurchase: true,
 };
 const missingDetail: ProductDetailSnapshot = {
   status: 'missing-id', route: { status: 'missing', productId: null }, product: null,
@@ -310,6 +506,7 @@ const missingDetail: ProductDetailSnapshot = {
 const detailStatuses: Record<ProductDetailSnapshot['status'], true> = {
   loading: true, 'missing-id': true, 'invalid-id': true,
   'not-found': true, ready: true, 'loading-error': true,
+  'configuration-required': true, 'invalid-configuration': true,
 };
 const loadingErrorDetail: ProductDetailSnapshot = {
   status: 'loading-error', route: { status: 'selected', productId: '1', source: 'local' },
@@ -362,10 +559,11 @@ if (restoredCommerce.status === 'success') {
 }
 // @ts-expect-error Persistence source arguments use only the configured sources.
 persistence.read('other');
-// @ts-expect-error Writes require a versioned, source-scoped payload.
-persistence.write('local', commerce);
-// @ts-expect-error Write payloads cannot include product prices.
-persistence.write('local', { ...persistedCommerce, price: 10 });
+declare const untrustedCommerce: unknown;
+const checkedWrite: CommerceWriteResult = persistence.write('local', untrustedCommerce);
+// @ts-expect-error Untrusted payloads do not relax source scoping.
+persistence.write('other', untrustedCommerce);
+void checkedWrite;
 // @ts-expect-error Read result data is readonly.
 restoredCommerce.data = persistedCommerce;
 

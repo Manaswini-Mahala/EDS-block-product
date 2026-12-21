@@ -1,0 +1,94 @@
+@import url('../../styles/forms.css');
+
+.user-profile .user-profile-card {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--ds-space-6);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-color-surface);
+  color: var(--ds-color-commerce-text);
+}
+
+.user-profile .user-profile-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--ds-space-3);
+  margin-bottom: var(--ds-space-4);
+}
+
+.user-profile h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  margin: 0;
+  font-size: var(--ds-font-size-heading-s);
+}
+
+.user-profile .user-profile-header button {
+  flex-shrink: 0;
+  gap: var(--ds-space-2);
+}
+
+.user-profile .user-profile-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--ds-space-3);
+}
+
+.user-profile .user-profile-error {
+  color: var(--ds-color-error);
+}
+
+.user-profile .user-profile-status {
+  color: var(--ds-color-commerce-muted);
+}
+
+.user-profile .ds-control[readonly]:not(:disabled) {
+  background: var(--ds-color-surface);
+}
+
+.user-profile .ds-control[readonly]:not(:disabled, [aria-invalid='true'], :focus-visible) {
+  border-color: color-mix(in srgb, var(--ds-color-muted) 25%, var(--ds-color-surface));
+}
+
+.user-profile .user-profile-icon {
+  display: inline-block;
+  width: var(--ds-icon-size);
+  height: var(--ds-icon-size);
+  flex: 0 0 var(--ds-icon-size);
+  background: currentcolor;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+}
+
+.user-profile .user-profile-icon-user {
+  mask-image: url('../../icons/user.svg');
+}
+
+.user-profile .user-profile-icon-edit {
+  mask-image: url('../../icons/edit.svg');
+}
+
+.user-profile [hidden] {
+  display: none;
+}
+
+@media (width >= 768px) {
+  .user-profile .generic-form-field {
+    grid-column: span var(--form-span, 12);
+  }
+}
+
+@media (width < 768px) {
+  .user-profile .user-profile-card {
+    padding: var(--ds-space-4);
+  }
+
+  .user-profile h2 {
+    font-size: var(--ds-font-size-product-title-compact);
+  }
+}

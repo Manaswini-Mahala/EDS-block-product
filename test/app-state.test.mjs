@@ -6,6 +6,10 @@ import { SourceTextModule } from 'node:vm';
 import createProductDetailContext from '../scripts/controllers/product-detail-context.js';
 import createPaymentWorkflow from '../scripts/checkout/payment-workflow.js';
 import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
+import pdpVariantFixture from './pdp-variant-fixture.js';
+import { validateCouponConfiguration } from '../scripts/config/coupons.js';
+import { session } from './auth-fixtures.mjs';
+import { customerId, recoveryKey } from './customer-payment-fixtures.mjs';
 
 const stateUrl = new URL('../scripts/state/app-state.js', import.meta.url);
 const serviceUrl = new URL('../scripts/services/product-service.js', import.meta.url);
@@ -20,11 +24,36 @@ const checkoutUrl = new URL('../scripts/services/checkout-persistence-service.js
 const checkoutImplementationUrl = new URL(`${checkoutUrl.href}?implementation`);
 const draftUrl = new URL('../scripts/services/checkout-draft-service.js', import.meta.url);
 const draftImplementationUrl = new URL(`${draftUrl.href}?implementation`);
+const preferencesCommandsUrl = new URL('../scripts/state/internal/checkout-preferences-commands.js', import.meta.url);
+const preferencesCommandsImplementationUrl = new URL(`${preferencesCommandsUrl.href}?implementation`);
 const dependencyUrls = [stateUrl, serviceUrl, resolverUrl,
+  new URL('../scripts/config/commerce.js', import.meta.url),
+  new URL('../scripts/config/orders.js', import.meta.url),
+  new URL('../scripts/services/commerce-service.js', import.meta.url),
+  new URL('../scripts/services/commerce-validation.js', import.meta.url),
+  new URL('../scripts/selectors/commerce-selectors.js', import.meta.url),
+  new URL('../scripts/state/internal/commerce-commands.js', import.meta.url),
+  new URL('../scripts/config/product-sources.js', import.meta.url),
+  preferencesCommandsUrl,
+  new URL('../scripts/state/internal/payment-commands.js', import.meta.url),
+  new URL('../scripts/state/internal/checkout-details-commands.js', import.meta.url),
   new URL('../scripts/constants/payment-constants.js', import.meta.url),
   new URL('../scripts/constants/product-constants.js', import.meta.url),
+  new URL('../scripts/events/event-bus.js', import.meta.url),
+  new URL('../scripts/events/application-events.js', import.meta.url),
+  new URL('../scripts/config/auth.js', import.meta.url),
+  new URL('../scripts/config/returns.js', import.meta.url),
+  new URL('../scripts/config/customer-http.js', import.meta.url),
+  new URL('../scripts/services/customer-http-service.js', import.meta.url),
+  new URL('../scripts/state/auth-state.js', import.meta.url),
+  new URL('../scripts/controllers/discovery-subscriptions.js', import.meta.url),
+  new URL('../scripts/controllers/commerce-subscriptions.js', import.meta.url),
   new URL('../scripts/constants/form-constants.js', import.meta.url),
   new URL('../scripts/services/payment-service.js', import.meta.url),
+  new URL('../scripts/services/account-service.js', import.meta.url),
+  new URL('../scripts/forms/customer-details-validation.js', import.meta.url),
+  new URL('../scripts/config/customer-details.js', import.meta.url),
+  new URL('../scripts/config/account.js', import.meta.url),
   new URL('../scripts/services/location-service.js', import.meta.url),
   new URL('../scripts/config/payment.js', import.meta.url),
   new URL('../scripts/selectors/payment-selectors.js', import.meta.url),
@@ -56,6 +85,7 @@ const moduleSources = new Map(await Promise.all(dependencyUrls.map(async (url) =
 ])));
 const enrichmentRecords = JSON.parse(await readFile(new URL('../data/product-enrichment.json', import.meta.url), 'utf8'));
 const couponConfiguration = JSON.parse(await readFile(new URL('../data/coupons.json', import.meta.url), 'utf8'));
+
 const catalogue = [
   {
     id: 'P001', name: 'First', brand: 'Brand A', category: 'Laptop', price: 300, specifications: { ram: '16GB' },
@@ -98,6 +128,33 @@ async function createStore(context, fetchImplementation = async (url) => (
       : fetchMock(...args)
   ));
   const sources = new Map(moduleSources);
+  if (commerce.historicalWishlist?.length) {
+    const source = metadata.value === 'dummyjson' ? 'dummyjson' : 'local';
+    commerce = { ...commerce, saved: [...(commerce.saved || []), [
+      `product-discovery.commerce.v3.${source}`,
+      JSON.stringify({
+        version: 3, source, cart: [], wishlistIds: commerce.historicalWishlist, savedForLater: [],
+      }),
+    ]] };
+  }
+  if (commerce.skuEnabled) {
+    const configUrl = new URL('../scripts/config/checkout.js', import.meta.url).href;
+    sources.set(configUrl, sources.get(configUrl).replace('export const skuCommerceEnabled = false;', 'export const skuCommerceEnabled = true;'));
+  }
+  sources.set(preferencesCommandsImplementationUrl.href, sources.get(preferencesCommandsUrl.href));
+  sources.set(preferencesCommandsUrl.href, `
+    import createCommands from './checkout-preferences-commands.js?implementation';
+    export const calls = { constructions: 0, reconciliations: 0, initialStatus: null };
+    export default function createPreferencesCommands(dependencies) {
+      calls.constructions += 1;
+      const commands = createCommands(dependencies);
+      return { ...commands, reconcileCoupon(snapshot) {
+        calls.reconciliations += 1;
+        if (calls.reconciliations === 1) calls.initialStatus = snapshot.status;
+        return commands.reconcileCoupon(snapshot);
+      } };
+    }
+  `);
   sources.set(draftImplementationUrl.href, sources.get(draftUrl.href));
   sources.set(draftUrl.href, `
     import createPersistence from './checkout-draft-service.js?implementation';
@@ -149,8 +206,9 @@ async function createStore(context, fetchImplementation = async (url) => (
     let onRead;
     export function setFailure(value) { failure = value; }
     export function setOnRead(value) { onRead = value; }
-    export default function createService() {
+    export default function createService(options = {}) {
       return createPersistence({
+        ...options,
         getStorage() {
           calls.access += 1;
           if (failure === 'access') throw new Error('Storage unavailable');
@@ -238,11 +296,26 @@ async function createStore(context, fetchImplementation = async (url) => (
   const stateModule = modules.get(stateUrl.href);
   await stateModule.link(link);
   await stateModule.evaluate();
+  modules.get(new URL('../scripts/state/auth-state.js', import.meta.url).href)
+    .namespace.authState.setIdentity('authenticated', 'restored', session(Date.now()));
+  const discoverySubscriptions = modules.get(new URL('../scripts/controllers/discovery-subscriptions.js', import.meta.url).href);
+  await discoverySubscriptions.link(link);
+  await discoverySubscriptions.evaluate();
+  const commerceSubscriptions = modules.get(new URL('../scripts/controllers/commerce-subscriptions.js', import.meta.url).href);
+  await commerceSubscriptions.link(link);
+  await commerceSubscriptions.evaluate();
   return {
     store: stateModule.namespace,
+    auth: modules.get(new URL('../scripts/state/auth-state.js', import.meta.url).href).namespace,
+    events: modules.get(new URL('../scripts/events/application-events.js', import.meta.url).href).namespace,
+    subscribeDiscoveryView: discoverySubscriptions.namespace.default,
+    subscribeCommerceView: commerceSubscriptions.namespace.default,
+    cartSelectors: modules.get(new URL('../scripts/selectors/cart-selectors.js', import.meta.url).href).namespace,
+    orderSelectors: modules.get(new URL('../scripts/selectors/order-selectors.js', import.meta.url).href).namespace,
     service: modules.get(serviceUrl.href).namespace,
     resolver: modules.get(resolverUrl.href).namespace,
     reader: modules.get(readerUrl.href).namespace,
+    preferencesCommands: modules.get(preferencesCommandsUrl.href).namespace,
     preference: modules.get(preferenceUrl.href).namespace,
     get commerce() { return modules.get(commerceUrl.href).namespace; },
     get draft() { return modules.get(draftUrl.href).namespace; },
@@ -261,6 +334,155 @@ async function createStore(context, fetchImplementation = async (url) => (
 }
 
 /* eslint-disable no-await-in-loop, no-restricted-syntax */
+const lifecyclePaymentInput = {
+  source: 'local',
+  items: [{ productId: 'P001', quantity: 1 }],
+  shippingMethodId: 'standard',
+  couponCode: null,
+  expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
+  payment: { method: 'card', outcome: 'success' },
+};
+
+test('account and blocked modes guard every legacy commerce path before no-op or persistence', async (context) => {
+  const f = await createStore(context, undefined, { count: 1, value: 'local' });
+  const { store } = f;
+  await store.initialize();
+  const scope = store.activateAccountCommerce('local');
+  store.replaceAccountCommerce(scope, {
+    source: 'local',
+    revision: 1,
+    cart: [{
+      entryId: '11111111-1111-4111-8111-111111111111',
+      productId: 'missing',
+      variantId: null,
+      quantity: 2,
+      reservedQuantity: 1,
+    }],
+    wishlist: [],
+    savedForLater: [],
+  });
+  const actions = [
+    () => store.addToCart('missing', 1),
+    () => store.setCartQuantity('absent', 0),
+    () => store.removeFromCart('absent'),
+    () => store.clearCart(),
+    () => store.setWishlistSelected('absent', false),
+    () => store.clearWishlist(),
+    () => store.moveCartItemToSaved('absent'),
+    () => store.restoreSavedItem('absent'),
+    () => store.removeSavedItem('absent'),
+    () => store.acknowledgeCartPriceChange('absent', 0),
+    () => store.resumeCommerce(),
+    () => store.retryCommercePersistence(true),
+  ];
+  for (const mode of ['account', 'blocked']) {
+    if (mode === 'blocked') store.retireCommerce();
+    const before = store.getState();
+    const writes = f.commerce.calls.writes.length;
+    const reads = f.commerce.calls.reads.length;
+    for (const action of actions) {
+      assert.throws(action, { code: 'COMMERCE_GUEST_COMMAND_BLOCKED' });
+      assert.equal(store.getState(), before);
+    }
+    assert.equal(store.clearPurchasedCartOnce('order-account', []), false);
+    const service = { submitOrder: () => assert.fail('Legacy payment must not dispatch') };
+    for (const items of [lifecyclePaymentInput.items, []]) {
+      const request = store.submitPayment(
+        { ...lifecyclePaymentInput, items },
+        '11111111-1111-4111-8111-111111111111',
+        { service },
+      );
+      await assert.rejects(request, { code: 'PAYMENT_DISABLED' });
+    }
+    await store.refreshProducts();
+    assert.equal(store.getState().cart, before.cart);
+    assert.equal(store.getState().commerce, before.commerce);
+    assert.equal(f.commerce.calls.writes.length, writes);
+    assert.equal(f.commerce.calls.reads.length, reads);
+  }
+});
+
+test('account Cart events follow commits, track reservations and suppress retirement', async (context) => {
+  const f = await createStore(context, undefined, { count: 1, value: 'local' });
+  const { store } = f;
+  await store.initialize();
+  const scope = store.activateAccountCommerce('local');
+  const facts = [];
+  const eventName = f.events.APPLICATION_EVENTS.CART_CHANGED;
+  const off = f.events.applicationEvents.subscribe(eventName, (value) => {
+    facts.push(value);
+  });
+  context.after(off);
+  const snapshot = {
+    source: 'local',
+    revision: 1,
+    cart: [{
+      entryId: '11111111-1111-4111-8111-111111111111',
+      productId: 'missing',
+      variantId: null,
+      quantity: 2,
+      reservedQuantity: 0,
+    }],
+    wishlist: [],
+    savedForLater: [],
+  };
+  store.replaceAccountCommerce(scope, snapshot);
+  await Promise.resolve();
+  assert.deepEqual(facts, [{ source: 'local' }]);
+  store.setCommerceOperation(scope, {
+    operationId: '22222222-2222-4222-8222-222222222222',
+    command: { kind: 'cart-add', input: { productId: 'missing', quantity: 1, variantId: null } },
+    originalRevision: 1,
+    outcome: 'pending',
+    refresh: 'not-needed',
+    receipt: null,
+    failure: null,
+  });
+  await Promise.resolve();
+  assert.equal(facts.length, 1);
+  store.replaceAccountCommerce(scope, {
+    ...snapshot, revision: 2, cart: [{ ...snapshot.cart[0], reservedQuantity: 1 }],
+  });
+  await Promise.resolve();
+  assert.equal(facts.length, 2);
+  store.replaceAccountCommerce(scope, {
+    ...snapshot,
+    revision: 3,
+    cart: [{ ...snapshot.cart[0], entryId: '33333333-3333-4333-8333-333333333333' }],
+  });
+  store.retireCommerce();
+  await Promise.resolve();
+  assert.equal(facts.length, 3);
+  assert(facts.every((value) => Object.keys(value).join(',') === 'source'));
+});
+
+test('reentrant retirement prevents later subscribers receiving retired private snapshots', async (context) => {
+  const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
+  await store.initialize();
+  const scope = store.activateAccountCommerce('local');
+  const offFirst = store.subscribe((value) => {
+    if (value.cart.some((entry) => entry.productId === 'private')) store.retireCommerce();
+  });
+  const seen = [];
+  const offSecond = store.subscribe((value) => { seen.push(value); });
+  context.after(() => { offFirst(); offSecond(); });
+  store.replaceAccountCommerce(scope, {
+    source: 'local',
+    revision: 1,
+    cart: [{
+      entryId: '11111111-1111-4111-8111-111111111111',
+      productId: 'private',
+      variantId: null,
+      quantity: 1,
+      reservedQuantity: 0,
+    }],
+    wishlist: [],
+    savedForLater: [],
+  });
+  assert.equal(store.getState().commerce.mode, 'blocked');
+  assert(seen.every((value) => value.cart.length === 0));
+});
+
 test('current payment submission coalesces duplicate activation and publishes the result', async (context) => {
   const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
   await store.initialize();
@@ -317,25 +539,22 @@ test('uncertain current payment submissions remain identifiable without blocking
   assert.equal(store.getState().payment.submissionId, '33333333-3333-4333-8333-333333333333');
 });
 
-const lifecyclePaymentInput = {
-  source: 'local',
-  items: [{ productId: 'P001', quantity: 1 }],
-  shippingMethodId: 'standard',
-  couponCode: null,
-  expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
-  payment: { method: 'card', outcome: 'success' },
-};
-
 for (const operation of ['submit', 'submission', 'order']) {
   for (const mismatch of ['source', 'order', 'submission']) {
     if (operation === 'order' && mismatch === 'submission') continue;
     test(`${operation} rejects inconsistent ${mismatch} before successful state publication`, async (context) => {
       const { store } = await createStore(context, undefined, { count: 1, value: 'local' });
       const id = '11111111-1111-4111-8111-111111111111';
-      const order = { source: mismatch === 'source' ? 'dummyjson' : 'local',
-        orderId: mismatch === 'order' ? 'wrong-order' : id };
-      const result = { status: 'successful', orderId: id, order,
-        submissionId: mismatch === 'submission' ? 'wrong-submission' : id };
+      const order = {
+        source: mismatch === 'source' ? 'dummyjson' : 'local',
+        orderId: mismatch === 'order' ? 'wrong-order' : id,
+      };
+      const result = {
+        status: 'successful',
+        orderId: id,
+        order,
+        submissionId: mismatch === 'submission' ? 'wrong-submission' : id,
+      };
       const service = {
         submitOrder: async () => result,
         getSubmission: async () => result,
@@ -362,9 +581,14 @@ test('workflow admission is checked after processing publication immediately bef
   context.after(store.subscribe((value) => {
     if (value.payment.status === 'processing') current = false;
   }));
-  await assert.rejects(store.submitPayment(lifecyclePaymentInput,
-    '11111111-1111-4111-8111-111111111111', { service, canSubmit: () => current }),
-  (error) => error.code === 'PAYMENT_DISABLED');
+  await assert.rejects(
+    store.submitPayment(
+      lifecyclePaymentInput,
+      '11111111-1111-4111-8111-111111111111',
+      { service, canSubmit: () => current },
+    ),
+    (error) => error.code === 'PAYMENT_DISABLED',
+  );
 });
 
 test('optional confirmation lookup cannot replace its verified order with another order or failure', async (context) => {
@@ -378,10 +602,16 @@ test('optional confirmation lookup cannot replace its verified order with anothe
   await store.loadCompletedOrder('verified-order', { service });
   const verified = store.getState();
   for (const status of ['successful', 'failed']) {
-    response = { status, submissionId: id, orderId: status === 'successful' ? 'other-order' : null,
-      ...(status === 'successful' ? { order: { source: 'local', orderId: 'other-order' } } : {}) };
-    await assert.rejects(store.checkPaymentSubmission(id, { service, expectedOrderId: 'verified-order' }),
-      { code: 'INVALID_DATA' });
+    response = {
+      status,
+      submissionId: id,
+      orderId: status === 'successful' ? 'other-order' : null,
+      ...(status === 'successful' ? { order: { source: 'local', orderId: 'other-order' } } : {}),
+    };
+    await assert.rejects(
+      store.checkPaymentSubmission(id, { service, expectedOrderId: 'verified-order' }),
+      { code: 'INVALID_DATA' },
+    );
     assert.equal(store.getState(), verified);
   }
 });
@@ -428,14 +658,22 @@ test('payment reset during publication protects same-key replacement and its fin
   context.after(store.subscribe((snapshot) => assert.equal(snapshot, store.getState())));
   const retired = store.submitPayment(lifecyclePaymentInput, id, { service });
   const processing = store.getState();
-  const oldResult = { submissionId: id, status: 'successful', orderId: 'old-order',
-    order: { source: 'local', orderId: 'old-order' } };
+  const oldResult = {
+    submissionId: id,
+    status: 'successful',
+    orderId: 'old-order',
+    order: { source: 'local', orderId: 'old-order' },
+  };
   old.resolve(oldResult);
   assert.equal(await retired, oldResult);
   assert.equal(store.getState(), processing);
   assert.equal(store.submitPayment(replacementInput, id, { service }), replacement);
-  const currentResult = { submissionId: id, status: 'successful', orderId: 'current-order',
-    order: { source: 'local', orderId: 'current-order' } };
+  const currentResult = {
+    submissionId: id,
+    status: 'successful',
+    orderId: 'current-order',
+    order: { source: 'local', orderId: 'current-order' },
+  };
   current.resolve(currentResult);
   assert.equal(await replacement, currentResult);
   assert.equal(store.getState().payment.orderId, 'current-order');
@@ -492,8 +730,14 @@ for (const operation of ['submit', 'submit-error', 'submission', 'order', 'qr'])
       await assert.rejects(request, (actual) => actual === error);
     } else {
       const result = operation === 'qr' ? 'retired-qr'
-        : { submissionId: id, status: 'successful', orderId: id, paymentMethod: 'cod',
-          source: 'local', order: { orderId: id, source: 'local' } };
+        : {
+          submissionId: id,
+          status: 'successful',
+          orderId: id,
+          paymentMethod: 'cod',
+          source: 'local',
+          order: { orderId: id, source: 'local' },
+        };
       pending.resolve(result);
       assert.equal(await request, result);
     }
@@ -527,8 +771,12 @@ test('payment projection ownership spans different operation keys without blocki
   qr.resolve('current-qr');
   assert.equal(await loadingQr, 'current-qr');
   const current = store.getState();
-  const recovered = { submissionId: secondId, status: 'successful', orderId: 'older-order',
-    order: { source: 'local', orderId: 'older-order' } };
+  const recovered = {
+    submissionId: secondId,
+    status: 'successful',
+    orderId: 'older-order',
+    order: { source: 'local', orderId: 'older-order' },
+  };
   recovery.resolve(recovered);
   assert.equal(await checking, recovered);
   assert.equal(store.getState(), current);
@@ -550,13 +798,21 @@ test('payment projection keeps the newer submission when an older distinct ID su
   const first = store.submitPayment(lifecyclePaymentInput, firstId, { service });
   const second = store.submitPayment(lifecyclePaymentInput, secondId, { service });
   const processing = store.getState();
-  const oldResult = { submissionId: firstId, status: 'successful', orderId: 'old-order',
-    order: { source: 'local', orderId: 'old-order' } };
+  const oldResult = {
+    submissionId: firstId,
+    status: 'successful',
+    orderId: 'old-order',
+    order: { source: 'local', orderId: 'old-order' },
+  };
   old.resolve(oldResult);
   assert.equal(await first, oldResult);
   assert.equal(store.getState(), processing);
-  const result = { submissionId: secondId, status: 'successful', orderId: 'current-order',
-    order: { source: 'local', orderId: 'current-order' } };
+  const result = {
+    submissionId: secondId,
+    status: 'successful',
+    orderId: 'current-order',
+    order: { source: 'local', orderId: 'current-order' },
+  };
   current.resolve(result);
   assert.equal(await second, result);
   assert.equal(store.getState().payment.submissionId, secondId);
@@ -865,15 +1121,15 @@ test('Checkout draft opt-in preserves incomplete details, fixed expiry, privacy 
   assert.equal(draft.calls.reads, 0);
   assert.equal(draft.calls.writes, 0);
   draft.setFailure('read');
-  store.initializeCheckoutDraft();
+  store.initializeCheckoutDraft('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   assert.equal(store.getState().checkoutDraft.readStatus, 'storage-error');
   draft.setFailure('');
   store.retryCheckoutDraft();
   assert.equal(store.getState().checkoutDraft.readStatus, 'empty');
-  assert.equal(draft.calls.reads, 4);
+  assert.equal(draft.calls.reads, 5);
   assert.equal(draft.calls.writes, 0);
   store.setContactDetails({ email: 'incomplete@', contactNote: 'Runtime only' });
-  const key = 'product-discovery.checkout-draft.v3.local';
+  const key = 'product-discovery.checkout-draft.v4.local';
   const first = JSON.parse(draft.values.get(key));
   assert.equal(first.contact.values.email, 'incomplete@');
   assert.equal(Object.hasOwn(first.contact.values, 'contactNote'), false);
@@ -889,7 +1145,7 @@ test('Checkout draft opt-in preserves incomplete details, fixed expiry, privacy 
   assert.equal(JSON.parse(draft.values.get(key)).contact.values.email, 'newer@');
   store.clearCheckoutDetails();
   const { writes } = draft.calls;
-  store.initializeCheckoutDraft();
+  store.initializeCheckoutDraft('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   store.initializeContactDetails(schema, Symbol('second'));
   assert.equal(store.getState().checkoutDetails.contact.email, '');
   assert.equal(draft.values.has(key), false);
@@ -924,7 +1180,11 @@ test('Checkout draft restores geography parent-first without writes and never ov
   const contact = normalizeConfigurationDocuments(contactRaw, undefined, 1, dialCountryOptions);
   const createdAt = Date.now();
   const saved = {
-    version: 1,
+    version: 4,
+    ownerCustomerId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    checkoutId: null,
+    billingAddress: { fieldTypes: {}, values: {} },
+    billingSameAsDelivery: true,
     source: 'local',
     createdAt,
     expiresAt: createdAt + 1800000,
@@ -940,11 +1200,11 @@ test('Checkout draft restores geography parent-first without writes and never ov
     { count: 1, value: 'local' },
     {},
     {},
-    { saved: [['product-discovery.checkout-draft.v1.local', JSON.stringify(saved)]] },
+    { saved: [['product-discovery.checkout-draft.v4.local', JSON.stringify(saved)]] },
   );
   store.initializeContactDetails(contact, Symbol('contact'));
   store.setContactDetails({ email: 'newer@' });
-  store.initializeCheckoutDraft();
+  store.initializeCheckoutDraft('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   store.initializeDeliveryAddressDetails(address, Symbol('address'));
   assert.equal(store.getState().checkoutDetails.contact.email, 'newer@');
   assert.equal(store.getState().checkoutDetails.deliveryAddress.country, 'IN');
@@ -962,7 +1222,7 @@ test('Billing state shares address rules, preserves independent values and assoc
   const schema = normalizeConfigurationDocuments(raw, undefined, 1, addressOptionProviders);
   const contactSchema = normalizeConfigurationDocuments(contactRaw, undefined, 1, dialCountryOptions);
   const { store, draft } = await createStore(context, undefined, { count: 1, value: 'local' });
-  store.initializeCheckoutDraft();
+  store.initializeCheckoutDraft('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   store.initializeContactDetails(contactSchema, Symbol('contact'));
   store.setContactDetails({ firstName: 'Private Preview', lastName: 'Person', email: 'private@example.test' });
   store.initializeDeliveryAddressDetails(schema, Symbol('delivery'));
@@ -980,7 +1240,7 @@ test('Billing state shares address rules, preserves independent values and assoc
   assert.equal(store.getState().checkoutDetails.deliveryAddress, delivery);
   assert.throws(() => store.setDeliveryAddressDetails({ city: 'IN-KA-BLR' }, 'billing'));
   assert.equal(store.getState().checkoutDetails.billingAddress, independent);
-  const key = 'product-discovery.checkout-draft.v3.local';
+  const key = 'product-discovery.checkout-draft.v4.local';
   const { checkoutDraft, checkoutDetails } = store.getState();
   store.setSort('name-desc');
   await store.loadUpiQr({ service: { getUpiQr: async () => 'cached-qr' } });
@@ -992,7 +1252,7 @@ test('Billing state shares address rules, preserves independent values and assoc
   assert.equal(store.getConfirmedDeliveryDetails('other-order'), null);
   assert.equal(store.getConfirmedDeliveryDetails('order_123').addressLine1, 'Delivery');
   const saved = draft.values.get(key);
-  assert.equal(JSON.parse(saved).version, 3);
+  assert.equal(JSON.parse(saved).version, 4);
   assert.equal(JSON.parse(saved).checkoutId, 'order_123');
   store.setBillingSameAsDelivery(false);
   assert.equal(JSON.parse(draft.values.get(key)).expiresAt, JSON.parse(saved).expiresAt);
@@ -1008,7 +1268,7 @@ test('Billing state shares address rules, preserves independent values and assoc
     {},
     { saved: [[key, draft.values.get(key)]] },
   );
-  restored.store.initializeCheckoutDraft();
+  restored.store.initializeCheckoutDraft('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   restored.store.initializeDeliveryAddressDetails(schema, Symbol('restored'), 'billing');
   assert.deepEqual(restored.store.getState().checkoutDetails.billingAddress, independent);
   assert.equal(restored.store.getState().checkoutDetails.billingSameAsDelivery, false);
@@ -1034,15 +1294,13 @@ test('customer edits invalidate order ownership before publication, including fa
   const addressRaw = JSON.parse(await readFile(new URL('./fixtures/forms-da-address.json', import.meta.url)));
   const contactRaw = JSON.parse(await readFile(new URL('./fixtures/forms-da-contact.json', import.meta.url)));
   const { store, draft } = await createStore(context, undefined, { count: 1, value: 'local' });
-  store.initializeCheckoutDraft();
-  store.initializeContactDetails(
-    normalizeConfigurationDocuments(contactRaw, undefined, 1, dialCountryOptions), Symbol('contact'),
-  );
+  store.initializeCheckoutDraft('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  store.initializeContactDetails(normalizeConfigurationDocuments(contactRaw, undefined, 1, dialCountryOptions), Symbol('contact'));
   const address = normalizeConfigurationDocuments(addressRaw, undefined, 1, addressOptionProviders);
   store.initializeDeliveryAddressDetails(address, Symbol('delivery'));
   store.initializeDeliveryAddressDetails(address, Symbol('billing'), 'billing');
   store.setContactDetails({ firstName: 'Original', lastName: 'Example' });
-  const key = 'product-discovery.checkout-draft.v3.local';
+  const key = 'product-discovery.checkout-draft.v4.local';
   const edits = [
     () => store.setContactDetails({ firstName: 'Changed' }),
     () => store.setDeliveryAddressDetails({ addressLine1: 'Changed delivery' }),
@@ -1258,6 +1516,31 @@ test('dynamic Contact State reconciles fields, isolates preferences and rejects 
   store.releaseContactDetails(owner);
 });
 
+test('preferences factory registers one immediate private reconciliation hook through the facade', async (context) => {
+  const setup = await createStore(context, undefined, { count: 1, value: 'local' });
+  const { store, preferencesCommands, reader } = setup;
+  assert.equal(preferencesCommands.calls.constructions, 1);
+  assert.equal(preferencesCommands.calls.reconciliations, 1);
+  assert.equal(preferencesCommands.calls.initialStatus, 'idle');
+  assert.equal(reader.reads, 0);
+  assert.equal(Object.hasOwn(store, 'reconcileCoupon'), false);
+  await store.initialize();
+  assert.equal(preferencesCommands.calls.reconciliations, 3);
+  store.initializeCheckoutPreferences();
+  assert.equal(preferencesCommands.calls.reconciliations, 4);
+  const calls = preferencesCommands.calls.reconciliations;
+  const unsubscribe = store.subscribe(() => {});
+  assert.equal(preferencesCommands.calls.reconciliations, calls);
+  store.initializeCheckoutPreferences();
+  assert.equal(preferencesCommands.calls.reconciliations, calls);
+  store.setShippingMethod('express');
+  assert.equal(preferencesCommands.calls.reconciliations, calls + 1);
+  await setup.importTwice();
+  assert.equal(preferencesCommands.calls.constructions, 1);
+  assert.equal(preferencesCommands.calls.reconciliations, calls + 1);
+  unsubscribe();
+});
+
 ['local', 'dummyjson'].forEach((source) => {
   const productId = source === 'local' ? 'P002' : '2';
   const key = `product-discovery.checkout-preferences.v1.${source}`;
@@ -1344,7 +1627,9 @@ test('dynamic Contact State reconciles fields, isolates preferences and rejects 
   };
 
   test(`${source}: shipping is guarded, immutable, no-op stable and reentrant`, async (context) => {
-    const { store, commerce } = await createStore(context, fetchCatalogue, metadata);
+    const { store, commerce } = await createStore(context, fetchCatalogue, metadata, {}, {
+      historicalWishlist: [productId],
+    });
     const idle = store.getState();
     [null, 1, {}, 'Express', 'unknown', ' express'].forEach((id) => {
       assert.throws(() => store.setShippingMethod(id));
@@ -1663,6 +1948,19 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
     wishlistIds: [],
     savedForLater: [],
     catalogueRefresh: { status: 'idle', error: null },
+    commerce: {
+      mode: 'guest',
+      status: 'idle',
+      source: null,
+      owner: null,
+      backendRevision: null,
+      stale: false,
+      wishlistMetadata: Object.create(null),
+      operation: null,
+      failure: null,
+      recoveryStatus: 'clear',
+      blockReason: null,
+    },
     commercePersistence: { readStatus: 'idle', writeStatus: 'idle' },
     selectedCurrency: 'USD',
     currencySource: 'fallback',
@@ -1697,10 +1995,10 @@ test('starts with an immutable idle snapshot and the agreed defaults without fet
   assert.equal(fetchMock.mock.callCount(), 0);
 });
 
-async function createCommerceStore(context, products = apiCatalogue) {
+async function createCommerceStore(context, products = apiCatalogue, historicalWishlist = []) {
   const result = await createStore(context, async () => apiResponse(products), {
     count: 1, value: 'dummyjson',
-  });
+  }, {}, { historicalWishlist });
   await result.store.initialize();
   return result;
 }
@@ -1717,7 +2015,7 @@ test('Block 10 atomic saved moves, retained stock errors, price acknowledgment a
         id: 'item', name: 'Item', price, stock, availability: true,
       }],
     };
-  }, { count: 1, value: 'local' });
+  }, { count: 1, value: 'local' }, {}, { historicalWishlist: ['item'] });
   const { store } = fixture;
   await store.initialize();
   store.setWishlistSelected('item', true);
@@ -1765,7 +2063,9 @@ test('completed order subtracts only purchased quantities once and preserves wis
     },
   });
   try {
-    const { store, commerce } = await createStore(context, undefined, { count: 1, value: 'local' });
+    const { store, commerce } = await createStore(context, undefined, { count: 1, value: 'local' }, {}, {
+      historicalWishlist: ['P003'],
+    });
     await store.initialize();
     store.addToCart('P001', 4);
     store.addToCart('P002', 2);
@@ -1797,13 +2097,18 @@ test('workflow retains successful recovery through real cart-write and journal-f
   const journal = new Map();
   let finalizationDenied = false;
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', { configurable: true, value: { sessionStorage: {
-    getItem: (key) => journal.get(key) ?? null,
-    setItem: (key, value) => {
-      if (finalizationDenied && JSON.parse(value).orders.repair_order?.completed) throw new Error('Denied');
-      journal.set(key, value);
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      sessionStorage: {
+        getItem: (key) => journal.get(key) ?? null,
+        setItem: (key, value) => {
+          if (finalizationDenied && JSON.parse(value).orders.repair_order?.completed) throw new Error('Denied');
+          journal.set(key, value);
+        },
+      },
     },
-  } } });
+  });
   context.after(() => {
     if (previous) Object.defineProperty(globalThis, 'window', previous);
     else delete globalThis.window;
@@ -1812,20 +2117,29 @@ test('workflow retains successful recovery through real cart-write and journal-f
   await store.initialize();
   store.addToCart('P001', 3);
   const markers = new Map();
-  const markerKey = 'product-discovery.payment-submission.v1.local';
-  const recovery = createPaymentRecoveryService({ source: 'local', getStorage: () => ({
-    getItem: (key) => markers.get(key) ?? null,
-    setItem: (key, value) => markers.set(key, value),
-    removeItem: (key) => markers.delete(key),
-  }) });
+  const markerKey = recoveryKey();
+  const recovery = createPaymentRecoveryService({
+    source: 'local',
+    customerId,
+    isCurrent: () => true,
+    getStorage: () => ({
+      getItem: (key) => markers.get(key) ?? null,
+      setItem: (key, value) => markers.set(key, value),
+      removeItem: (key) => markers.delete(key),
+    }),
+  });
   const id = '11111111-1111-4111-8111-111111111111';
-  recovery.remember(id);
+  recovery.remember(id, [{ productId: 'P001', quantity: 1 }]);
   const order = { orderId: 'repair_order', source: 'local', lines: [{ productId: 'P001', quantity: 1 }] };
   const workflow = createPaymentWorkflow({
-    source: 'local', recovery,
+    source: 'local',
+    recovery,
+    discoverPaymentSubmission: () => assert.fail('Must recover by the original reference'),
     createSubmissionId: () => assert.fail('Must recover'),
     submitPayment: () => assert.fail('Completed order must not be paid again'),
-    checkPaymentSubmission: async () => ({ submissionId: id, status: 'successful', orderId: order.orderId, order }),
+    checkPaymentSubmission: async () => ({
+      submissionId: id, status: 'successful', orderId: order.orderId, order,
+    }),
     clearPurchasedCartOnce: store.clearPurchasedCartOnce,
   });
   const owner = { isCurrent: () => true, authorizeSubmission: () => assert.fail('Must recover') };
@@ -1834,17 +2148,18 @@ test('workflow retains successful recovery through real cart-write and journal-f
   assert.equal(failedWrite.kind, 'successful');
   assert.equal(failedWrite.cart, 'pending');
   assert.equal(store.getState().cart[0].quantity, 3);
-  assert.equal(markers.get(markerKey), id);
+  assert.equal(JSON.parse(markers.get(markerKey)).submissionId, id);
   commerce.setFailure('');
   finalizationDenied = true;
   const failedJournal = await workflow.recoverOrSubmitPayment({ method: 'cod', outcome: 'success' }, owner);
   assert.equal(failedJournal.kind, 'successful');
   assert.equal(failedJournal.cart, 'pending');
   assert.equal(store.getState().cart[0].quantity, 2);
-  assert.equal(markers.get(markerKey), id);
+  assert.equal(JSON.parse(markers.get(markerKey)).submissionId, id);
   finalizationDenied = false;
   const completed = await workflow.recoverOrSubmitPayment({ method: 'cod', outcome: 'success' }, owner);
   assert.equal(completed.cart, 'reconciled');
+  await workflow.reconcileCompletedOrder(order, () => true);
   assert.equal(markers.has(markerKey), false);
   store.addToCart('P001', 1);
   await workflow.reconcileCompletedOrder(order, () => true);
@@ -1880,15 +2195,14 @@ test('coupon minimum revalidates quantities and variants and removes an ineligib
 test('coupon expiry without cart changes clears entitlement and preserves valid failed replacements', async (context) => {
   context.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-14T00:00:00Z') });
   const rules = structuredClone(couponConfiguration);
-  rules.coupons.find((coupon) => coupon.code === 'COUPON').expiresAt =
-    new Date(Date.now() + 1000).toISOString();
+  rules.coupons.find((coupon) => coupon.code === 'COUPON').expiresAt = new Date(Date.now() + 1000).toISOString();
   const { store, commerce } = await createStore(context, async (url) => ({
     ok: true, json: async () => (url.href.endsWith('/data/coupons.json') ? rules : catalogue),
   }), { count: 1, value: 'local' });
   await store.initialize();
   store.addToCart('P002', 1);
   await store.applyCoupon('COUPON');
-  const cart = store.getState().cart;
+  const { cart } = store.getState();
   const applied = store.getState().checkout.appliedCoupon;
   await store.applyCoupon('EXPIRED10');
   assert.equal(store.getState().checkout.appliedCoupon, applied);
@@ -1932,7 +2246,7 @@ test('variant cart mutations, persistence and completed removal are configuratio
   const variantId = product.variantGroups[0].options[1].id;
   const { store, commerce } = await createStore(context, async () => ({
     ok: true, json: async () => [product],
-  }), { count: 1, value: 'local' });
+  }), { count: 1, value: 'local' }, {}, { historicalWishlist: [product.id] });
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const markers = new Map();
   Object.defineProperty(globalThis, 'window', {
@@ -1985,6 +2299,264 @@ test('variant cart mutations, persistence and completed removal are configuratio
   }
 });
 
+async function skuStore(context, raw = pdpVariantFixture('item', 'https://store.test'), commerce = {}) {
+  return createStore(context, async () => ({
+    ok: true, json: async () => structuredClone([raw]),
+  }), { count: 1, value: 'local' }, {}, { skuEnabled: true, ...commerce });
+}
+
+test('SKU commerce: explicit defaults, independent stock, aggregation and saved v3 restoration', async (context) => {
+  const { store, commerce, cartSelectors } = await skuStore(context);
+  await store.initialize();
+  assert.throws(() => store.addToCart('item', 1), /explicit valid SKU/);
+  assert.throws(() => store.addToCart('item', 1, 'red'), /explicit valid SKU/);
+  store.addToCart('item', 1, 'red-small');
+  store.addToCart('item', 1, 'red-small');
+  store.addToCart('item', 2, 'blue-large');
+  assert.deepEqual(
+    store.getState().cart.map(({ variantId, quantity }) => [variantId, quantity]),
+    [['red-small', 2], ['blue-large', 2]],
+  );
+  assert.throws(() => store.addToCart('item', 1, 'blue-large'), /stock/);
+  assert.throws(() => store.addToCart('item', 1, 'black-small'), /stock|unavailable/);
+  assert.throws(() => store.setCartQuantity('item', 4, 'red-small'), /stock/);
+  const product = store.getState().products[0];
+  assert.equal(cartSelectors.selectAddCapacity(store.getState(), product, 'red-small'), 1);
+  store.moveCartItemToSaved('item', 'blue-large');
+  const saved = JSON.parse(commerce.values.get('product-discovery.commerce.v3.local'));
+  assert.equal(saved.version, 3);
+  assert.equal(saved.cart[0].variantId, 'red-small');
+  assert.deepEqual(saved.savedForLater, [{ productId: 'item', variantId: 'blue-large' }]);
+  const reloaded = await skuStore(context, undefined, { saved: [...commerce.values] });
+  await reloaded.store.initialize();
+  assert.equal(reloaded.commerce.calls.writes.length, 0);
+  reloaded.store.restoreSavedItem('item', 'blue-large');
+  assert.deepEqual(
+    reloaded.store.getState().cart.map(({ variantId, quantity }) => [variantId, quantity]),
+    [['red-small', 2], ['blue-large', 1]],
+  );
+});
+
+test('SKU commerce: shared inventory uses product totals and unknown stock remains unverified', async (context) => {
+  const raw = pdpVariantFixture('item', 'https://store.test');
+  raw.variants.inventory = 'shared';
+  raw.stock = 4;
+  raw.variants.skus.forEach((sku) => { delete sku.overrides.stock; });
+  const { store, cartSelectors } = await skuStore(context, raw);
+  await store.initialize();
+  store.addToCart('item', 3, 'red-small');
+  store.addToCart('item', 1, 'blue-large');
+  assert.throws(() => store.addToCart('item', 1, 'blue-large'), /stock/);
+  assert.throws(() => store.setCartQuantity('item', 2, 'blue-large'), /stock/);
+  store.setCartQuantity('item', 2, 'red-small');
+  store.setCartQuantity('item', 2, 'blue-large');
+  assert.equal(cartSelectors.selectAddCapacity(store.getState(), store.getState().products[0], 'red-small'), 0);
+  delete raw.stock;
+  await store.refreshProducts();
+  store.addToCart('item', 1, 'blue-large');
+  const view = cartSelectors.selectCart(store.getState(), null);
+  assert.equal(view.canCheckout, false);
+  assert(view.lines.every((line) => line.issues.includes('Stock quantity could not be verified.')));
+});
+
+test('SKU commerce: removed, omitted and unknown identities remain visible without substitution', async (context) => {
+  const raw = pdpVariantFixture('item', 'https://store.test');
+  const { store, cartSelectors } = await skuStore(context, raw);
+  await store.initialize();
+  store.addToCart('item', 2, 'blue-large');
+  raw.variants.skus = raw.variants.skus.filter((sku) => sku.id !== 'blue-large');
+  await store.refreshProducts();
+  const retained = store.getState().cart[0];
+  assert.equal(retained.variantId, 'blue-large');
+  assert.equal(retained.quantity, 2);
+  const view = cartSelectors.selectCart(store.getState(), {
+    status: 'ready',
+    amounts: {},
+    configurationAmounts: {
+      [cartSelectors.cartPriceKey('item', 'blue-large')]: {
+        currency: 'USD', fractionDigits: 2, minorUnits: 1500,
+      },
+    },
+  });
+  assert.equal(view.lines[0].product, undefined);
+  assert.equal(view.lines[0].unitPrice, null);
+  assert.equal(view.canCheckout, false);
+  assert.throws(() => store.addToCart('item', 1, 'blue-large'), /valid SKU/);
+  store.setCartQuantity('item', 1, 'blue-large');
+  store.moveCartItemToSaved('item', 'blue-large');
+  assert.throws(() => store.restoreSavedItem('item', 'blue-large'), /valid SKU/);
+  assert.equal(store.getState().savedForLater[0].variantId, 'blue-large');
+  const cart = [undefined, 'unknown', 'red-small'].map((variantId) => ({
+    productId: 'item',
+    ...(variantId ? { variantId } : {}),
+    quantity: 1,
+    referenceUnitPriceMinor: null,
+  }));
+  const saved = [['product-discovery.commerce.v3.local', JSON.stringify({
+    version: 3, source: 'local', cart, wishlistIds: [], savedForLater: [],
+  })]];
+  const loaded = await skuStore(context, raw, { saved });
+  const restored = await loaded.store.initialize();
+  assert.deepEqual(restored.cart.map((entry) => entry.variantId), [undefined, 'unknown', 'red-small']);
+});
+
+test('SKU commerce: shared checkout totals, coupons and one display quote resolve every line', async (context) => {
+  const { store, orderSelectors, cartSelectors } = await skuStore(context);
+  await store.initialize();
+  store.addToCart('item', 2, 'red-small');
+  store.addToCart('item', 1, 'blue-large');
+  const definition = validateCouponConfiguration(couponConfiguration).coupons
+    .find((coupon) => coupon.code === 'FLAT10');
+  const calculated = orderSelectors.calculateOrderTotals(store.getState(), definition, 'express');
+  assert.equal(calculated.totals.subtotal.minorUnits, 3500);
+  assert.equal(calculated.totals.discount.minorUnits, 1000);
+  assert.equal(calculated.totals.tax.minorUnits, 450);
+  assert.equal(calculated.totals.total.minorUnits, 3949);
+  const quote = { base: 'USD', target: 'USD', rate: 1 };
+  const pricing = {
+    status: 'ready',
+    quote,
+    amounts: {},
+    configurationAmounts: {
+      [cartSelectors.cartPriceKey('item', 'red-small')]: { currency: 'USD', fractionDigits: 2, minorUnits: 1000 },
+      [cartSelectors.cartPriceKey('item', 'blue-large')]: { currency: 'USD', fractionDigits: 2, minorUnits: 1500 },
+    },
+  };
+  const result = orderSelectors.selectOrder(store.getState(), pricing, {
+    shippingMethodId: 'express',
+    appliedCoupon: { definition },
+    coupon: { status: 'valid' },
+    persistence: { readStatus: 'empty', writeStatus: 'idle' },
+  }, { convertMoney: (money) => money });
+  assert.equal(result.canProceed, true);
+  assert.equal(result.display.total.minorUnits, 3949);
+});
+
+test('SKU commerce: production activation blocks direct additions, saved restoration and payment dispatch', async (context) => {
+  const { store, cartSelectors } = await skuStore(context, undefined, { skuEnabled: false });
+  await store.initialize();
+  assert.equal(cartSelectors.canPurchaseProduct(store.getState().products[0]), false);
+  assert.throws(() => store.addToCart('item', 1, 'red-small'), /not available yet/);
+  let submissions = 0;
+  await assert.rejects(store.submitPayment({
+    source: 'local',
+    items: [{ productId: 'item', variantId: 'red-small', quantity: 1 }],
+    shippingMethodId: 'standard',
+    couponCode: null,
+    expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 1180 },
+    payment: { method: 'cod', outcome: 'success' },
+  }, '11111111-1111-4111-8111-111111111111', {
+    service: { submitOrder: () => { submissions += 1; } },
+  }), (error) => error.code === 'PAYMENT_DISABLED');
+  assert.equal(submissions, 0);
+  await assert.rejects(store.submitPayment({
+    source: 'local',
+    items: [{ productId: 'removed-item', variantId: 'blue-large', quantity: 1 }],
+    shippingMethodId: 'standard',
+    couponCode: null,
+    expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 1770 },
+    payment: { method: 'cod', outcome: 'success' },
+  }, '22222222-2222-4222-8222-222222222222', {
+    service: { submitOrder: () => { submissions += 1; } },
+  }), (error) => error.code === 'PAYMENT_DISABLED');
+  assert.equal(submissions, 0);
+  const enabled = await skuStore(context);
+  await enabled.store.initialize();
+  enabled.store.addToCart('item', 2, 'red-small');
+  enabled.store.addToCart('item', 1, 'blue-large');
+  enabled.store.moveCartItemToSaved('item', 'blue-large');
+  const reloaded = await skuStore(context, undefined, {
+    skuEnabled: false, saved: [...enabled.commerce.values],
+  });
+  await reloaded.store.initialize();
+  assert.throws(() => reloaded.store.restoreSavedItem('item', 'blue-large'), /not available yet/);
+  assert.throws(() => reloaded.store.setCartQuantity('item', 3, 'red-small'), /not available yet/);
+  reloaded.store.setCartQuantity('item', 1, 'red-small');
+  const state = reloaded.store.getState();
+  const pricing = {
+    status: 'ready',
+    quote: { base: 'USD', target: 'USD', rate: 1 },
+    amounts: {},
+    configurationAmounts: {
+      [reloaded.cartSelectors.cartPriceKey('item', 'red-small')]: {
+        currency: 'USD', fractionDigits: 2, minorUnits: 1000,
+      },
+    },
+  };
+  const view = reloaded.cartSelectors.selectCart(state, pricing);
+  assert.equal(view.canCheckout, false);
+  assert.deepEqual(view.lines[0].issues, ['Purchasing SKU configurations is not available yet.']);
+  assert.equal(view.saved[0].canRestore, false);
+  const order = reloaded.orderSelectors.selectOrder(state, pricing, state.checkout, {
+    convertMoney: (money) => money,
+  });
+  assert.equal(order.calculationValid, true);
+  assert.equal(order.canProceed, false);
+  assert.equal(reloaded.store.getState().cart[0].variantId, 'red-small');
+});
+
+test('SKU commerce: pending recovery removes only purchased SKU quantities once', async (context) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const journal = new Map();
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      sessionStorage: {
+        getItem: (key) => journal.get(key) ?? null,
+        setItem: (key, value) => journal.set(key, value),
+      },
+    },
+  });
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else delete globalThis.window;
+  });
+  const { store } = await skuStore(context);
+  await store.initialize();
+  store.addToCart('item', 3, 'red-small');
+  store.addToCart('item', 2, 'blue-large');
+  const markers = new Map();
+  const recovery = createPaymentRecoveryService({
+    source: 'local',
+    customerId,
+    isCurrent: () => true,
+    getStorage: () => ({
+      getItem: (key) => markers.get(key) ?? null,
+      setItem: (key, value) => markers.set(key, value),
+      removeItem: (key) => markers.delete(key),
+    }),
+  });
+  const id = '11111111-1111-4111-8111-111111111111';
+  recovery.remember(id, [{ productId: 'item', variantId: 'blue-large', quantity: 1 }]);
+  const order = Object.freeze({
+    orderId: 'sku_order',
+    source: 'local',
+    lines: Object.freeze([{ productId: 'item', variantId: 'blue-large', quantity: 1 }]),
+  });
+  const before = JSON.stringify(order);
+  const workflow = createPaymentWorkflow({
+    source: 'local',
+    recovery,
+    discoverPaymentSubmission: () => assert.fail('Must recover by the original reference'),
+    createSubmissionId: () => assert.fail('Must recover'),
+    submitPayment: () => assert.fail('Never repay a recovered order'),
+    checkPaymentSubmission: async () => ({
+      submissionId: id, status: 'successful', orderId: order.orderId, order,
+    }),
+    clearPurchasedCartOnce: store.clearPurchasedCartOnce,
+  });
+  const result = await workflow.recoverOrSubmitPayment({ method: 'cod', outcome: 'success' }, {
+    isCurrent: () => true, authorizeSubmission: () => assert.fail('Must recover'),
+  });
+  assert.equal(result.cart, 'reconciled');
+  assert.deepEqual(store.getState().cart.map((line) => line.quantity), [3, 1]);
+  assert.equal(store.clearPurchasedCartOnce(order.orderId, order.lines), true);
+  assert.deepEqual(store.getState().cart.map((line) => line.quantity), [3, 1]);
+  await workflow.reconcileCompletedOrder(order, () => true);
+  assert.equal(markers.size, 0);
+  assert.equal(JSON.stringify(order), before);
+});
+
 function savedCommerce(source, cart = [], wishlistIds = []) {
   return [[`product-discovery.commerce.v3.${source}`,
     JSON.stringify({
@@ -2030,6 +2602,76 @@ async function createPersistedStore(
     options,
   );
 }
+
+test('opt-in guest writers fail closed without ownership, including no-ops and cleanup', async (t) => {
+  const f = await createPersistedStore(t);
+  await f.store.initialize();
+  f.store.addToCart('P001', 1);
+  const before = f.store.getState();
+  const raw = f.commerce.values.get('product-discovery.commerce.v3.local');
+  const off = f.store.installCommerceWriter(() => false);
+  [
+    () => f.store.addToCart('P001', 1),
+    () => f.store.removeFromCart('P001'),
+    () => f.store.clearCart(),
+    () => f.store.clearWishlist(),
+    () => f.store.moveCartItemToSaved('P001'),
+    () => f.store.restoreSavedItem('P001'),
+    () => f.store.removeSavedItem('P001'),
+    () => f.store.acknowledgeCartPriceChange('P001', 30000),
+    () => f.store.retryCommercePersistence(),
+  ].forEach((action) => assert.throws(action, { code: 'COMMERCE_COORDINATION_UNAVAILABLE' }));
+  assert.equal(f.store.clearPurchasedCartOnce('synthetic-order', [{ productId: 'P001', quantity: 1 }]), false);
+  assert.equal(f.store.writeGuestCommerce('local', JSON.parse(raw)).status, 'coordination-unavailable');
+  assert.equal(f.commerce.values.get('product-discovery.commerce.v3.local'), raw);
+  assert.equal(f.store.getState(), before);
+  off();
+  assert.throws(() => f.store.clearCart(), { code: 'COMMERCE_COORDINATION_UNAVAILABLE' });
+});
+test('guest hydration waits for ownership and reacquisition reads newer intent instead of overwriting', async (t) => {
+  const saved = {
+    version: 3,
+    source: 'local',
+    cart: [{ productId: 'P001', quantity: 1, referenceUnitPriceMinor: 30000 }],
+    wishlistIds: [],
+    savedForLater: [],
+  };
+  const f = await createPersistedStore(t, 'local', {
+    saved: [['product-discovery.commerce.v3.local', JSON.stringify(saved)]],
+  });
+  let owned = false;
+  f.store.installCommerceWriter(() => owned);
+  await f.store.initialize();
+  assert.equal(f.store.getState().cart.length, 0);
+  assert.equal(f.commerce.values.get('product-discovery.commerce.v3.local'), JSON.stringify(saved));
+  owned = true;
+  f.store.resumeCommerce();
+  assert.equal(f.store.getState().cart[0].quantity, 1);
+  owned = false;
+  const newer = { ...saved, cart: [{ ...saved.cart[0], quantity: 2 }], wishlistIds: ['P002'] };
+  f.commerce.values.set('product-discovery.commerce.v3.local', JSON.stringify(newer));
+  assert.throws(() => f.store.addToCart('P001', 1), { code: 'COMMERCE_COORDINATION_UNAVAILABLE' });
+  owned = true;
+  f.store.resumeCommerce();
+  assert.equal(f.store.getState().cart[0].quantity, 2);
+  assert.deepEqual(Array.from(f.store.getState().wishlistIds), ['P002']);
+});
+test('established default source preserves unsaved guest intent during authentication blocking', async (t) => {
+  const f = await createStore(t);
+  await f.store.initialize();
+  assert.equal(f.store.getProductSourceSelection().explicit, false);
+  f.store.installCommerceWriter(() => true);
+  f.commerce.setFailure('setItem');
+  f.store.addToCart('P001', 1);
+  const before = f.commerce.values.get('product-discovery.commerce.v3.local');
+  f.store.blockCommerce('authentication-unresolved');
+  assert.equal(f.store.getState().cart.length, 0);
+  f.auth.authState.setIdentity('anonymous', 'restored');
+  f.commerce.setFailure('');
+  f.store.activateGuestCommerce('local');
+  assert.equal(f.store.getState().cart[0].quantity, 1);
+  assert.equal(f.commerce.values.get('product-discovery.commerce.v3.local'), before);
+});
 
 function assertSavedCommerce(fixture, source = 'local') {
   const snapshot = fixture.store.getState();
@@ -2156,9 +2798,11 @@ test('commerce hydration honors an early cart clear without clearing saved wishl
   });
 
   test(`commerce persisted ${source} changes survive a fresh State lifecycle`, async (context) => {
-    const first = await createPersistedStore(context, source);
-    await first.store.initialize();
     const id = source === 'local' ? 'P001' : '3';
+    const first = await createPersistedStore(context, source, {
+      saved: savedCommerce(source, [], [id]),
+    });
+    await first.store.initialize();
     first.store.addToCart(id, 1);
     first.store.setWishlistSelected(id, true);
     const previous = first.store.getState();
@@ -2336,7 +2980,10 @@ test('commerce hydration retains unavailable Local products and unknown-stock qu
     assert.equal(added, fixture.store.getState());
     assertCart(added.cart, [{ productId: 'P001', quantity: 1 }]);
     assert.equal(added.commercePersistence.writeStatus, 'invalid-data');
-    assert.deepEqual(fixture.store.setWishlistSelected('P002', true).wishlistIds, ['P002']);
+    assert.throws(() => fixture.store.setWishlistSelected('P002', true), {
+      code: 'COMMERCE_WISHLIST_LOGIN_REQUIRED',
+    });
+    assert.deepEqual(fixture.store.getState().wishlistIds, []);
     fixture.commerce.setFailure('');
     assert.throws(() => fixture.store.retryCommercePersistence(), /Confirm replacement/);
     fixture.store.retryCommercePersistence(true);
@@ -2348,7 +2995,7 @@ test('commerce hydration retains unavailable Local products and unknown-stock qu
 });
 
 test('commerce failed writes retain memory and stored data and recover on the next changed command', async (context) => {
-  const saved = savedCommerce('local', [{ productId: 'P001', quantity: 1 }]);
+  const saved = savedCommerce('local', [{ productId: 'P001', quantity: 1 }], ['P002']);
   const fixture = await createPersistedStore(context, 'local', { saved, failure: 'setItem' });
   const before = await fixture.store.initialize();
   const added = fixture.store.addToCart('P001', 1);
@@ -2399,10 +3046,12 @@ test('commerce early clear intent does not discard later selections on resume', 
   store.clearWishlist();
   await store.initialize();
   store.addToCart('P001', 2);
-  store.setWishlistSelected('P002', true);
+  assert.throws(() => store.setWishlistSelected('P002', true), {
+    code: 'COMMERCE_WISHLIST_LOGIN_REQUIRED',
+  });
   store.resumeCommerce();
   assertCart(store.getState().cart, [{ productId: 'P001', quantity: 2 }]);
-  assert.deepEqual(store.getState().wishlistIds, ['P002']);
+  assert.deepEqual(store.getState().wishlistIds, []);
 });
 
 test('commerce idle wishlist clear and empty clears do not restore or write unnecessarily', async (context) => {
@@ -2487,14 +3136,16 @@ test('commerce early clears survive failed catalogue initialization and same-sou
 });
 
 test('commerce successful changed commands each persist only current IDs and quantities', async (context) => {
-  const fixture = await createPersistedStore(context);
+  const fixture = await createPersistedStore(context, 'local', {
+    saved: savedCommerce('local', [], ['P002', 'P003', 'P004']),
+  });
   await fixture.store.initialize();
   const actions = [
     () => fixture.store.addToCart('P001', 1), () => fixture.store.addToCart('P001', 1),
-    () => fixture.store.setCartQuantity('P001', 3), () => fixture.store.setWishlistSelected('P002', true),
+    () => fixture.store.setCartQuantity('P001', 3), () => fixture.store.setWishlistSelected('P002', false),
     () => fixture.store.removeFromCart('P001'), () => fixture.store.addToCart('P003', 1),
-    () => fixture.store.clearCart(), () => fixture.store.setWishlistSelected('P002', false),
-    () => fixture.store.setWishlistSelected('P003', true), () => fixture.store.clearWishlist(),
+    () => fixture.store.clearCart(), () => fixture.store.setWishlistSelected('P003', false),
+    () => fixture.store.clearWishlist(),
   ];
   actions.forEach((action, index) => {
     assert.equal(action(), fixture.store.getState());
@@ -2510,7 +3161,9 @@ test('commerce successful changed commands each persist only current IDs and qua
 });
 
 test('commerce no-op and invalid commands never write or notify', async (context) => {
-  const fixture = await createPersistedStore(context);
+  const fixture = await createPersistedStore(context, 'local', {
+    saved: savedCommerce('local', [], ['P002']),
+  });
   await fixture.store.initialize();
   fixture.store.addToCart('P001', 2);
   fixture.store.setWishlistSelected('P002', true);
@@ -2561,12 +3214,12 @@ test('commerce hydration sends multiple subscribers one coherent immutable ready
 
 test('commerce hydration preserves reentrant ready commands and never saves a stale outer snapshot', async (context) => {
   const fixture = await createPersistedStore(context, 'local', {
-    saved: savedCommerce('local', [{ productId: 'P001', quantity: 2 }], ['P002']),
+    saved: savedCommerce('local', [{ productId: 'P001', quantity: 2 }], ['P002', 'P003']),
   });
   fixture.store.subscribe((snapshot) => {
     if (snapshot.status === 'ready' && snapshot.cart[0]?.quantity === 2) {
       fixture.store.setCartQuantity('P001', 3);
-      fixture.store.setWishlistSelected('P003', true);
+      fixture.store.setWishlistSelected('P003', false);
     }
   });
   const seen = [];
@@ -2574,7 +3227,7 @@ test('commerce hydration preserves reentrant ready commands and never saves a st
   const ready = await fixture.store.initialize();
   assert.equal(ready, fixture.store.getState());
   assertCart(ready.cart, [{ productId: 'P001', quantity: 3 }]);
-  assert.deepEqual(ready.wishlistIds, ['P002', 'P003']);
+  assert.deepEqual(ready.wishlistIds, ['P002']);
   assert.equal(seen.at(-1), ready);
   assert.equal(seen.filter((snapshot) => snapshot.status === 'ready').length, 1);
   assert.equal(fixture.commerce.calls.writes.length, 2);
@@ -2596,18 +3249,20 @@ test('commerce adds, merges, updates and explicitly removes cart entries', async
   assertCart(added.cart, [{ productId: '3', quantity: 1 }]);
 });
 
-test('commerce wishlist selects, deduplicates, deselects and clears independently', async (context) => {
-  const { store } = await createCommerceStore(context);
+test('historical guest wishlist is stable, denies additions, deselects and clears independently', async (context) => {
+  const { store } = await createCommerceStore(context, apiCatalogue, ['1', '3']);
   store.addToCart('2', 1);
   const selected = store.setWishlistSelected('1', true);
-  assert.deepEqual(selected.wishlistIds, ['1']);
+  assert.deepEqual(selected.wishlistIds, ['1', '3']);
   assert.equal(store.setWishlistSelected('1', true), selected);
-  store.setWishlistSelected('3', true);
+  assert.throws(() => store.setWishlistSelected('2', true), {
+    code: 'COMMERCE_WISHLIST_LOGIN_REQUIRED',
+  });
   assert.deepEqual(store.setWishlistSelected('1', false).wishlistIds, ['3']);
   const cleared = store.clearWishlist();
   assert.deepEqual(cleared.wishlistIds, []);
   assert.equal(cleared.cart, selected.cart);
-  assert.deepEqual(selected.wishlistIds, ['1']);
+  assert.deepEqual(selected.wishlistIds, ['1', '3']);
 });
 
 test('commerce missing cart updates reject and absent removals are no-ops', async (context) => {
@@ -2700,7 +3355,9 @@ test('commerce allows valid quantities without numeric stock and ignores descrip
   assert.throws(() => store.addToCart('P001', 1), /Aggregate cart quantity is unsafe/);
   assert.equal(store.getState(), full);
   assert.deepEqual(initial.cart, []);
-  assert.deepEqual(store.setWishlistSelected('P001', true).wishlistIds, ['P001']);
+  assert.throws(() => store.setWishlistSelected('P001', true), {
+    code: 'COMMERCE_WISHLIST_LOGIN_REQUIRED',
+  });
 });
 
 test('commerce rejects explicitly unavailable products even without numeric stock', async (context) => {
@@ -2712,7 +3369,9 @@ test('commerce rejects explicitly unavailable products even without numeric stoc
   assert.equal(initial.products[0].stock, undefined);
   assert.throws(() => store.addToCart('P001', 1), /Product is unavailable/);
   assert.equal(store.getState(), initial);
-  assert.deepEqual(store.setWishlistSelected('P001', true).wishlistIds, ['P001']);
+  assert.throws(() => store.setWishlistSelected('P001', true), {
+    code: 'COMMERCE_WISHLIST_LOGIN_REQUIRED',
+  });
 });
 
 test('commerce rejects product commands in idle, loading and error and permits same-source retry', async (context) => {
@@ -2745,7 +3404,7 @@ test('commerce rejects product commands in idle, loading and error and permits s
 });
 
 test('commerce snapshots and nested collections remain immutable with no-op suppression', async (context) => {
-  const { store } = await createCommerceStore(context);
+  const { store } = await createCommerceStore(context, apiCatalogue, ['3']);
   store.addToCart('3', 1);
   const snapshot = store.setWishlistSelected('3', true);
   const listener = context.mock.fn();
@@ -2772,7 +3431,7 @@ test('commerce snapshots and nested collections remain immutable with no-op supp
 test('commerce survives unrelated updates and locked-source initialization without extra storage', async (context) => {
   const {
     store, reader, fetchMock, preference,
-  } = await createCommerceStore(context);
+  } = await createCommerceStore(context, apiCatalogue, ['3']);
   store.addToCart('3', 1);
   const snapshot = store.setWishlistSelected('3', true);
   const storageCalls = { ...preference.calls };
@@ -2799,9 +3458,9 @@ test('commerce survives unrelated updates and locked-source initialization witho
 });
 
 test('commerce publication follows existing reentrant subscriber semantics', async (context) => {
-  const { store, commerce } = await createCommerceStore(context);
+  const { store, commerce } = await createCommerceStore(context, apiCatalogue, ['3']);
   store.subscribe((snapshot) => {
-    if (snapshot.cart.length && !snapshot.wishlistIds.length) store.setWishlistSelected('3', true);
+    if (snapshot.cart.length && snapshot.wishlistIds.length) store.setWishlistSelected('3', false);
   });
   const seen = [];
   store.subscribe((snapshot) => seen.push(snapshot));
@@ -2809,7 +3468,7 @@ test('commerce publication follows existing reentrant subscriber semantics', asy
   assert.equal(result, store.getState());
   assert.equal(seen.at(-1), result);
   assert.equal(seen.length, 2);
-  assert.deepEqual(result.wishlistIds, ['3']);
+  assert.deepEqual(result.wishlistIds, []);
   assert.equal(commerce.calls.writes.length, 2);
   assert.deepEqual(JSON.parse(commerce.calls.writes.at(-1)[1]), {
     version: 3,
@@ -3584,4 +4243,407 @@ test('normalized local state omits nulls/extensions and preserves media, zero, a
   assert.notEqual(products[0], records[0]);
   assert.notEqual(products[0].specifications, records[0].specifications);
   assert.ok(Object.isFrozen(products[0].specifications));
+});
+
+['local', 'dummyjson'].forEach((source) => {
+  test(`Discovery events: ${source} committed mutations, validation and independent subscribers`, async (context) => {
+    const setup = await createStore(context, undefined, { count: 1, value: source });
+    const { store, events, subscribeDiscoveryView } = setup;
+    await store.initialize();
+    const name = events.APPLICATION_EVENTS.FILTERS_CHANGED;
+    const facts = [];
+    const offFacts = events.applicationEvents.subscribe(name, (payload) => {
+      assert.equal(store.getState().searchQuery, 'First');
+      facts.push(payload);
+    });
+    const calls = [0, 0, 0, 0];
+    const cleanups = calls.map((unused, index) => subscribeDiscoveryView(() => {
+      calls[index] += 1;
+    }, ['products', 'status']));
+    calls.fill(0);
+    store.applyFilters({ searchQuery: ' First ', selectedBrands: ['Brand A'], minPrice: 0 });
+    assert.equal(store.getState().searchQuery, 'First');
+    assert.equal(facts.length, 0);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.equal(facts.length, 1);
+    assert.deepEqual([...facts[0].changedKeys], ['searchQuery', 'selectedBrands', 'minPrice']);
+    assert.equal(facts[0].source, source);
+    assert(Object.isFrozen(facts[0].changedKeys));
+    assert.deepEqual(calls, [1, 1, 1, 1]);
+    store.applyFilters({ searchQuery: ' First ', selectedBrands: ['Brand A'], minPrice: 0 });
+    assert.throws(() => store.applyFilters({ minPrice: -1 }));
+    assert.throws(() => store.applyFilters({ minPrice: 5, maxPrice: 1 }));
+    assert.throws(() => store.applyFilters({ selectedCategories: [''] }));
+    assert.throws(() => store.applyFilters({ unsupported: true }));
+    store.setSort('name-desc');
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.equal(facts.length, 1);
+    assert.deepEqual(calls, [1, 1, 1, 1]);
+    offFacts();
+    cleanups.forEach((off) => { off(); off(); });
+    const removed = [];
+    const offRemoval = events.applicationEvents.subscribe(name, (payload) => removed.push(payload));
+    store.applyFilters({
+      selectedCategories: ['Laptop'], selectedAvailability: ['in-stock'], maxPrice: 500,
+    });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    store.applyFilters({ selectedCategories: [] });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    store.clearFilters();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    store.clearFilters();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.deepEqual(removed.map((value) => [...value.changedKeys]), [
+      ['selectedCategories', 'selectedAvailability', 'maxPrice'],
+      ['selectedCategories'],
+      ['searchQuery', 'selectedBrands', 'selectedAvailability', 'minPrice', 'maxPrice'],
+    ]);
+    assert.deepEqual(calls, [1, 1, 1, 1]);
+    offRemoval();
+  });
+});
+
+test('Discovery events: snapshot and event reentrancy publish each committed fact without duplicate views', async (context) => {
+  const { store, events, subscribeDiscoveryView } = await createStore(context);
+  await store.initialize();
+  const diagnostics = context.mock.method(console, 'error', () => {});
+  const name = events.APPLICATION_EVENTS.FILTERS_CHANGED;
+  const facts = [];
+  let views = 0;
+  let changed = false;
+  const offView = subscribeDiscoveryView(() => { views += 1; }, ['status', 'products', 'sort']);
+  const offBroken = subscribeDiscoveryView(() => { throw new Error('PRIVATE'); }, ['status']);
+  const offSnapshot = store.subscribe((snapshot) => {
+    if (snapshot.searchQuery === 'First' && !changed) {
+      changed = true;
+      store.applyFilters({ selectedBrands: ['Brand A'] });
+    }
+  });
+  const offEvent = events.applicationEvents.subscribe(name, (payload) => {
+    facts.push(payload);
+    if (facts.length === 2) store.applyFilters({ searchQuery: 'Second' });
+  });
+  views = 0;
+  store.applyFilters({ searchQuery: 'First' });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.deepEqual(facts.map((value) => [...value.changedKeys]), [
+    ['searchQuery'], ['selectedBrands'], ['searchQuery'],
+  ]);
+  assert.equal(views, 2);
+  assert.equal(store.getState().searchQuery, 'Second');
+  store.applyFilters({ minPrice: 0 });
+  store.setSort('name-desc');
+  assert.equal(views, 3);
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.equal(views, 3);
+  assert.deepEqual([...facts.at(-1).changedKeys], ['minPrice']);
+  let initial = 0;
+  const offLate = subscribeDiscoveryView(() => { initial += 1; }, ['status']);
+  assert.equal(initial, 1);
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.equal(initial, 1);
+  offLate();
+  assert(diagnostics.mock.calls.length > 0);
+  assert(diagnostics.mock.calls.every(({ arguments: args }) => (
+    args.every((value) => typeof value === 'string' && !value.includes('PRIVATE'))
+  )));
+  [offView, offBroken, offSnapshot, offEvent].forEach((off) => off());
+});
+
+['local', 'dummyjson'].forEach((source) => {
+  test(`Commerce events: ${source} commits, persistence, no-ops and independent views`, async (context) => {
+    const {
+      store, events, commerce, subscribeCommerceView,
+    } = await createStore(context, undefined, { count: 1, value: source });
+    const facts = [];
+    const persisted = [];
+    const offFact = events.applicationEvents.subscribe(
+      events.APPLICATION_EVENTS.CART_CHANGED,
+      (value) => {
+        facts.push(value);
+        persisted.push({
+          writes: commerce.calls.writes.length,
+          cart: JSON.parse([...commerce.values.values()].at(-1)).cart.length,
+          current: store.getState().cart.length,
+        });
+      },
+    );
+    await store.initialize();
+    assert.equal(facts.length, 0);
+    const id = source === 'local' ? 'P001' : '2';
+    const renders = [0, 0, 0];
+    const cleanups = renders.map((unused, index) => subscribeCommerceView(() => {
+      renders[index] += 1;
+    }, ['status', 'cart', 'savedForLater']));
+    assert.deepEqual(renders, [1, 1, 1]);
+    renders.fill(0);
+    store.addToCart(id, 1);
+    assert.equal(store.getState().cart.length, 1);
+    assert.equal(facts.length, 0);
+    assert.deepEqual(renders, [0, 0, 0]);
+    await Promise.resolve();
+    assert.equal(facts.length, 1);
+    assert.equal(persisted[0].writes > 0, true);
+    assert.equal(persisted[0].cart, persisted[0].current);
+    assert.deepEqual(renders, [1, 1, 1]);
+    assert.equal(facts[0].source, source);
+    store.setCartQuantity(id, 1);
+    assert.throws(() => store.addToCart(id, -1));
+    store.removeFromCart(source === 'local' ? 'P004' : '4');
+    store.removeSavedItem(id);
+    store.setSort('name-desc');
+    await Promise.resolve();
+    assert.equal(facts.length, 1);
+    store.moveCartItemToSaved(id);
+    await Promise.resolve();
+    store.restoreSavedItem(id);
+    await Promise.resolve();
+    store.removeFromCart(id);
+    await Promise.resolve();
+    assert.equal(facts.length, 4);
+    assert(persisted.every((value) => value.cart === value.current && value.writes > 0));
+    assert.deepEqual(renders, [4, 4, 4]);
+    store.resumeCommerce();
+    await Promise.resolve();
+    assert.equal(facts.length, 4);
+    events.applicationEvents.publish(events.APPLICATION_EVENTS.CART_CHANGED, {
+      source: source === 'local' ? 'dummyjson' : 'local',
+    });
+    assert.deepEqual(renders, [4, 4, 4]);
+    cleanups.forEach((off) => { off(); off(); });
+    store.addToCart(id, 1);
+    await Promise.resolve();
+    assert.deepEqual(renders, [4, 4, 4]);
+    offFact();
+  });
+});
+
+test('Commerce events: shipping and payment facts never gate synchronous authoritative reads', async (context) => {
+  const { store, events } = await createStore(context, undefined, { count: 1, value: 'local' });
+  const facts = [];
+  const names = [
+    events.APPLICATION_EVENTS.SHIPPING_CHANGED, events.APPLICATION_EVENTS.PAYMENT_STATE_CHANGED,
+  ];
+  const offs = names.map((name) => events.applicationEvents.subscribe(
+    name,
+    (value) => { facts.push({ name, ...value }); },
+  ));
+  await store.initialize();
+  store.initializeCheckoutPreferences();
+  await Promise.resolve();
+  assert.equal(facts.length, 0);
+  store.setShippingMethod('express');
+  assert.equal(store.getState().checkout.shippingMethodId, 'express');
+  assert.equal(facts.length, 0);
+  store.setShippingMethod('express');
+  assert.throws(() => store.setShippingMethod('INVALID'));
+  await Promise.resolve();
+  assert.equal(facts.length, 1);
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  const service = {
+    async submitOrder(input, submissionId) {
+      assert.equal(input.shippingMethodId, store.getState().checkout.shippingMethodId);
+      await pending;
+      return {
+        submissionId, status: 'failed', orderId: null, order: null,
+      };
+    },
+  };
+  const request = store.submitPayment({
+    source: 'local',
+    items: [{ productId: 'P001', quantity: 1 }],
+    shippingMethodId: store.getState().checkout.shippingMethodId,
+    couponCode: null,
+    expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
+    payment: { method: 'card', outcome: 'failure' },
+  }, '11111111-1111-4111-8111-111111111111', { service });
+  assert.equal(store.getState().payment.status, 'processing');
+  await Promise.resolve();
+  assert.equal(facts.at(-1).status, 'processing');
+  release();
+  await request;
+  assert.equal(facts.at(-1).status, 'failed');
+  store.resetPayment();
+  await Promise.resolve();
+  assert.equal(facts.at(-1).status, 'idle');
+  assert.deepEqual(facts.map(({ name }) => name), [
+    events.APPLICATION_EVENTS.SHIPPING_CHANGED,
+    events.APPLICATION_EVENTS.PAYMENT_STATE_CHANGED,
+    events.APPLICATION_EVENTS.PAYMENT_STATE_CHANGED,
+    events.APPLICATION_EVENTS.PAYMENT_STATE_CHANGED,
+  ]);
+  offs.forEach((off) => off());
+});
+
+test('Commerce events: hydration and resumed storage distinguish snapshots from actual mutations', async (context) => {
+  const key = 'product-discovery.commerce.v3.local';
+  const saved = {
+    version: 3,
+    source: 'local',
+    cart: [{ productId: 'P001', quantity: 2, referenceUnitPriceMinor: 30000 }],
+    wishlistIds: [],
+    savedForLater: [],
+  };
+  const { store, commerce, events } = await createStore(
+    context,
+    undefined,
+    { count: 1, value: 'local' },
+    {},
+    { saved: [[key, JSON.stringify(saved)]] },
+  );
+  const facts = [];
+  const off = events.applicationEvents.subscribe(
+    events.APPLICATION_EVENTS.CART_CHANGED,
+    (value) => { facts.push(value); },
+  );
+  await store.initialize();
+  assert.equal(store.getState().cart[0].quantity, 2);
+  assert.equal(facts.length, 0);
+  store.resumeCommerce();
+  await Promise.resolve();
+  assert.equal(facts.length, 0);
+  saved.cart[0].quantity = 1;
+  commerce.values.set(key, JSON.stringify(saved));
+  store.resumeCommerce();
+  assert.equal(store.getState().cart[0].quantity, 1);
+  await Promise.resolve();
+  assert.equal(facts.length, 1);
+  off();
+});
+
+test('Commerce events: reentrant commits, async failures and late initial subscriptions remain safe', async (context) => {
+  const { store, events, subscribeCommerceView } = await createStore(context, undefined, { count: 1, value: 'local' });
+  await store.initialize();
+  const diagnostics = context.mock.method(console, 'error', () => {});
+  const facts = [];
+  const seen = [];
+  const offView = subscribeCommerceView((snapshot) => seen.push(snapshot.cart.length), ['cart']);
+  const offBroken = subscribeCommerceView(async () => { throw new Error('PRIVATE'); }, ['cart']);
+  const offFact = events.applicationEvents.subscribe(
+    events.APPLICATION_EVENTS.CART_CHANGED,
+    (value) => {
+      facts.push(value);
+      if (facts.length === 1) store.addToCart('P002', 1);
+    },
+  );
+  store.addToCart('P001', 1);
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.equal(facts.length, 2);
+  assert.deepEqual(seen, [0, 1, 2]);
+  let initial = 0;
+  const offLate = subscribeCommerceView(() => { initial += 1; }, ['cart']);
+  assert.equal(initial, 1);
+  await Promise.resolve();
+  assert.equal(initial, 1);
+  assert(diagnostics.mock.calls.length > 0);
+  assert(diagnostics.mock.calls.every(({ arguments: args }) => (
+    args.every((value) => !String(value).includes('PRIVATE'))
+  )));
+  [offView, offBroken, offFact, offLate].forEach((off) => off());
+});
+
+test('Commerce events: SKU save, restoration and successful purchase reconciliation publish once', async (context) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const journal = new Map();
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      sessionStorage: {
+        getItem: (key) => journal.get(key) ?? null,
+        setItem: (key, value) => journal.set(key, value),
+      },
+    },
+  });
+  try {
+    const { store, events } = await skuStore(context);
+    const facts = [];
+    const off = events.applicationEvents.subscribe(
+      events.APPLICATION_EVENTS.CART_CHANGED,
+      (value) => { facts.push(value); },
+    );
+    await store.initialize();
+    assert.throws(() => store.addToCart('item', 1, 'INVALID'));
+    assert.equal(facts.length, 0);
+    store.addToCart('item', 2, 'red-small');
+    await Promise.resolve();
+    store.addToCart('item', 1, 'blue-large');
+    await Promise.resolve();
+    store.moveCartItemToSaved('item', 'blue-large');
+    await Promise.resolve();
+    store.restoreSavedItem('item', 'blue-large');
+    await Promise.resolve();
+    const lines = [{ productId: 'item', variantId: 'red-small', quantity: 1 }];
+    assert.equal(store.clearPurchasedCartOnce('commerce_order', lines), true);
+    assert.equal(store.getState().cart.find((entry) => entry.variantId === 'red-small').quantity, 1);
+    await Promise.resolve();
+    assert.equal(facts.length, 5);
+    assert.equal(store.clearPurchasedCartOnce('commerce_order', lines), true);
+    await Promise.resolve();
+    assert.equal(facts.length, 5);
+    off();
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else delete globalThis.window;
+  }
+});
+
+['timed_out', 'unknown', 'failed'].forEach((status) => {
+  test(`Commerce events: payment ${status} recovery publishes status only`, async (context) => {
+    const { store, events } = await createStore(context, undefined, { count: 1, value: 'local' });
+    await store.initialize();
+    const facts = [];
+    const off = events.applicationEvents.subscribe(
+      events.APPLICATION_EVENTS.PAYMENT_STATE_CHANGED,
+      (value) => { facts.push(value); },
+    );
+    const submissionId = '11111111-1111-4111-8111-111111111111';
+    const input = {
+      source: 'local',
+      items: [{ productId: 'P001', quantity: 1 }],
+      shippingMethodId: 'standard',
+      couponCode: null,
+      expectedMoney: { currency: 'USD', fractionDigits: 2, minorUnits: 100 },
+      payment: { method: 'card', outcome: 'failure' },
+    };
+    const service = {
+      async submitOrder() {
+        if (status === 'unknown') {
+          throw Object.assign(new Error('PRIVATE'), { uncertain: true, code: 'PAYMENT_UNAVAILABLE' });
+        }
+        return {
+          submissionId, status, orderId: null, order: null,
+        };
+      },
+      async getSubmission() {
+        return {
+          submissionId, status: 'failed', orderId: null, order: null,
+        };
+      },
+      async getOrder() {
+        return { source: 'local', orderId: 'history-order' };
+      },
+    };
+    await assert.rejects(store.submitPayment({ ...input, source: 'dummyjson' }, submissionId, { service }));
+    await Promise.resolve();
+    assert.equal(facts.length, 0);
+    const request = store.submitPayment(input, submissionId, { service });
+    if (status === 'unknown') await assert.rejects(request);
+    else await request;
+    await Promise.resolve();
+    assert.deepEqual(facts.map((value) => value.status), ['processing', status]);
+    await store.checkPaymentSubmission(submissionId, { service });
+    await Promise.resolve();
+    assert.equal(facts.at(-1).status, 'failed');
+    const before = facts.length;
+    await store.checkPaymentSubmission(submissionId, { service });
+    await Promise.resolve();
+    assert.equal(facts.length, before);
+    await store.loadCompletedOrder('history-order', { service });
+    await Promise.resolve();
+    assert.equal(facts.at(-1).status, 'successful');
+    assert(facts.every((value) => Object.keys(value).sort().join(',') === 'source,status'));
+    assert(!Object.values(events.APPLICATION_EVENTS).some((name) => name === 'order.created'));
+    off();
+  });
 });

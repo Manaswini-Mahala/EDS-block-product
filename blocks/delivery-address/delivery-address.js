@@ -8,6 +8,10 @@ import {
 } from '../../scripts/checkout/address.js';
 import { readCommerceRoute } from '../../scripts/utils/product-navigation.js';
 import { LocationServiceError } from '../../scripts/services/location-service.js';
+import { isProductSource } from '../../scripts/config/product-sources.js';
+import {
+  createCheckoutAddressSelection, checkoutAddressLabels,
+} from '../../scripts/checkout/saved-addresses.js';
 
 const instances = new WeakMap();
 let sequence = 0;
@@ -80,13 +84,31 @@ export default function decorate(block) {
   retry.classList.add('ds-button', 'ds-button-outline');
   const form = element('form', 'form');
   form.noValidate = true;
+  const selectionBox = element('fieldset', 'selection');
+  selectionBox.setAttribute('aria-label', checkoutAddressLabels.selection);
+  selectionBox.hidden = true;
+  const selectionLabel = element('label', 'selection-label', checkoutAddressLabels.saved);
+  const selectionInput = element('select', 'selection-input');
+  sequence += 1;
+  selectionInput.id = `delivery-address-selection-${sequence}`;
+  selectionInput.classList.add('ds-control');
+  selectionLabel.htmlFor = selectionInput.id;
+  const manual = element('button', 'manual', checkoutAddressLabels.manual);
+  manual.type = 'button';
+  manual.classList.add('ds-button', 'ds-button-outline');
+  const selectionStatus = element('p', 'selection-status');
+  selectionStatus.setAttribute('role', 'status');
+  const selectionRetry = element('button', 'selection-retry', checkoutAddressLabels.retry);
+  selectionRetry.type = 'button';
+  selectionRetry.classList.add('ds-button', 'ds-button-outline');
+  selectionBox.append(selectionLabel, selectionInput, manual, selectionStatus, selectionRetry);
   const sameLabel = element('label', 'same-label');
   const same = element('input', 'same');
   same.type = 'checkbox';
   same.checked = true;
   sameLabel.append(same, doc.createTextNode('Same as delivery address'));
   if (billing) content.append(sameLabel);
-  content.append(status, retry, form);
+  content.append(status, retry, selectionBox, form);
   block.replaceChildren(content);
   const touched = new Set();
   let connected = false;
@@ -102,6 +124,29 @@ export default function decorate(block) {
   let locationGeneration = 0;
   let locationKey;
   let locationFailed = false;
+  let locationRequest;
+  let selection;
+  let checkoutDelivery = false;
+
+  function renderSelection(view) {
+    selectionBox.hidden = view.status === 'retired';
+    selectionInput.replaceChildren();
+    const empty = doc.createElement('option');
+    empty.value = '';
+    empty.textContent = checkoutAddressLabels.manual;
+    selectionInput.append(empty);
+    view.addresses.forEach((address) => {
+      const option = doc.createElement('option');
+      option.value = address.addressId;
+      option.textContent = `${address.label} - ${address.deliveryAddress.line1}, ${address.deliveryAddress.city}`;
+      selectionInput.append(option);
+    });
+    selectionInput.value = view.selectedAddressId ?? '';
+    selectionInput.disabled = view.disabled;
+    selectionStatus.textContent = view.message;
+    selectionStatus.hidden = !view.message;
+    selectionRetry.hidden = view.status !== 'error';
+  }
 
   function updateRegistration(sectionStatus) {
     registration?.update(sectionStatus);
@@ -125,6 +170,9 @@ export default function decorate(block) {
   }
 
   async function loadLocations() {
+    locationRequest?.abort();
+    locationRequest = new win.AbortController();
+    const { signal } = locationRequest;
     locationGeneration += 1;
     const current = locationGeneration;
     const snapshot = store.getState();
@@ -143,7 +191,7 @@ export default function decorate(block) {
         if (!connected || !block.isConnected || current !== locationGeneration) return;
         handle.update({ runtime: resolveAddressRuntime(schema, valuesFrom(store.getState())) });
         validate();
-      });
+      }, { signal });
       if (!connected || !block.isConnected || current !== locationGeneration) return;
       handle.update({ runtime: resolveAddressRuntime(schema, valuesFrom(store.getState())) });
       validate();
@@ -165,6 +213,7 @@ export default function decorate(block) {
   }
 
   async function load() {
+    locationRequest?.abort();
     generation += 1;
     locationGeneration += 1;
     locationKey = null;
@@ -178,7 +227,7 @@ export default function decorate(block) {
     try {
       if (authoringError) throw new TypeError('Invalid authored Address configuration.');
       const metadata = readProductSource(doc);
-      if (metadata.count !== 1 || !['local', 'dummyjson'].includes(metadata.value)) {
+      if (metadata.count !== 1 || !isProductSource(metadata.value)) {
         throw new TypeError('Explicit catalogue source metadata is required.');
       }
       const source = store.resolveProductSourceSelection();
@@ -196,7 +245,10 @@ export default function decorate(block) {
         errorSummary: false,
         values: initial,
         runtime: resolveAddressRuntime(schema, initial),
-        onChange(id, value) { store.setDeliveryAddressDetails({ [id]: value }, type); },
+        onChange(id, value) {
+          selection?.enterManually();
+          store.setDeliveryAddressDetails({ [id]: value }, type);
+        },
       });
       unsubscribe?.();
       lastValues = null;
@@ -224,6 +276,10 @@ export default function decorate(block) {
         }
         if (locationKey !== selectedKey) loadLocations();
       });
+      if (checkoutDelivery && !selection) {
+        selection = createCheckoutAddressSelection({ schema, onChange: renderSelection });
+        selection.load();
+      }
     } catch (error) {
       if (!connected || !block.isConnected || current !== generation) return;
       block.dataset.addressStatus = 'error';
@@ -241,6 +297,11 @@ export default function decorate(block) {
     connected = false;
     generation += 1;
     locationGeneration += 1;
+    locationRequest?.abort();
+    selection?.dispose();
+    selection = null;
+    selectionBox.hidden = true;
+    selectionInput.replaceChildren();
     unsubscribe?.();
     observer?.disconnect();
     events?.abort();
@@ -255,6 +316,7 @@ export default function decorate(block) {
     events = new win.AbortController();
     const connection = events;
     const route = readCommerceRoute(doc.location.href, readProductSource(doc));
+    checkoutDelivery = route.status === 'selected' && route.step === 'checkout' && !billing;
     if (route.status === 'selected' && ((route.step === 'checkout' && !billing)
       || (route.step === 'payment' && billing))) {
       import('../../scripts/controllers/order-context.js').then(({ registerCheckoutSection }) => {
@@ -270,6 +332,19 @@ export default function decorate(block) {
       }).catch(() => {});
     }
     retry.addEventListener('click', () => (schema ? loadLocations() : load()), { signal: events.signal });
+    selectionRetry.addEventListener('click', () => { selection?.load(); }, { signal: events.signal });
+    manual.addEventListener('click', () => { selection?.enterManually(); }, { signal: events.signal });
+    selectionInput.addEventListener('change', () => {
+      const addressId = selectionInput.value;
+      if (!addressId) { selection?.enterManually(); return; }
+      const values = valuesFrom(store.getState());
+      const hasValues = Object.values(values).some((value) => value !== '' && value !== false);
+      if (hasValues && !win.confirm(checkoutAddressLabels.replace)) {
+        selection?.enterManually();
+        return;
+      }
+      selection?.select(addressId);
+    }, { signal: events.signal });
     same.addEventListener('change', () => store.setBillingSameAsDelivery(same.checked), {
       signal: events.signal,
     });

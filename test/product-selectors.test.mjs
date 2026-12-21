@@ -10,10 +10,31 @@ const serviceUrl = new URL('../scripts/services/product-service.js', import.meta
 const readerUrl = new URL('../scripts/config/product-source.js', import.meta.url);
 const moduleSources = new Map(await Promise.all(
   [selectorUrl, stateUrl, serviceUrl,
+    new URL('../scripts/config/commerce.js', import.meta.url),
+    new URL('../scripts/services/commerce-service.js', import.meta.url),
+    new URL('../scripts/services/commerce-validation.js', import.meta.url),
+    new URL('../scripts/selectors/commerce-selectors.js', import.meta.url),
+    new URL('../scripts/state/internal/commerce-commands.js', import.meta.url),
+    new URL('../scripts/config/product-sources.js', import.meta.url),
+    new URL('../scripts/state/internal/payment-commands.js', import.meta.url),
+    new URL('../scripts/state/internal/checkout-details-commands.js', import.meta.url),
+    new URL('../scripts/state/internal/checkout-preferences-commands.js', import.meta.url),
     new URL('../scripts/constants/payment-constants.js', import.meta.url),
     new URL('../scripts/constants/product-constants.js', import.meta.url),
+    new URL('../scripts/events/event-bus.js', import.meta.url),
+    new URL('../scripts/events/application-events.js', import.meta.url),
+    new URL('../scripts/config/auth.js', import.meta.url),
+    new URL('../scripts/config/orders.js', import.meta.url),
+    new URL('../scripts/config/returns.js', import.meta.url),
+    new URL('../scripts/state/auth-state.js', import.meta.url),
+    new URL('../scripts/config/customer-http.js', import.meta.url),
+    new URL('../scripts/services/customer-http-service.js', import.meta.url),
     new URL('../scripts/constants/form-constants.js', import.meta.url),
     new URL('../scripts/services/payment-service.js', import.meta.url),
+    new URL('../scripts/services/account-service.js', import.meta.url),
+    new URL('../scripts/forms/customer-details-validation.js', import.meta.url),
+    new URL('../scripts/config/customer-details.js', import.meta.url),
+    new URL('../scripts/config/account.js', import.meta.url),
     new URL('../scripts/config/payment.js', import.meta.url),
     new URL('../scripts/selectors/payment-selectors.js', import.meta.url),
     new URL('../scripts/selectors/product-variant-selectors.js', import.meta.url),
@@ -177,8 +198,11 @@ function productIds(products) {
     assert.equal(catalogueSnapshot[0].availability, undefined);
     assert.equal(catalogueSnapshot[4].stock, undefined);
     store.applyFilters({
-      searchQuery: ' PORTABLE laptop ', selectedCategories: [' laptop '],
-      selectedBrands: ['acme'], minPrice: 100, maxPrice: 300,
+      searchQuery: ' PORTABLE laptop ',
+      selectedCategories: [' laptop '],
+      selectedBrands: ['acme'],
+      minPrice: 100,
+      maxPrice: 300,
       selectedAvailability: ['in-stock'],
     });
     store.setSort('price-desc');
@@ -458,6 +482,7 @@ test('never changes the snapshot, catalogue order, product objects, or filter ar
   store.setSort('price-desc');
   const snapshot = store.getState();
   const before = structuredClone(snapshot);
+  Object.setPrototypeOf(before.commerce.wishlistMetadata, null);
   const { products } = snapshot;
   const brands = snapshot.selectedBrands;
   const result = selectProducts(snapshot);

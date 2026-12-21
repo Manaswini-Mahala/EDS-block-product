@@ -1,24 +1,30 @@
 /* eslint no-use-before-define: ["error", { "functions": false }] */
 import {
-  addToCart, getState, getProductSourceSelection, initialize,
-  setComparisonSelected, setSort, subscribe,
+  getState, getProductSourceSelection, initialize,
+  setComparisonSelected, setSort,
 } from '../../scripts/state/app-state.js';
 import { selectAddCapacity } from '../../scripts/selectors/cart-selectors.js';
 import { selectProducts } from '../../scripts/selectors/product-selectors.js';
+import createProductCard from '../../components/product-card/product-card.js';
+import createResultCount from '../../components/result-count/result-count.js';
+import subscribeDiscoveryView from '../../scripts/controllers/discovery-subscriptions.js';
+import { applicationEvents, APPLICATION_EVENTS } from '../../scripts/events/application-events.js';
 import { createPriceFormatter, registerDiscovery } from '../../scripts/controllers/product-discovery-context.js';
-import { buildCartUrl, buildProductUrl } from '../../scripts/utils/product-navigation.js';
+import { buildCartUrl } from '../../scripts/utils/product-navigation.js';
 import { discoveryDesktopMedia } from '../../scripts/config/product-discovery.js';
 import createToastNotification from '../../scripts/utils/toast-notification.js';
+import { getCommerceController } from '../../scripts/controllers/commerce-controller.js';
+import { selectCommerceReadiness } from '../../scripts/selectors/commerce-selectors.js';
+import createCommerceInteraction, { commerceInteractionScope } from '../../scripts/utils/commerce-interaction.js';
+import { commerceNotice } from '../../scripts/config/commerce.js';
 import {
   PRODUCT_SORT_OPTIONS as sortOptions, PRODUCT_PRICE_LOADING_TEXT, PRODUCT_PRICE_UNAVAILABLE_TEXT,
-  PRODUCT_IMAGE_UNAVAILABLE_TEXT, DISCOVERY_FILTER_REQUEST_EVENT, DISCOVERY_FILTER_STATUS_EVENT,
-  DISCOVERY_COMPARISON_REQUEST_EVENT,
 } from '../../scripts/constants/product-constants.js';
 
 const instances = new WeakMap();
 const MOBILE_BATCH_SIZE = 8;
 const ADDED_FEEDBACK_MS = 2000;
-const catalogueUrl = new URL('../../data/products.json', import.meta.url);
+let sequence = 0;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -69,78 +75,6 @@ function priceFormatter(block) {
   };
 }
 
-function productRow(product, headingTag, onComparison, onAdd, eager = false) {
-  const row = element('li', 'product-listing-item');
-  row.dataset.productId = product.id;
-  const media = element('div', 'product-listing-media');
-  const fallback = element('span', 'product-listing-image-fallback', PRODUCT_IMAGE_UNAVAILABLE_TEXT);
-  media.append(fallback);
-  if (product.image?.trim()) {
-    const image = element('img');
-    image.alt = product.name;
-    image.loading = eager ? 'eager' : 'lazy';
-    image.width = 480;
-    image.height = 360;
-    image.addEventListener('load', () => { fallback.hidden = true; });
-    image.addEventListener('error', () => {
-      image.remove();
-      fallback.hidden = false;
-    }, { once: true });
-    image.src = new URL(product.image, catalogueUrl).href;
-    media.append(image);
-  }
-  const content = element('div', 'product-listing-content');
-  const details = [product.brand, product.category].filter((value) => value?.trim());
-  if (details.length) content.append(element('p', 'product-listing-meta', details.join(' / ')));
-  const name = element(headingTag, 'product-listing-name');
-  const link = element('a', 'product-listing-link', product.name);
-  link.href = buildProductUrl(product.id, getProductSourceSelection().source);
-  name.append(link);
-  content.append(name);
-  const price = element('p', 'product-listing-price', Number.isFinite(product.price)
-    ? PRODUCT_PRICE_LOADING_TEXT : PRODUCT_PRICE_UNAVAILABLE_TEXT);
-  content.append(price);
-  if (Number.isFinite(product.rating)) {
-    const rating = element('p', 'product-listing-rating ds-rating');
-    rating.setAttribute('role', 'img');
-    rating.setAttribute('aria-label', `Rating: ${product.rating} out of 5`);
-    const star = element('span', 'product-listing-star ds-rating-star');
-    star.setAttribute('aria-hidden', 'true');
-    rating.append(star, document.createTextNode(String(product.rating)));
-    content.append(rating);
-  }
-  if (product.description?.trim()) {
-    content.append(element('p', 'product-listing-description', product.description));
-  }
-  if (typeof product.availability === 'boolean') {
-    const availability = element('p', 'product-listing-availability', product.availability
-      ? 'In stock' : 'Out of stock');
-    availability.dataset.available = String(product.availability);
-    content.append(availability);
-  }
-  const label = element('label', 'product-listing-compare');
-  const checkbox = element('input', 'ds-checkbox');
-  checkbox.type = 'checkbox';
-  checkbox.setAttribute('aria-label', `Compare ${product.name}`);
-  checkbox.addEventListener('change', () => onComparison(product.id, checkbox));
-  label.append(checkbox, element('span', '', 'Compare'));
-  content.append(label);
-  const add = element('button', 'product-listing-add ds-button ds-button-primary');
-  const addLabel = element('span', 'product-listing-add-label', 'Add to cart');
-  const addedLabel = element('span', 'product-listing-add-success', 'Added');
-  addedLabel.hidden = true;
-  addedLabel.setAttribute('aria-hidden', 'true');
-  add.append(addLabel, addedLabel);
-  add.type = 'button';
-  add.setAttribute('aria-label', `Add ${product.name} to cart`);
-  add.addEventListener('click', () => onAdd(product.id, add, link));
-  content.append(add);
-  row.append(media, content);
-  return {
-    row, checkbox, price, product, add,
-  };
-}
-
 export default function decorate(block) {
   const instance = instances.get(block);
   if (instance) {
@@ -157,14 +91,16 @@ export default function decorate(block) {
   let unsubscribePricing;
   const rows = new Map();
   const addedTimers = new Map();
+  let interaction;
   let toast;
   const locale = block.ownerDocument.documentElement.lang || undefined;
   function updatePrices() {
-    rows.forEach(({ price, product }, id) => {
-      price.textContent = !Number.isFinite(product.price) ? PRODUCT_PRICE_UNAVAILABLE_TEXT
+    rows.forEach(({ card, product }, id) => {
+      const priceText = !Number.isFinite(product.price) ? PRODUCT_PRICE_UNAVAILABLE_TEXT
         : pricing?.formatPrice(id, locale)
           ?? (pricing?.getSnapshot().status === 'error'
             ? PRODUCT_PRICE_UNAVAILABLE_TEXT : PRODUCT_PRICE_LOADING_TEXT);
+      card.update({ priceText });
     });
   }
   block.style.setProperty('--listing-page-size', pageSize);
@@ -175,7 +111,11 @@ export default function decorate(block) {
   const heading = authored.querySelector('h1, h2, h3, h4, h5, h6');
   const headingTag = heading ? `h${Math.min(Number(heading.tagName.substring(1)) + 1, 6)}` : 'h3';
   const toolbar = element('div', 'product-listing-toolbar');
-  const count = element('p', 'product-listing-count');
+  const resultCount = createResultCount({
+    document: block.ownerDocument, loadingText: '', errorText: '',
+  });
+  const count = resultCount.element;
+  count.classList.add('product-listing-count');
   const sortLabel = element('label', 'product-listing-sort', 'Sort by');
   const sort = element('select', 'ds-control');
   sort.setAttribute('aria-label', 'Sort products');
@@ -196,6 +136,7 @@ export default function decorate(block) {
     button.setAttribute('aria-pressed', String(view === 'grid'));
     button.addEventListener('click', () => {
       block.dataset.view = view;
+      rows.forEach(({ card }) => card.update({ layout: view }));
       viewButtons.forEach((control) => {
         control.setAttribute('aria-pressed', String(control === button));
       });
@@ -207,6 +148,8 @@ export default function decorate(block) {
   const mobileActions = element('div', 'product-listing-mobile-actions');
   mobileActions.hidden = true;
   const filterAction = element('button', 'product-listing-filter-action', 'Filter');
+  sequence += 1;
+  filterAction.id = `product-listing-filter-${sequence}`;
   filterAction.type = 'button';
   filterAction.disabled = true;
   filterAction.setAttribute('aria-haspopup', 'dialog');
@@ -214,14 +157,18 @@ export default function decorate(block) {
   const desktop = window.matchMedia(discoveryDesktopMedia);
   let pairedFilter = null;
   let pairedComparison = null;
+  let scopeId;
   const comparisonAction = element('button', 'product-listing-comparison-action ds-button ds-button-outline');
+  comparisonAction.id = `product-listing-comparison-${sequence}`;
   comparisonAction.type = 'button';
   comparisonAction.hidden = true;
   comparisonAction.setAttribute('aria-haspopup', 'dialog');
   comparisonAction.addEventListener('click', () => {
-    pairedComparison?.dispatchEvent(new CustomEvent(DISCOVERY_COMPARISON_REQUEST_EVENT, {
-      detail: { listing: block, trigger: comparisonAction },
-    }));
+    if (pairedComparison) {
+      applicationEvents.publish(APPLICATION_EVENTS.COMPARISON_REQUESTED, {
+        scopeId, triggerId: comparisonAction.id,
+      });
+    }
   });
   toolbar.append(comparisonAction);
 
@@ -244,17 +191,21 @@ export default function decorate(block) {
     sortLabel.firstChild.textContent = mobile ? 'Sort' : 'Sort by';
   }
 
-  function filterStatus(event) {
-    const { count: selected, available, dialogId } = event.detail;
+  function filterStatus({
+    scopeId: owner, count: selected, available, dialogId,
+  }) {
+    if (!pairedFilter || owner !== scopeId) return;
     filterAction.textContent = selected ? `Filter (${selected})` : 'Filter';
     filterAction.disabled = !available;
     filterAction.setAttribute('aria-controls', dialogId);
   }
 
   function requestFilter(action) {
-    pairedFilter?.dispatchEvent(new CustomEvent(DISCOVERY_FILTER_REQUEST_EVENT, {
-      detail: { listing: block, trigger: filterAction, action },
-    }));
+    if (pairedFilter) {
+      applicationEvents.publish(APPLICATION_EVENTS.FILTER_REQUESTED, {
+        scopeId, action, ...(action === 'open' ? { triggerId: filterAction.id } : {}),
+      });
+    }
   }
   filterAction.addEventListener('click', () => requestFilter('open'));
   const status = element('p', 'product-listing-status');
@@ -312,6 +263,7 @@ export default function decorate(block) {
     try {
       visibleCount += MOBILE_BATCH_SIZE;
       render(getState());
+      renderCount(getState());
       batchStatus.textContent = `${previousIds.length - previousCount} more products available. `
         + `${previousIds.length} of ${matchingProducts.length} shown.`;
     } finally {
@@ -352,6 +304,7 @@ export default function decorate(block) {
     batchStatus.textContent = '';
     responsiveActions();
     render(getState());
+    renderCount(getState());
   }
 
   loadMore.addEventListener('click', loadNextBatch);
@@ -418,41 +371,31 @@ export default function decorate(block) {
     }
   }
 
-  function restoreAddButton(button) {
-    clearTimeout(addedTimers.get(button));
-    addedTimers.delete(button);
-    delete button.dataset.added;
-    button.querySelector('.product-listing-add-success').hidden = true;
+  function restoreAddButton(card) {
+    clearTimeout(addedTimers.get(card));
+    addedTimers.delete(card);
+    card.update({ added: false });
   }
 
   function onAdd(id, button, link) {
-    let result;
     const focused = document.activeElement === button;
-    try {
-      result = addToCart(id, 1);
-    } catch (error) {
-      restoreAddButton(button);
-      toast.show({
-        type: 'error', title: 'Unable to add to cart', message: error.message, duration: 8000,
-      });
-      return;
-    }
-    const { product } = rows.get(id);
-    let message = `${product.name} has been added to your cart.`;
-    if (result.commercePersistence.writeStatus !== 'success') {
-      message += ' Changes are available in this session only.';
-    }
-    toast.show({
-      title: 'Added to cart',
-      message,
-      action: { label: 'View Cart', href: buildCartUrl(getProductSourceSelection().source) },
+    const { product, card } = rows.get(id);
+    interaction.run(`add:${id}`, () => getCommerceController(block.ownerDocument).addToCart(id, 1), {
+      notice: {
+        ...commerceNotice('add', product.name),
+        action: { label: 'View Cart', href: buildCartUrl(getProductSourceSelection().source) },
+      },
       returnFocus: () => (button.disabled ? link : button),
+      committed: () => {
+        if (rows.get(id)?.card !== card) return;
+        clearTimeout(addedTimers.get(card));
+        card.update({ added: true });
+        addedTimers.set(card, setTimeout(() => restoreAddButton(card), ADDED_FEEDBACK_MS));
+        if (focused && selectAddCapacity(getState(), product) < 1
+          && document.activeElement === button) link?.focus();
+      },
+      rejected: () => restoreAddButton(card),
     });
-    clearTimeout(addedTimers.get(button));
-    button.dataset.added = 'true';
-    button.querySelector('.product-listing-add-success').hidden = false;
-    addedTimers.set(button, setTimeout(() => restoreAddButton(button), ADDED_FEEDBACK_MS));
-    if (focused && button.disabled) link.focus();
   }
 
   function toastPosition() {
@@ -465,6 +408,16 @@ export default function decorate(block) {
     const comparisonHeight = !comparisonBar || comparisonBar.hidden ? 0
       : comparisonBar.getBoundingClientRect().height;
     return { placement: 'bottom', offset: filterHeight + comparisonHeight };
+  }
+
+  function onWishlist(id, button) {
+    const snapshot = getState();
+    const selected = snapshot.commerce.mode !== 'account' || !snapshot.wishlistIds.includes(id);
+    interaction.run(`wishlist:${id}`, () => getCommerceController(block.ownerDocument)
+      .setWishlistSelected(id, selected), {
+      notice: commerceNotice(selected ? 'wishlist-add' : 'wishlist-remove', rows.get(id).product.name),
+      returnFocus: () => button,
+    });
   }
 
   function render(snapshot) {
@@ -504,8 +457,21 @@ export default function decorate(block) {
         ? active.closest('.product-listing-item')?.dataset.productId : null;
       pageProducts.forEach((product, index) => {
         if (rows.get(product.id)?.product !== product) {
-          const row = productRow(product, headingTag, onComparison, onAdd, mobile && index < 2);
-          rows.set(product.id, row);
+          rows.get(product.id)?.card.disconnect();
+          const card = createProductCard(product, {
+            document: block.ownerDocument,
+            source: getProductSourceSelection().source,
+            presentation: 'full',
+            headingTag,
+            layout: block.dataset.view,
+            imageLoading: mobile && index < 2 ? 'eager' : 'lazy',
+            priceText: Number.isFinite(product.price)
+              ? PRODUCT_PRICE_LOADING_TEXT : PRODUCT_PRICE_UNAVAILABLE_TEXT,
+            onCompare: onComparison,
+            onAdd,
+            onWishlist,
+          });
+          rows.set(product.id, { row: card.element, product, card });
         }
       });
       const visibleRows = ids.map((id) => rows.get(id).row);
@@ -532,18 +498,32 @@ export default function decorate(block) {
       }
       previousIds = ids;
     }
-    rows.forEach(({ checkbox, add, product }, id) => {
-      add.disabled = snapshot.status !== 'ready' || selectAddCapacity(snapshot, product) < 1;
-      checkbox.checked = snapshot.comparisonIds.includes(id);
-      checkbox.disabled = snapshot.status !== 'ready' || (!checkbox.checked
-        && snapshot.comparisonIds.length >= snapshot.comparisonLimit);
+    rows.forEach(({ card, product }, id) => {
+      const comparisonChecked = snapshot.comparisonIds.includes(id);
+      card.update({
+        addDisabled: snapshot.status !== 'ready' || !selectCommerceReadiness(snapshot).canMutate
+          || interaction?.isPending(`add:${id}`) || selectAddCapacity(snapshot, product) < 1,
+        addBusy: Boolean(interaction?.isPending(`add:${id}`)),
+        wishlistSelected: snapshot.wishlistIds.includes(id),
+        wishlistDisabled: snapshot.status !== 'ready'
+          || !selectCommerceReadiness(snapshot).canMutate
+          || Boolean(interaction?.isPending(`wishlist:${id}`)),
+        wishlistBusy: Boolean(interaction?.isPending(`wishlist:${id}`)),
+        comparisonChecked,
+        comparisonDisabled: snapshot.status !== 'ready' || (!comparisonChecked
+          && snapshot.comparisonIds.length >= snapshot.comparisonLimit),
+      });
     });
     comparisonPresentation(snapshot);
     const total = `${products.length} ${products.length === 1 ? 'product' : 'products'}`;
     const range = products.length ? `${offset + 1}-${offset + ids.length} of ${total}` : `0 of ${total}`;
-    count.textContent = snapshot.status === 'ready' ? range : '';
     if (mobile) pagination.hidden = true;
-    else renderPagination(pageCount, () => render(getState()));
+    else {
+      renderPagination(pageCount, () => {
+        render(getState());
+        renderCount(getState());
+      });
+    }
     updateProgress(snapshot);
     if (snapshot.status === 'error') {
       status.textContent = 'Products could not be loaded. Please try again.';
@@ -559,6 +539,19 @@ export default function decorate(block) {
     updatePrices();
   }
 
+  function renderCount(snapshot) {
+    const total = snapshot.status === 'ready' ? selectProducts(snapshot).length : 0;
+    const offset = desktop.matches ? (currentPage - 1) * pageSize : 0;
+    resultCount.update({
+      status: snapshot.status,
+      total,
+      range: {
+        start: offset + 1,
+        end: Math.min(total, offset + (desktop.matches ? pageSize : visibleCount)),
+      },
+    });
+  }
+
   function start() {
     initialize().catch(() => {});
   }
@@ -566,23 +559,37 @@ export default function decorate(block) {
   sort.addEventListener('change', () => setSort(sort.value));
   retry.addEventListener('click', start);
   let unsubscribe = null;
+  let unsubscribeCount;
+  let unsubscribeStatus;
   let disposeContext;
   function connect() {
     if (unsubscribe) return;
     connected = true;
+    rows.forEach(({ card }) => card.connect());
     toast = createToastNotification(block.ownerDocument, { getPosition: toastPosition });
-    unsubscribe = subscribe(render);
+    interaction = createCommerceInteraction({
+      toast,
+      isCurrent: () => connected && block.isConnected,
+      getScope: () => commerceInteractionScope(getState()),
+      changed: () => render(getState()),
+    });
+    unsubscribeStatus = applicationEvents.subscribe(
+      APPLICATION_EVENTS.FILTER_STATUS_CHANGED,
+      filterStatus,
+    );
+    unsubscribe = subscribeDiscoveryView(render, [
+      'products', 'status', 'error', 'sort', 'comparisonIds', 'comparisonLimit', 'cart', 'commerce',
+      'wishlistIds',
+    ]);
+    unsubscribeCount = subscribeDiscoveryView(renderCount, ['products', 'status', 'sort']);
     disposeContext = registerDiscovery(block, {
       role: 'listing',
       group,
       formatter,
       onContext: (context) => {
+        scopeId = context.scopeId;
         pairedComparison = context.comparison;
-        if (pairedFilter !== context.filter) {
-          pairedFilter?.removeEventListener(DISCOVERY_FILTER_STATUS_EVENT, filterStatus);
-          pairedFilter = context.filter;
-          pairedFilter?.addEventListener(DISCOVERY_FILTER_STATUS_EVENT, filterStatus);
-        }
+        pairedFilter = context.filter;
         responsiveActions();
         requestFilter('status');
         feedback.textContent = context.warning;
@@ -593,10 +600,14 @@ export default function decorate(block) {
       },
       onDisconnect: () => {
         connected = false;
+        interaction.dispose();
         toast.dispose();
-        addedTimers.forEach((timer, button) => restoreAddButton(button));
+        addedTimers.forEach((timer, card) => restoreAddButton(card));
+        rows.forEach(({ card }) => card.disconnect());
         stopProgressiveLoading();
-        pairedFilter?.removeEventListener(DISCOVERY_FILTER_STATUS_EVENT, filterStatus);
+        unsubscribeStatus?.();
+        unsubscribeCount?.();
+        scopeId = null;
         pairedFilter = null;
         pairedComparison = null;
         responsiveActions();

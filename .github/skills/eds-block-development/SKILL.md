@@ -13,6 +13,12 @@ need no service, state store, selector, remote data, or interaction logic.
 
 ## New Block Workflow
 
+For the account Wishlist, author Account Navigation first and Wishlist second in one
+`account-layout, account-background` section. Use paired custom product-source metadata.
+Keep component presentation in Product Card, toolbar/layout in Wishlist, and business
+selection/commands outside the DOM. Clear private cards and pending feedback on ownership
+retirement, pagehide and teardown. Exact tables are documented in the application README.
+
 ### Phase 1: Understand Requirements
 
 Identify the block name/purpose, user-facing behavior, authoring requirements, data
@@ -110,6 +116,58 @@ Never claim a check passed if it was not run.
 - Follow existing language and style conventions. Use meaningful domain names, small
   readable functions, and comments only for non-obvious intent. Document public and
   authoring contracts once; do not repeat implementations or maintain historical logs.
+
+### Shared UI Components
+
+- Place reusable views under `components/<name>/` with their JavaScript, stylesheet
+  and UI-only contract together. Use `<name>.types.d.ts` for contract-only types:
+  a same-named `.d.ts` can shadow the JavaScript implementation during checking.
+  Update imports, strict-profile paths and protected baseline identities when moving
+  implementations; retain integrity checks and do not leave forwarding wrappers.
+- Components own internal markup, typography, media sizing, controls and responsive
+  layout. Scope styles to a component root and reuse shared design tokens. Parents
+  own collection layout, placement, spacing and orchestration. Any optional
+  cross-component alignment contract must be explicit, with a working standalone default.
+- Do not depend on a consuming block's selectors, ancestor grid tracks or inherited
+  dimensions. Document shared design-system styles that consumers must load.
+  Load component CSS from the consumer or standalone page, not globally to support
+  copied markup. Components are ES modules, not individually decorated EDS blocks.
+- Keep components independent of consuming blocks, application stores and business
+  workflows. Accept prepared display inputs and callbacks; leave subscriptions,
+  eligibility, financial calculations and business actions with existing owners.
+- Preserve controlled updates, stable focused nodes and instance-local listeners.
+  Provide idempotent connect/disconnect when lifecycle cleanup is required; release
+  listeners and other owned resources without cancelling another consumer's work.
+- Validate components on an isolated page without consumer CSS: multiple instances,
+  supported presentations, narrow/wide layouts, media fallbacks, accessible controls,
+  callbacks and cleanup. Also run consumer regressions; standalone success alone
+  does not prove collection alignment or application integration.
+
+### Named Events And Snapshot Subscriptions
+
+- For shared transient coordination, reuse the independent
+  [Event Bus factory](../../../scripts/events/event-bus.js). Keep application names,
+  typed DTOs, runtime allowlists and the shared instance outside the generic factory.
+  Do not couple the generic module to blocks, DOM utilities, stores or business services.
+- Events are not a second store, persistence layer or replay mechanism. Retain
+  snapshot-based initial rendering; deliberately migrate only selected notification
+  concerns and remove their equivalent old paths to avoid duplicate rendering.
+- Use minimal immutable plain-data payloads and opaque registration scope/trigger
+  IDs instead of DOM nodes, callbacks, complete snapshots or personal/secret data.
+  Publish facts once from their authoritative owner; register only implemented contracts.
+- Own and dispose subscriptions through returned cleanup or an AbortSignal. Do not
+  share callback ownership across independent instances or rely on duplicate registration.
+  Preserve registration order, removal during delivery and repeated-decoration guards.
+- Use delivery-context publication for causal follow-ups after awaits. Document
+  queued delivery, cycle rejection and configured processing bounds; do not claim
+  durable exactly-once behavior or universal detection of independent async roots.
+  Handle publication errors explicitly and isolate subscriber/reporting failures.
+- Commerce views use the existing domain-specific subscription coordinator and
+  Order Context's live projection, not another financial implementation or generic
+  observer framework. Keep workflow decisions synchronous, independent of queued
+  render notifications. Rapid interactions read committed state rather than stale
+  rendered values; focus cleanup must account for deferred removal without stealing
+  focus from newer user activity.
 
 ## Configuration And External Integration
 

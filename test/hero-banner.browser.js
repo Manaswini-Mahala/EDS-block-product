@@ -173,7 +173,7 @@ const tests = [
     decorate(result.block);
     const style = getComputedStyle(action);
     equal(style.fontSize, '14px');
-    equal(style.fontWeight, '600');
+    equal(style.fontWeight, '500');
     equal(style.borderRadius, '6px');
     equal(style.paddingTop, '8px');
     equal(style.paddingRight, '12px');

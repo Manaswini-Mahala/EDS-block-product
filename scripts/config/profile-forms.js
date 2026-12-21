@@ -1,0 +1,76 @@
+import { normalizeConfiguration } from '../forms/schema.js';
+
+export const profileLabels = Object.freeze({
+  heading: 'Personal Information',
+  fullName: 'Full Name',
+  mobile: 'Mobile Number',
+  email: 'Email Address',
+  dateOfBirth: 'Date of Birth',
+  edit: 'Edit',
+  save: 'Save Changes',
+  cancel: 'Cancel',
+  retry: 'Retry profile',
+  review: 'Review current profile',
+  loading: 'Loading your profile...',
+  checking: 'Checking your account...',
+  unavailable: 'Your profile is unavailable.',
+  empty: 'No profile information is available.',
+  saving: 'Saving changes...',
+  saved: 'Your profile changes were saved.',
+  rejected: 'Changes were not saved. Your edits are retained.',
+  committed: 'Your changes were saved, but current profile verification failed. Retry verification.',
+  uncertain: 'The save result is uncertain. Review the current profile before saving again.',
+  reviewed: 'Current profile reviewed. Check your retained edits before an explicit Save.',
+  invalidName: 'Enter a full name of up to 100 characters.',
+  invalidMobile: 'Enter a valid +91 or +1 mobile number.',
+  invalidDate: 'Enter a valid date from 1900-01-01 through today.',
+  mobileHelp: 'Use +91 or +1. Leave blank to clear your number.',
+  dateHelp: 'Optional. Leave blank to clear your date of birth.',
+  discard: 'Discard your unsaved profile changes and leave this page?',
+  authoring: 'The profile block configuration is invalid.',
+});
+/** @param {typeof profileLabels | Record<string, string>} [labels] */
+export function createProfileSchema(labels = profileLabels) {
+  return normalizeConfiguration({
+    version: 1,
+    optionSets: {},
+    fields: [
+      {
+        id: 'fullName',
+        label: labels.fullName,
+        type: 'text',
+        required: true,
+        order: 10,
+        span: 6,
+        autocomplete: 'name',
+      },
+      {
+        id: 'mobile',
+        label: labels.mobile,
+        type: 'tel',
+        required: false,
+        order: 20,
+        span: 6,
+        autocomplete: 'tel',
+      },
+      {
+        id: 'email',
+        label: labels.email,
+        type: 'email',
+        required: false,
+        order: 30,
+        span: 6,
+        autocomplete: 'email',
+      },
+      {
+        id: 'dateOfBirth',
+        label: labels.dateOfBirth,
+        type: 'date',
+        required: false,
+        order: 40,
+        span: 6,
+        autocomplete: 'bday',
+      },
+    ],
+  });
+}

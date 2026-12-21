@@ -1,4 +1,4 @@
-export type FieldType = 'text' | 'email' | 'tel' | 'select' | 'checkbox' | 'radio';
+export type FieldType = 'text' | 'email' | 'tel' | 'password' | 'date' | 'select' | 'checkbox' | 'radio';
 export type FieldValue = string | boolean;
 export type FormValues = Readonly<Record<string, FieldValue>>;
 export type FormErrors = Readonly<Record<string, string>>;
@@ -38,6 +38,7 @@ export interface ValidationResult {
   readonly values: FormValues;
 }
 export interface FieldRuntime {
+  readonly readOnly?: boolean;
   readonly options?: readonly FormOption[];
   readonly disabled?: boolean;
   readonly help?: string;
@@ -52,6 +53,7 @@ export interface FieldUpdate {
 export interface MountOptions extends FieldUpdate {
   readonly onChange: (id: string, value: FieldValue) => void;
   readonly errorSummary?: boolean;
+  readonly passwordToggleLabels?: Readonly<{ show: string; hide: string }>;
 }
 export interface FieldMount {
   update(options: FieldUpdate): void;

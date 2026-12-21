@@ -1,10 +1,9 @@
-import * as store from '../../scripts/state/app-state.js';
 import getOrderContext, { resolveCommerceRoute } from '../../scripts/controllers/order-context.js';
 import createCurrencyService from '../../scripts/services/currency-service.js';
 import { buildHomepageUrl } from '../../scripts/utils/product-navigation.js';
-import checkoutConfig, { shippingMethods } from '../../scripts/config/checkout.js';
+import { shippingMethods } from '../../scripts/config/checkout.js';
 import { countries } from '../../scripts/config/countries.js';
-import { states, cities } from '../../scripts/config/address-geography.js';
+import getProtectedNavigation from '../../scripts/controllers/protected-navigation.js';
 
 const instances = new WeakMap();
 const currency = createCurrencyService();
@@ -16,6 +15,7 @@ export default function decorate(block) {
   const doc = block.ownerDocument;
   const win = doc.defaultView;
   const route = resolveCommerceRoute(doc);
+  const access = getProtectedNavigation(doc);
   const content = doc.createElement('section');
   content.className = 'order-confirmation-content';
   const heading = doc.createElement('h1');
@@ -38,13 +38,19 @@ export default function decorate(block) {
   let generation = 0;
   let observer;
   let hide;
+  let offAccess;
+  let accessReady = false;
 
   function isCurrent(current) {
-    return connected && current === generation && block.isConnected && block.contains(content);
+    return connected && current === generation && block.isConnected && block.contains(content)
+      && access.canAccess();
   }
 
   function unavailable(message) {
+    content.setAttribute('aria-busy', 'false');
     heading.textContent = 'Order Confirmation';
+    heading.hidden = false;
+    status.classList.remove('ds-visually-hidden');
     status.textContent = message;
     status.dataset.state = 'unavailable';
     details.replaceChildren();
@@ -93,19 +99,11 @@ export default function decorate(block) {
     return `Estimated ${formatter.format(startDate)} - ${formatter.format(endDate)} (estimate)`;
   }
 
-  function humanLocation(deliveryDetails) {
-    const country = countries.find((entry) => entry.id === deliveryDetails?.country)?.name;
-    const state = states.find((entry) => entry.id === deliveryDetails?.state)?.name
-      ?? (typeof deliveryDetails?.state === 'string' ? deliveryDetails.state : undefined);
-    const city = cities.find((entry) => entry.id === deliveryDetails?.city)?.name
-      ?? (typeof deliveryDetails?.city === 'string' ? deliveryDetails.city : undefined);
-    return { country: country ?? deliveryDetails?.country ?? '', state: state ?? deliveryDetails?.state ?? '', city: city ?? deliveryDetails?.city ?? '' };
-  }
-
-  function render(snapshot, deliveryDetails, contactDetails, cartUpdated) {
+  function render(order, cartUpdated) {
+    if (!access.canAccess()) return;
     const current = generation;
-    const order = snapshot.completedOrder;
-    const { appState } = snapshot;
+    const { fulfillment } = order;
+    const deliveryDetails = fulfillment.deliveryAddress;
     const statusCopy = {
       cod: 'Order accepted. Payment is due on delivery.',
       card: 'Card Test Mode simulation successful. No money was transferred.',
@@ -161,6 +159,7 @@ export default function decorate(block) {
     copyFeedback.setAttribute('aria-live', 'polite');
     copy.append(copyFeedback);
     copy.addEventListener('click', async () => {
+      if (!isCurrent(current)) return;
       try {
         await win.navigator.clipboard.writeText(order.orderReference);
         if (isCurrent(current) && content.contains(copyFeedback)) copyFeedback.textContent = 'Copied';
@@ -185,20 +184,14 @@ export default function decorate(block) {
     const itemCount = order.lines.reduce((count, line) => count + line.quantity, 0);
     const items = add('ul', 'order-confirmation-items');
     order.lines.forEach((line) => {
-      const product = appState?.products
-        ?.find((entry) => entry.id === line.productId);
-      const presentationImage = line.image
-        ?? product?.image ?? product?.thumbnail ?? '/icons/laptop.svg';
-      let specifications = product?.specifications
-        ? Object.entries(product.specifications).slice(0, 3)
-          .map(([, value]) => value).filter(Boolean)
-          .join(' / ')
-        : product?.subtitle ?? product?.description ?? 'Store product';
+      const presentationImage = line.image ?? '/icons/laptop.svg';
+      let specifications = 'Product details recorded at purchase';
       if (line.variantLabel) specifications = `${line.variantLabel} / SKU: ${line.sku}`;
       const item = add('li', 'order-confirmation-item');
       const image = doc.createElement('img');
       image.className = 'order-confirmation-item-image';
       image.src = presentationImage;
+      image.referrerPolicy = 'no-referrer';
       image.alt = `${line.name} product image`;
       image.addEventListener('error', () => {
         if (!isCurrent(current) || !content.contains(image)) return;
@@ -232,7 +225,7 @@ export default function decorate(block) {
     const subtotalLabel = `Subtotal (${itemCount} ${itemCount === 1 ? 'item' : 'items'})`;
     const shippingLabel = order.displayedTotals.shipping.minorUnits === 0
       ? 'Free' : money(order.displayedTotals.shipping);
-    const taxLabel = `Tax (${checkoutConfig.taxBasisPoints / 100}%)`;
+    const taxLabel = 'Tax';
     const discountLabel = order.couponCode ? `Discount (${order.couponCode})` : 'Discount';
     const totalLabel = order.paymentMethod === 'cod' ? 'Order Total' : 'Simulated Total';
     const financialRows = [
@@ -256,22 +249,30 @@ export default function decorate(block) {
     deliveryHeading.append(icon('truck'), add('h2', 'order-confirmation-section-heading', 'Delivery Information'));
     deliveryCard.append(deliveryHeading);
 
-    const location = humanLocation(deliveryDetails);
     const ship = add('section', 'order-confirmation-delivery-section');
+    ship.classList.add('order-confirmation-recipient');
+    ship.hidden = !access.canAccess('customer-details');
     ship.append(add('div', 'order-confirmation-delivery-label', 'Ship to'), icon('location'));
     const shipAddress = add('address', 'order-confirmation-delivery-address');
-    shipAddress.append(add('strong', '', contactDetails?.fullName || 'Delivery recipient'));
-    ['addressLine1', 'addressLine2'].forEach((field) => {
+    shipAddress.append(add('strong', '', fulfillment.recipientName));
+    ['line1', 'line2'].forEach((field) => {
       if (deliveryDetails?.[field]) {
         shipAddress.append(doc.createElement('br'), doc.createTextNode(deliveryDetails[field]));
       }
     });
-    const localityText = [location.city, location.state, deliveryDetails?.postalCode].filter(Boolean).join(', ');
+    const localityText = [deliveryDetails.city, deliveryDetails.region, deliveryDetails.postalCode].filter(Boolean).join(', ');
     shipAddress.append(
       doc.createElement('br'),
       doc.createTextNode(localityText),
       doc.createElement('br'),
-      doc.createTextNode(location.country),
+      doc.createTextNode(
+        countries.find((country) => country.id === deliveryDetails.countryCode)?.name
+          ?? deliveryDetails.countryCode,
+      ),
+      doc.createElement('br'),
+      doc.createTextNode(fulfillment.email),
+      doc.createElement('br'),
+      doc.createTextNode(fulfillment.mobile),
     );
     ship.append(shipAddress);
 
@@ -310,7 +311,7 @@ export default function decorate(block) {
       deliveryCard.append(add('p', 'order-confirmation-delivery-status', 'Delivery details are unavailable or no longer associated with this order.'));
     }
     if (!cartUpdated) {
-      success.append(add('p', 'order-confirmation-cart-warning', 'Your order is confirmed, but the saved cart could not be updated.'));
+      success.append(add('p', 'order-confirmation-cart-warning', 'Your order is confirmed. Cart cleanup is pending.'));
     }
   }
 
@@ -322,6 +323,10 @@ export default function decorate(block) {
       return;
     }
     content.setAttribute('aria-busy', 'true');
+    heading.hidden = false;
+    status.classList.remove('ds-visually-hidden');
+    details.replaceChildren();
+    shopping.hidden = true;
     status.dataset.state = 'loading';
     status.textContent = 'Checking your order...';
     try {
@@ -335,19 +340,7 @@ export default function decorate(block) {
       const completed = await context.reconcileCompletedOrder(order, () => isCurrent(current));
       const cartUpdated = completed.cart === 'reconciled';
       if (!isCurrent(current)) return;
-      let catalogueState = store.getState();
-      if (order.lines.some((line) => !line.image
-        && !catalogueState.products.some((product) => product.id === line.productId))) {
-        await store.refreshProducts();
-        catalogueState = store.getState();
-      }
-      if (!isCurrent(current)) return;
-      render(
-        { completedOrder: order, appState: catalogueState },
-        store.getConfirmedDeliveryDetails(order.orderId),
-        store.getConfirmedContactDetails(order.orderId),
-        cartUpdated,
-      );
+      render(order, cartUpdated);
     } catch {
       if (isCurrent(current)) {
         unavailable('This order could not be verified. No order confirmation is shown.');
@@ -365,21 +358,37 @@ export default function decorate(block) {
   function disconnect() {
     if (!connected) return;
     connected = false;
+    accessReady = false;
     generation += 1;
     observer?.disconnect();
+    offAccess?.();
     win.removeEventListener('pagehide', hide);
     win.removeEventListener('pageshow', loadOnReturn);
   }
   function connect() {
     if (connected) return;
     connected = true;
-    generation += 1;
-    load(generation);
+    offAccess = access.subscribe(() => {
+      if (!access.canAccess()) {
+        generation += 1;
+        accessReady = false;
+        unavailable('Your order requires a verified customer session.');
+      } else if (!accessReady) {
+        accessReady = true;
+        generation += 1;
+        load(generation);
+      }
+    });
     observer = new win.MutationObserver(() => {
       if (!block.isConnected || !block.contains(content)) disconnect();
     });
     observer.observe(doc.body, { childList: true, subtree: true });
-    hide = (event) => { if (!event.persisted) disconnect(); };
+    hide = (event) => {
+      generation += 1;
+      accessReady = false;
+      unavailable('Your order requires a verified customer session.');
+      if (!event.persisted) disconnect();
+    };
     win.addEventListener('pagehide', hide);
     win.addEventListener('pageshow', loadOnReturn);
   }

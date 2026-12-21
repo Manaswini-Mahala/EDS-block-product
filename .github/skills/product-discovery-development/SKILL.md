@@ -14,6 +14,13 @@ because it appears here.
 
 ## Current Architecture And Responsibility Boundaries
 
+The account Wishlist block uses full-catalogue Wishlist selectors, verified identity/source
+ownership, the shared Commerce Controller and Product Card's Wishlist presentation.
+Never read guest Wishlist storage or confuse Wishlist with Save for Later. Sharing contains
+only public product names/source-aware links from the complete resolved list, not search
+results. The document pricing singleton lives in the existing pricing service; Discovery
+Context retains its existing export of the same accessor.
+
 Retain EDS, vanilla JavaScript ES modules, existing Pub/Sub and one stable commerce
 facade. Use MVC-inspired responsibilities without introducing a framework or redundant
 controller wrappers. Existing context filenames are retained under `scripts/controllers/`;
@@ -30,10 +37,72 @@ import those canonical modules directly, without compatibility wrappers:
 
 Dependency rules:
 
-- Blocks may invoke simple validated state commands directly; use existing contexts
-  for workflows. Controllers/coordinators may use state, selectors and services.
+- Commerce consumers use `getCommerceController(document)` and its common intents;
+  do not choose guest/account authority or call commerce APIs in blocks. Non-commerce
+  state commands retain existing direct usage. Controllers use state, selectors and services.
 - State must not import contexts or blocks. API/storage adapters must not import the
   state singleton to mutate it. Pure selectors must not perform I/O or publication.
+- [Commerce Controller](../../../scripts/controllers/commerce-controller.js) supplies one
+  shared document instance to Listing, Product Actions and Cart; there is no production
+  account activation. App State is the only active commerce
+  snapshot; [internal commerce commands](../../../scripts/state/internal/commerce-commands.js)
+  atomically replace account projections and lifecycle metadata. Suspended guest intent
+  stays private and never enters account selectors. Verified anonymous activation
+  reconciles readable current storage without overwriting unsaved divergent intent.
+  [Commerce Lifecycle](../../../scripts/controllers/commerce-lifecycle.js) is opt-in,
+  disabled on hosted origins and never started by existing blocks.
+  It coordinates existing Auth/App State subscriptions without another state store.
+  Gate 10C.3 wires that existing lifecycle before eager consumers only on exact
+  http://localhost:3000 and http://localhost:4191 origins; payment configuration reuses
+  the same gate. Hosted environments remain disabled. Start authentication restoration
+  without delaying public content; unresolved identity still blocks commerce writes.
+  Do not dispose on BFCache suspension or add duplicate lifecycle listeners.
+  Existing tickets precede one eligible automatic initial merge; rejected merges
+  require explicit retry and uncertain operations permit GET-only recovery.
+- Account mutations use one pre-notification slot, caller-owned IDs and current
+  snapshot revisions. Commit only server-confirmed results, then refresh; receipt
+  revisions are historical. Failed refresh cannot undo a committed outcome. GET-only
+  recovery must match the original uncertain operation; neither lookup 404 nor refresh
+  resolves it independently. No replay, queue, rebasing, new IDs or polling.
+- Preserve unresolved identities, entry IDs and reservations. Unreserved quantity is
+  not verified stock. Account/blocked modes guard all guest writes and persistence,
+  legacy payment admission and purchased-Cart cleanup. Reuse existing subscriptions
+  and events after commits, without private payloads or pending-only Cart events.
+  Versioned bounded recovery retains only validated original command metadata, never
+  account snapshots/private receipts or authentication epochs. Require durable
+  preparation before dispatch and fresh owner-attested evidence after reload; stored
+  phases are untrusted hints. No expiry/eviction, replay or replacement uncertain IDs.
+  Native Web Locks coordinate exclusive source writers and short registry updates in
+  source -> registry order, with no fallback. All guest writers must participate;
+  reacquisition revalidates storage/fences. Journal cleanup fingerprints and clear
+  only unchanged Cart intent, preserving current Wishlist/saved entries. Divergence
+  preserves the whole Cart. Mixed clients/storage loss prevent unconditional
+  exactly-once guarantees. Unmigrated consumers and unapproved payment/rollout cutovers
+  continue to prohibit production account activation.
+- Reuse the UI-only [commerce interaction helper](../../../scripts/utils/commerce-interaction.js)
+  for per-target pending admission and safe outcome notifications. Do not persist its
+  tokens or duplicate commerce authority. Retired owner/source completions cannot announce
+  success. Committed mutations remain committed after refresh failure; uncertain outcomes
+  require GET-only recovery. Preserve reservations and missing account merchandise IDs.
+  Guest Wishlist additions are forbidden; retain historical records and permit removal,
+  never migration. Messages belong in commerce configuration. Consumer teardown must not
+  dispose the shared Controller or release another consumer's operation.
+- App State composes one [payment command factory](../../../scripts/state/internal/payment-commands.js)
+  with live state reads, payment-only publication and resolving source selection.
+  Keep its request/generation/projection bookkeeping private; consumers use the
+  unchanged facade. Internal commands must not import that singleton, own another
+  application snapshot or publisher, or absorb workflow recovery/cart reconciliation.
+- App State also composes one [checkout details/draft factory](../../../scripts/state/internal/checkout-details-commands.js).
+  Keep contact, independent address schemas, restoration guards, draft persistence and
+  expiry ownership together. Inject live state, details/draft-only publication and
+  resolving source selection; retain facade aliases and lazy storage/timer activity.
+  Do not move preferences, payment workflow or purchased-cart reconciliation into it.
+- One [preferences/coupon factory](../../../scripts/state/internal/checkout-preferences-commands.js)
+  owns shipping persistence, saved coupon intent and validation revision/request ownership.
+  Inject live state, checkout-only publication and **non-resolving** source selection.
+  App State registers its internal reconciliation callback exactly once through the
+  existing immediate subscription mechanism; do not export that callback publicly
+  or add subscriptions inside the factory.
 - New selectors accept explicit snapshots. Preserve the existing `selectProducts()`
   default-state compatibility API and existing pure helpers in service modules;
   neither exception permits new side effects in selectors.
@@ -60,7 +129,35 @@ Dependency rules:
 - `getState()` returns the frozen snapshot; `subscribe(listener)` immediately supplies
   it and returns unsubscribe. Preserve listener isolation, no-op identity and reentrant
   notification ordering. Independent consumers communicate through these APIs, not
-  private globals, direct mutation or parallel commerce buses/stores.
+  private globals, direct mutation or competing commerce stores.
+- [Named events](../../../scripts/events/application-events.js) provide the approved
+  coordination/rendering, not another state publisher or persistence mechanism.
+  Discovery requests/status use composition scope IDs and presentation-owned trigger
+  IDs instead of DOM payloads. App State publishes validated filter-change facts once
+  after each actual commit in a microtask; unchanged/rejected criteria emit nothing.
+  Listing, Result Count and Filter Summary own independent named subscriptions through
+  [the subscription coordinator](../../../scripts/controllers/discovery-subscriptions.js).
+  Retain their initial/non-filter snapshot inputs and full-input deduplication. Reusable
+  count/summary components own presentation only; existing inline consumers require no
+  additional authoring blocks. Commerce facts also publish from App State after commit
+  and persistence handling: cart/saved-entry changes, shipping methods and payment status.
+  Initial hydration uses snapshots; resumed hydration emits only actual entry changes.
+  [Commerce subscriptions](../../../scripts/controllers/commerce-subscriptions.js) own
+  Header/Cart/Shipping named rendering plus initial/non-event dependencies. Each
+  `OrderContext.subscribeView` consumer independently subscribes to selected named events
+  and reads the existing live projection. Full-input guards prevent duplicate rendering.
+  Preserve synchronous Context workflows and state reads: events must never gate totals,
+  checkout/payment authorization, persistence or purchased-cart journals. Quantity
+  steppers read live state; removal focus restoration accounts for queued rendering.
+  No generic subscriber submits payment, creates an order or reconciles purchased cart.
+  Keep the [generic factory](../../../scripts/events/event-bus.js)
+  application-independent and use only registered, validated minimal DTOs.
+  [The API and contracts](../../../README.md#centralized-event-bus-foundation-phase-7b)
+  define duplicate ownership, AbortSignal cleanup, queued delivery, causal publication
+  and bounds. Preserve snapshot initial rendering and unrelated subscriptions; remove
+  equivalent old notifications when migrating a concern. Never broadcast checkout
+  details/credentials or infer order creation from historical successful payment state.
+  Future auth/order/return/AI contracts require their actual implemented owners.
 - Keep catalogue hydration and commerce reconciliation atomic. Preserve validated
   command return values, error behavior, source locks and public exports. Persist
   changed commerce before publication so a stale outer write cannot follow a reentrant
@@ -70,15 +167,21 @@ Dependency rules:
   inventory: additions can be allowed while checkout remains blocked. Preserve safe
   quantity validation and explicit removal/reduction of invalid lines.
 - Current storage: commerce v3 in source-scoped localStorage, checkout-preferences v1
-  in source-scoped localStorage, and checkout-draft v3 in source-scoped sessionStorage.
-  Commerce/drafts read older supported versions only when the current version is absent.
+  in source-scoped localStorage, and customer-owned checkout-draft v4 in source-scoped
+  sessionStorage. Drafts require a verified matching customer UUID; discard legacy
+  unowned/mismatched drafts, suspend writes while auth is uncertain, and fail closed
+  on ownership/cleanup failure. Commerce reads older supported versions only when
+  the current version is absent. Confirmed logout/identity change clears customer
+  drafts across sources, preserving guest commerce/preferences and payment journals.
   Preserve keys, exact envelopes, migrations, unreadable-data protection and explicit
   retry/replacement policies; do not repair or overwrite corrupt data silently.
 - Customer draft persistence requires the positive ID/type allowlist, prepared schema
   filtering and fixed 30-minute lifetime. Preserve parent-first geographic restoration,
   newer-edit protection, billing independence and read-time expiry. Sensitive-purpose
   rejection is defense in depth, not permission to persist arbitrary authored fields.
-  Keep customer values out of localStorage, URLs, backend payment payloads and logs.
+  Keep customer values out of localStorage, URLs and logs. Customer payment permits only
+  the validated fixed synthetic fulfilment DTO; never arbitrary authored fields,
+  billing addresses, passwords or payment/session/reset/CSRF credentials.
 - `clearPurchasedCartOnce` retains the source-scoped session journal and repeat-safe
   removal of purchased quantities, not indiscriminate cart clearing. Preserve pending
   journal -> durable cart write -> hydrated state publication -> completed journal.
@@ -115,11 +218,21 @@ Dependency rules:
   warning, malformed-data rejection and explicit demonstration provenance.
   Variant enrichment can affect price/stock, so it is trusted commercial input,
   not merely decorative content. Preserve the existing authored-JSON duplicate-key test.
-- Source allowlists are currently distributed across contracts, navigation, persistence,
-  blocks, coupons, payment validation and backend admission. **Future requirement:**
-  consolidate approved source definitions in a small immutable, dependency-light
-  contract when scoped; retain explicit adapter wiring and independent trusted backend
-  acquisition. No centralized source-definition module or third source exists yet.
+- [Source definitions](../../../scripts/config/product-sources.js) own immutable source
+  IDs, navigation homepages and commerce prefixes. `ProductSource` derives from their
+  keys; reuse `isProductSource` for exact own-key validation, including in views.
+  Keep the typed factory map in the existing resolver, with lazy construction,
+  failure caching and no source switching. No third source exists yet.
+- Source IDs remain stable persistence namespaces; preserve existing keys, migrations,
+  metadata cardinality and explicit-source checks. Provider endpoints and mappings
+  stay code-controlled; do not generalize the existing enrichment envelope merely
+  because another source is registered. Navigation homepages never replace the
+  independent `/index.plain.html` currency authority.
+- Backend catalogue admission and URL allowlists remain independent of frontend
+  registration. The shared Coupon Service now imports the source-definition module:
+  a future backend revision-pin upgrade must include it in the runtime image copy
+  closure. Do not change the pin/Dockerfile without approval or confuse candidate
+  contract checks with deployed source support.
 - Adding a provider requires a boundary inventory, provider mapping/validation,
   source-matched pages, storage/navigation checks and backend compatibility. Do not
   accept arbitrary authored endpoints, disguise a provider as Local, or add a plugin
@@ -127,6 +240,35 @@ Dependency rules:
   accepting broader provider IDs; never truncate IDs or change persisted identity silently.
 
 ## Category-Neutral Rendering And Variant Contracts
+
+- Reuse [Swatches](../../../components/swatch/swatch.js) for native option groups.
+  Their [UI-only contract](../../../components/swatch/swatch.types.d.ts) accepts presentation,
+  controlled selection/state and callbacks, never App State, controllers or pricing.
+  [Shared CSS](../../../components/swatch/swatch.css) fully owns internals with standalone token
+  fallbacks; parents own placement only. Preserve stable nodes and connect/disconnect
+  listener cleanup. Unavailable presentation is distinct from disabled controls.
+  Product Information owns dynamic group wiring to Detail Context. Preserve keyed
+  control nodes and focus; unavailable/incompatible options must remain selectable
+  so conflict clearing can reach disconnected SKUs. Purchasing has a separate release interlock.
+  `/test/swatch.html` verifies isolated CSS and real native keyboard behavior.
+
+- Reuse [Product Card](../../../components/product-card/product-card.js) for Listing
+  (`full`), Related Products (`summary`) and AI Recommendations (`recommendation`).
+  Pass normalized products, already-formatted price text and optional action callbacks.
+  Keep pricing/fallback decisions, eligibility, business actions, state subscriptions,
+  keyed collections, carousel behavior and feedback in their existing parents.
+  Use the returned handle for in-place updates and connect/disconnect lifecycle;
+  never introduce component-owned App State or pricing-service instances.
+- Card internals belong to [shared CSS](../../../components/product-card/product-card.css), imported
+  independently by each consumer's stylesheet. Parent CSS owns collection layout.
+  Preserve preset-specific image handling, heading/link semantics and focus; AI cards
+  gain no links/actions. No per-card EDS decoration is needed. A standalone authorable
+  wrapper and Phase 5B presentation configuration remain deferred.
+  Standalone cards load shared tokens and design-system control/rating CSS, not
+  Listing or global page CSS; `/test/product-card.html` verifies that boundary.
+  Listing explicitly opts into cross-card subgrid alignment; standalone cards own
+  their tracks. Keep UI contracts beside components as `.types.d.ts` to preserve
+  implementation checking, and application/domain contracts under `scripts/models/`.
 
 - Render normalized available fields; do not require electronics attributes. Flat
   string specifications are extensible today, but arbitrary typed attributes and
@@ -143,19 +285,59 @@ Dependency rules:
   Example: a Material choice facet or a Dimensions comparison group. Preserve
   unknown-field fallbacks; do not add an unrestricted attribute bag or rendering DSL.
   Keep authored headings, derived options and local presentation constants distinct.
-- Current [variant validation](../../../scripts/selectors/product-variant-selectors.js)
-  accepts exactly one demonstration group. Options have stable IDs, SKUs and string
-  attributes; overrides support price/text/specifications/stock/availability, not media.
-  Detail/Actions/Information and cart pricing use that one-group contract. A resolver
-  loop over groups is not proof of multi-group support.
-- Current stock checks aggregate quantities by product across configurations, not
-  independent SKU inventory. The default option omits `variantId` in cart identity.
-  Preserve those semantics until an approved shared contract/migration changes them.
-- **Future requirement:** size/colour axes must resolve to a valid purchasable SKU
-  with explicit inventory ownership, provenance and media rules. Combined options
-  such as "Red / M" fit one group today, but do not imply independent-axis support.
-  Never invent Cartesian combinations or resolve prices by competing override order.
-  Variant-aware filters must match the same valid SKU.
+- [Variant normalization and pure selectors](../../../scripts/selectors/product-variant-selectors.js)
+  establish canonical `variants` with explicit groups, complete SKU selections, a
+  default SKU and `shared`/`sku` inventory ownership. New definitions are bounded to
+  four groups, 50 options per group and 200 SKUs. Validate references, combinations,
+  presentation and overrides before trusting data; never generate Cartesian products.
+  Legacy `variantGroups` accepts exactly one demonstration group and becomes a frozen
+  compatibility view derived from canonical SKUs. Preserve option IDs, merchant codes,
+  defaults and view references. Never edit both models or supply both input formats.
+  Effective products retain a captured product-level base: do not inherit another
+  SKU's overrides. Optional validated SKU media replaces the bundle; missing media
+  falls back to product-level media. Swatch presentation is structurally compatible
+  with, but independent of, the UI component contract.
+- Detail Context owns the complete current option map and uses the pure
+  `updateVariantSelections` policy: preserve the new choice, retain compatible prior
+  choices in configured group order and clear conflicts without replacement defaults.
+  Its frozen snapshots expose configuration/option status, selected SKU, summary and
+  purchase admission. `configuration-required` has no effective Product; keep Swatches
+  usable while hiding previous SKU media/content and showing unavailable pricing.
+  Distinguish incomplete, nonexistent and sold-out states; cache effective references
+  when catalogue Product and SKU have not changed. Retain the single App State/Pub/Sub.
+- Optional PDP `skuId` tokens restore only trusted canonical SKU IDs. Reject malformed,
+  duplicate or unknown tokens without default substitution; preserve source locking.
+  Removed SKUs require explicit reconfirmation after refresh, and added groups are not
+  auto-selected. Reuse shared pricing formatters/quote for effective amounts.
+- Frontend SKU commerce retains v3/`variantId`: new-format products require an explicit
+  canonical SKU ID including the default. Preserve omitted legacy defaults and alternate
+  IDs. Unknown/missing/removed tokens stay visible/ineligible without substitution.
+  Reuse cart selectors for effective products, all-group summaries and exact SKU links.
+- Inventory aggregates by product for legacy/shared ownership, and by product/SKU
+  tuple for new-format SKU ownership. Additions, increases, saved restoration and
+  checkout must share those selectors. Unknown stock permits additions, not checkout.
+- `selectCartLines(snapshot, pricing)` is the portable frozen merchandise projection,
+  shared with backend quotes. It owns SKU resolution, inventory issues and Money lines,
+  not release permission. Frontend `selectCart` retains `canPurchaseProduct` admission;
+  backend quotes independently default to rejecting new-format purchasing. Never use
+  the portable projection alone as purchase authorization.
+- Shared pricing retains product-ID `amounts`/`comparisons` and separates tuple-keyed
+  `configurationAmounts`/`configurationComparisons` to avoid collisions. Reuse
+  `selectCartUnitPrice` and optional third `variantId` arguments on existing formatters.
+  Do not duplicate currency conversion, discount policy or financial formulas.
+- `skuCommerceEnabled` in checkout configuration stays false until approved backend
+  compatibility and release validation. Never enable it from metadata, URL, storage
+  or product data. `canPurchaseProduct` gates App State mutations, Actions, saved
+  restoration, checkout and known new-format payment dispatch, not only disabled UI.
+  Reductions/removal and repeat-safe completed-order recovery remain available.
+  Test-only VM replacement/import maps may exercise capability; `test/*` stays excluded
+  from deployment. No backend/pin/payment-format or historical snapshot changes belong
+  to this frontend batch.
+- New-format shared inventory forbids SKU stock overrides; SKU inventory requires
+  explicit stock on every SKU. Legacy stock behavior remains unchanged. Compatibility
+  and availability are separate: sold-out SKUs exist, missing combinations do not.
+  PDP, commerce and future variant-aware filters must resolve the same trusted SKU
+  without competing override order or independently editable variant models.
 - [Related Products](../../../scripts/selectors/related-product-selectors.js) currently
   matches category in catalogue order; explicit related IDs do not drive that block.
   [Recommendations](../../../blocks/ai-product-recommendation/ai-product-recommendation.js)
@@ -222,10 +404,16 @@ Dependency rules:
 - Every Pay click retains fresh validation, genuine merchandise/payable-change review,
   last-moment input guards and independent backend reconciliation. Metadata-only
   revisions do not require review. Preserve existing Cart/Checkout initialization.
-- The active mock API uses `POST /v1/orders`, `GET /v1/submissions/{id}`,
-  `GET /v1/orders/{id}` and `GET /v1/upi/qr`. Keep [central payment profiles](../../../scripts/config/payment.js)
-  immutable, preserve localhost and exact hosted-origin routing, and retain explicitly
-  injected test configurations. No wildcard/fallback origin selection or block URLs.
+- The current browser API uses `POST /v1/customer/orders`, owned
+  `GET /v1/customer/submissions/{id}`, `GET /v1/customer/orders/{id}`,
+  `GET /v1/customer/upi/qr` and GET-only unresolved discovery
+  `/v1/customer/submissions?source=local|dummyjson`. Share credentialed transport/CSRF
+  through [Customer HTTP Service](../../../scripts/services/customer-http-service.js).
+  Keep [central payment profiles](../../../scripts/config/payment.js) immutable;
+  localhost 3003 is the current runtime. Hosted customer integration is disabled.
+  Preserve injected synthetic tests, never anonymous fallback, wildcard origins or block URLs.
+  Backend-verified response-owner headers are compared locally before POST/private data;
+  frontend customer IDs are never transmitted as ownership authority.
 - Preserve Card, UPI ID, UPI QR and COD. Card/UPI call MockAPI only through the backend;
   browser-only fictional card/UPI values never enter requests or storage. COD bypasses
   the provider and remains unpaid. Keep simulation labels and backend credentials private.
@@ -235,7 +423,9 @@ Dependency rules:
   before retry. Processing/unknown/failed/timed-out are distinct; retain uncertainty
   classification on transport errors, including hosted 429/503 paths. A failed status
   lookup must not become terminal payment failure, cart clearing or a duplicate POST.
-  Preserve explicit review before a replacement for a recovered unknown result.
+  Unknown payments prohibit replacement indefinitely for the verified customer/source.
+  Never automatically replay after login/restoration or interpret cancellation as provider
+  cancellation. Missing local references use GET discovery; null is not failure proof.
 - Order Context composes the internal [payment workflow](../../../scripts/checkout/payment-workflow.js)
   for recovery, submission admission and completion coordination. The
   [recovery adapter](../../../scripts/services/payment-recovery-service.js) owns marker
@@ -243,11 +433,34 @@ Dependency rules:
   and views own sensitive fields and activation-checked navigation. Completed payment
   and successful cleanup are separate outcomes: retain evidence until journaled removal
   succeeds. Recovery does not require new-purchase readiness; another POST always does.
-  Preserve the existing raw UUID storage format, retry decisions and uncertainty rules.
+  Use owner/source-scoped v2 reference envelopes with original purchased-line provenance;
+  discovered references have none. Preserve old raw UUID markers separately and never
+  adopt them for a customer. Require durable provenance before dispatch; confirmed
+  pre-admission errors retire only their rejected new marker, without automatic retry.
+  Preserve unresolved evidence across identity loss and hide foreign scopes.
   Genuine customer edits invalidate prior order association before publication.
+- Gate 10C.2 introduced the default-off account-payment path; Gate 10C.3 enables it
+only through the shared approved-local-origin gate in payment configuration.
+  Reuse existing Order Context, Payment Workflow, payment commands and customer transport:
+  full-Cart version-2 requests carry authoritative revision/entry IDs; existing customer
+  cart-orders/cart-submissions endpoints own reservations and settlement. Preserve all
+  financial, form, stock, owner/source and final-input guards. No automatic rebasing,
+  mutation replay or replacement while commerce/payment recovery is unresolved.
+  Account v3 recovery uses the existing v2 storage key with mode and original revision,
+  `purchasedLines:null`, and no private snapshots; legacy v2 serialization is unchanged.
+  Cleanup follows fresh validated payment provenance, never current commerce mode.
+  Account payments refresh through the shared Commerce Controller, never browser quantity
+  subtraction. Failed refresh retains successful payment and recovery evidence while
+  marking the account Cart stale/non-mutable. Released reservations also require refresh.
+  A prepared-before-dispatch crash/404 retains the fence, potentially indefinitely.
+  Production activation awaits consumer acceptance and approved lifecycle/payment cutover.
 - Confirmation loads a validated persisted order, never recalculates it from today's
-  cart. Preserve repeat-safe cart removal, source-aware homepage navigation and
-  existing draft association; do not attach an unrelated draft to a recovered order.
+  cart. Require verified customer access; hide all order data on identity loss or unavailable
+  verification. Preserve source-aware navigation and accurate COD due-on-delivery status.
+  Repeat-safe cart removal additionally requires authorized original order/submission,
+  source/owner/purchased-line provenance and a live identity/activation guard. Historical
+  or standalone Confirmation without that provenance shows cleanup pending, never clears
+  the current cart. Do not attach an unrelated draft or claim cross-tab transactions.
 - Capture activation ownership through awaits; retired initialization must not refresh
   or publish into a new activation. Last-consumer cleanup settles temporary waits and
   removes their subscriptions/timeouts immediately. Identity-check request finalizers;
@@ -260,9 +473,9 @@ Dependency rules:
 
 These are extension requirements, not implemented capabilities or a performance claim:
 
-- Keep the public state facade and single publisher. Cohesive private payment,
-  checkout-details/draft and preference/coupon command implementations may be extracted
-  after approval. They must not import the facade singleton, hold duplicate published
+- Keep the public state facade and single publisher. Payment, checkout-details/draft
+  and preference/coupon factories are composed internally. Internal commands must not
+  import the facade singleton, hold duplicate published
   state, subscribe independently as stores or change persistence/publication order.
   Draft restoration and schema/setter ownership should remain together initially.
   Existing application contexts live in `scripts/controllers/`; this organization
@@ -311,8 +524,43 @@ These are extension requirements, not implemented capabilities or a performance 
   [Product Discovery](../../../tsconfig.product-discovery.json) and
   [Forms](../../../tsconfig.forms.json) checkers. [Root](../../../tsconfig.json) extends
   Product Discovery; it is not a third independent coverage graph. Inspect transitive
-  files before inclusion: App State, Discovery/Order contexts and Payment view are not
-  currently covered, while Detail Context and Payment Service are. Do not weaken checks.
+  files before inclusion: App State, core product/currency/pricing services and shared
+  selectors are covered; Discovery/Order contexts and Payment view are not. Detail
+  Context and Payment Service remain covered. Source definitions and Review Storage
+  are checked too, alongside both Event Bus modules and the Discovery subscription
+  coordinator: 67/102 implementations, including the Commerce subscription coordinator,
+  Result Count, Filter Summary,
+  Product Card and Swatch renderers and retaining all prior 63 identities.
+  Do not weaken checks.
+- Annotate canonical state and meaningful async/collection boundaries using existing
+  models; let consumers infer from them. Preserve one snapshot, publication mechanism,
+  immediate subscriptions, no-op identity and reentrant persistence/notification order.
+  The commerce writer accepts untrusted input and validates before storage; only a
+  successful write establishes trusted recovered cart entries. Do not assume a journal
+  array contains validated domain records or replace validation with an assertion.
+- Checkout persistence, Coupon Service and Order Selectors are checked as actual
+  JavaScript implementations, without adjacent declaration substitutes. Keep reusable
+  result contracts in the existing service/order models and use guard-backed narrowing
+  at untrusted boundaries. Preserve the backend-pinned modules' operational behavior;
+  JSDoc imports must not become runtime dependencies.
+- Keep shared domain/API declarations in the currency, product, commerce, order and
+  API models, without transitive DOM, form or application-state dependencies.
+  Checkout/UI lifecycle contracts belong in checkout, product-discovery and payment.
+  Reuse narrow selector capabilities and coupon eligibility; fingerprint ownership
+  remains frontend-specific. Backend contract fixtures are not implementation coverage.
+  Validate real producers against frontend validators and distinguish candidate
+  contract revisions from the immutable deployed runtime pin.
+- Run `npm run typecheck` for the existing strict profiles and coverage safeguards.
+  The [checker](../../../test/typecheck.mjs) discovers owned runtime modules under
+  `blocks/`, `scripts/` and `components/`, including new files, and rejects lost
+  baseline implementation coverage, declaration shadows, production suppressions
+  and weakened options. Add reviewed paths to the [baseline](../../../test/typecheck-baseline.json)
+  when expanding passing coverage; do not regenerate it to hide losses.
+- `npm run typecheck:assess` separately assesses every owned implementation using
+  unchanged compiler options. It currently fails and is not part of passing CI.
+  Report scoped coverage separately from assessment participation; expand coverage
+  incrementally rather than suppressing diagnostics. Only vendored EDS may receive
+  an explicitly scoped vendor declaration boundary; never shield owned JavaScript.
 - Use scoped lint and whitespace checks; run complete native/lint/type gates when
   requested or justified by impact, not automatically for every edit. Browser/manual
   checks need appropriate scope and distinguish fixtures, local EDS and published assets.

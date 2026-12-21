@@ -450,9 +450,9 @@ export default async function runPDPJourney(browser, {
     const start = requests.length;
     const enrichmentStart = enrichmentRequests.length;
     await action();
-    await page.waitForFunction(() => document.querySelector('.product-listing')
-      ?.dataset.blockStatus === 'loaded'
-      && document.querySelector('.product-listing-name a'));
+    await page.waitForFunction(() => document.querySelector(
+      '.product-listing[data-block-status="loaded"] .product-listing-link',
+    ));
     await page.waitForFunction(async () => {
       const store = await import(new URL('/scripts/state/app-state.js', window.location.href).href);
       return store.getState().status === 'ready';
@@ -786,7 +786,7 @@ export default async function runPDPJourney(browser, {
       await listing(() => journeyPage.goto(`${origin}/test/pdp-journey-listing.html`));
       const otherKey = storageKey(other);
       const otherBefore = await page.evaluate((key) => localStorage.getItem(key), otherKey);
-      const link = page.locator('.product-listing-name a').first();
+      const link = page.locator('.product-listing-link').first();
       assert(
         await link.getAttribute('href') === new URL(url).pathname + new URL(url).search,
         'Actual Listing link must preserve opaque ID and configured source',
@@ -801,15 +801,32 @@ export default async function runPDPJourney(browser, {
       await page.locator('.product-actions-add').press('Space');
       const wishlist = page.locator('.product-actions-wishlist');
       await wishlist.press('Enter');
-      await commerce(id, 3, true);
+      await page.waitForFunction(() => document.querySelector('.product-actions-error')
+        ?.textContent === 'Please log in to add items to your wishlist.');
+      await commerce(id, 3, false);
+      await page.evaluate(async (productId) => {
+        const store = await import(new URL('/scripts/state/app-state.js', window.location.href).href);
+        const fixtureURL = new URL('/test/commerce-guest-fixtures.js', window.location.href);
+        const { default: seedHistoricalWishlist } = await import(fixtureURL.href);
+        seedHistoricalWishlist(store, window.localStorage, [productId]);
+      }, id);
       await wishlist.press('Space');
       await commerce(id, 3, false);
       await wishlist.press('Enter');
+      await page.waitForFunction(() => document.querySelector('.product-actions-error')
+        ?.textContent === 'Please log in to add items to your wishlist.');
+      await commerce(id, 3, false);
+      await page.evaluate(async (productId) => {
+        const store = await import(new URL('/scripts/state/app-state.js', window.location.href).href);
+        const fixtureURL = new URL('/test/commerce-guest-fixtures.js', window.location.href);
+        const { default: seedHistoricalWishlist } = await import(fixtureURL.href);
+        seedHistoricalWishlist(store, window.localStorage, [productId]);
+      }, id);
       await listing(() => activate(
         journeyPage.locator('main > .section a').first(),
         `${origin}/test/pdp-journey-listing.html`,
       ));
-      await documentStep('return from listing', () => activate(journeyPage.locator('.product-listing-name a').first(), url), { id });
+      await documentStep('return from listing', () => activate(journeyPage.locator('.product-listing-link').first(), url), { id });
       await commerce(id, 3, true);
       const tabButtons = page.locator('.product-tabs [role="tab"]');
       await tabButtons.first().focus();
@@ -860,6 +877,16 @@ export default async function runPDPJourney(browser, {
       );
       await page.locator('.product-actions-add').press('Enter');
       await page.locator('.product-actions-wishlist').press('Space');
+      await page.waitForFunction(() => document.querySelector('.product-actions-error')
+        ?.textContent === 'Please log in to add items to your wishlist.');
+      await commerce(relatedId, 1, false);
+      await page.evaluate(async (productId) => {
+        const store = await import(new URL('/scripts/state/app-state.js', window.location.href).href);
+        const fixtureURL = new URL('/test/commerce-guest-fixtures.js', window.location.href);
+        const { default: seedHistoricalWishlist } = await import(fixtureURL.href);
+        const ids = [...store.getState().wishlistIds, productId];
+        seedHistoricalWishlist(store, window.localStorage, ids);
+      }, relatedId);
       await commerce(relatedId, 1, true);
       await documentStep('related return preserves ID', () => activate(journeyPage.locator('.related-products-link').first(), url), { id });
       await commerce(id, 3, true);

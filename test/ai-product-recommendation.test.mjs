@@ -7,6 +7,8 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 import { normalizeLocalCatalogue, normalizeDummyJSONCatalogue } from '../scripts/services/product-normalizer.js';
 import createCurrencyService from '../scripts/services/currency-service.js';
 import * as productConstants from '../scripts/constants/product-constants.js';
+import createProductCard from '../components/product-card/product-card.js';
+import { selectRecommendedProducts } from '../scripts/selectors/product-selectors.js';
 
 const require = createRequire(new URL('../../EDS-payment-backend/package.json', import.meta.url));
 // eslint-disable-next-line import/no-unresolved
@@ -61,9 +63,12 @@ async function fixture({
   Object.defineProperty(document, 'defaultView', { value: win });
   const publish = () => [...stateListeners].forEach((listener) => listener(app));
   const dependencies = {
+    '../../scripts/selectors/product-selectors.js': { selectRecommendedProducts },
+    '../../components/product-card/product-card.js': { default: createProductCard },
     '../../scripts/constants/product-constants.js': productConstants,
     '../../scripts/state/app-state.js': {
       getState: () => app,
+      getProductSourceSelection: () => ({ source, explicit: true }),
       initialize: async () => {
         initializes += 1;
         if (app.status === 'ready') return app;
@@ -89,6 +94,8 @@ async function fixture({
         pricingDocument = doc;
         return {
           getSnapshot: () => price,
+          formatPrice: (id, locale) => (price.status === 'ready' && price.amounts[id]
+            ? createCurrencyService().formatMoney(price.amounts[id], locale) : null),
           subscribe: (listener) => {
             priceListeners.add(listener);
             listener(price);
@@ -97,7 +104,6 @@ async function fixture({
         };
       },
     },
-    '../../scripts/services/currency-service.js': { default: createCurrencyService },
   };
   const vm = createContext({
     document, Event,
@@ -149,6 +155,10 @@ async function fixture({
       app = { status: 'ready', products: value };
       publish();
     },
+    status: (value) => {
+      app = { ...app, status: value };
+      publish();
+    },
     detach: () => {
       block.remove();
       observers.filter((observer) => !observer.disconnected).forEach((observer) => observer.callback());
@@ -197,6 +207,14 @@ test('shared pricing updates current recommendations without reloading or changi
   assert.equal(setup.initializes(), 1);
   setup.prices({ status: 'loading', amounts: {} });
   assert.match(setup.block.querySelector('.ai-product-recommendation-meta').textContent, /^Loading price/);
+  setup.prices({
+    status: 'ready',
+    amounts: {},
+  });
+  assert.match(
+    setup.block.querySelector('.ai-product-recommendation-meta').textContent,
+    /^Loading price/,
+  );
   setup.prices({ status: 'error', amounts: {} });
   assert.match(setup.block.querySelector('.ai-product-recommendation-meta').textContent, /^Price unavailable/);
   setup.detach();
@@ -210,6 +228,21 @@ test('current search reflects shared catalogue replacement rather than a private
   assert.deepEqual([...setup.block.querySelectorAll('h3')].map((node) => node.textContent), ['Student replacement']);
   assert.equal(setup.block.querySelector('.ai-product-recommendation-meta').textContent, '$0.00');
   assert.equal(setup.initializes(), 1);
+  setup.detach();
+});
+
+test('unchanged catalogue and pricing notifications retain existing recommendation cards', async () => {
+  const setup = await fixture();
+  await setup.search('student');
+  const prices = { status: 'ready', amounts: { one: money(2000), two: money(1000) } };
+  setup.prices(prices);
+  const card = setup.block.querySelector('article');
+  setup.prices(prices);
+  assert.equal(setup.block.querySelector('article'), card);
+  setup.status('error');
+  assert(setup.block.querySelector('.ai-product-recommendation-error'));
+  setup.status('ready');
+  assert.equal(setup.block.querySelector('h3').textContent, 'Student laptop');
   setup.detach();
 });
 

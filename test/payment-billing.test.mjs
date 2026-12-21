@@ -22,10 +22,18 @@ import {
 } from '../scripts/utils/product-navigation.js';
 import { PaymentServiceError } from '../scripts/services/payment-service.js';
 import createPaymentWorkflow from '../scripts/checkout/payment-workflow.js';
+import { accountCartPaymentsEnabled } from '../scripts/config/payment.js';
 import * as paymentConstants from '../scripts/constants/payment-constants.js';
 import * as runtimeConstants from '../scripts/constants/runtime-constants.js';
 import createPaymentRecoveryService from '../scripts/services/payment-recovery-service.js';
+import * as eventContracts from '../scripts/events/application-events.js';
+import {
+  commerceViewInputs, sameCommerceInputs,
+} from '../scripts/controllers/commerce-subscriptions.js';
 import { seedLocationOptions } from './fixtures/location-options.js';
+import * as authenticationState from '../scripts/state/auth-state.js';
+import createFulfillment from '../scripts/checkout/fulfillment.js';
+import { verifiedAuthState } from './customer-payment-fixtures.mjs';
 
 await seedLocationOptions();
 
@@ -60,9 +68,11 @@ async function fixture({
   targetCurrency = 'USD', cachedRate = 91.95, loadFreshRate = async () => 91.96,
   refreshCatalogue = async () => {}, initialize = true,
   validateCoupon = async (value) => value,
-  submit = async () => ({ status: 'failed' }), publishSubmission = true,
+  submit = async () => ({ status: 'failed' }), publishSubmission = true, access = null,
+  account = false, accountPaymentsEnabled = account,
 } = {}) {
   const source = 'local';
+  const authentication = verifiedAuthState();
   let rate = cachedRate;
   let refreshRate = loadFreshRate;
   const rateRequests = [];
@@ -94,6 +104,7 @@ async function fixture({
   let app = {
     ...getState(),
     status: 'ready',
+    commerce: { ...getState().commerce, status: 'ready', source },
     products: [{
       id: 'item', name: 'Item', price: 100, sourceCurrency: 'USD', stock: 10,
     }],
@@ -117,6 +128,30 @@ async function fixture({
       billingSameAsDelivery: false,
     },
   };
+  if (account) {
+    app = {
+      ...app,
+      commerce: {
+        ...app.commerce,
+        mode: 'account',
+        status: 'ready',
+        source,
+        backendRevision: 4,
+        owner: {
+          customerId: authentication.getSnapshot().customer.id,
+          authEpoch: authentication.getSnapshot().epoch,
+          generation: 1,
+          source,
+        },
+      },
+      cart: [{
+        productId: 'item',
+        quantity: 1,
+        reservedQuantity: 0,
+        entryId: '33333333-3333-4333-8333-333333333333',
+      }],
+    };
+  }
   const stateListeners = new Set();
   const submitted = [];
   const associations = [];
@@ -128,6 +163,14 @@ async function fixture({
   let checkCoupon = validateCoupon;
   const state = {
     getState: () => app,
+    clearCodVerification() {
+      app = { ...app, payment: { ...app.payment, codVerification: null } };
+      [...stateListeners].forEach((listener) => listener(app));
+    },
+    resetPayment() {
+      app = { ...app, payment: { ...getState().payment, codVerification: null } };
+      [...stateListeners].forEach((listener) => listener(app));
+    },
     getContactSchema: () => contactSchema,
     getDeliveryAddressSchema: () => addressSchema,
     initializeCheckoutDraft() {},
@@ -179,7 +222,10 @@ async function fixture({
         app = {
           ...app,
           payment: {
-            ...app.payment, status: result.status, submissionId: id, orderId: result.orderId ?? null,
+            ...app.payment,
+            status: result.status,
+            submissionId: id,
+            orderId: result.orderId ?? null,
           },
         };
         [...stateListeners].forEach((listener) => listener(app));
@@ -190,6 +236,13 @@ async function fixture({
   };
   let entryStatus = 'idle';
   const dependencies = {
+    '../config/payment.js': { accountCartPaymentsEnabled },
+    './commerce-controller.js': { getCommerceController: () => null },
+    '../state/auth-state.js': authenticationState,
+    '../checkout/fulfillment.js': { default: createFulfillment },
+    './protected-navigation.js': { default: () => access },
+    '../events/application-events.js': eventContracts,
+    './commerce-subscriptions.js': { commerceViewInputs, sameCommerceInputs },
     '../constants/runtime-constants.js': runtimeConstants,
     '../state/app-state.js': state,
     '../config/product-source.js': { default: () => ({ count: 1, value: source }) },
@@ -270,6 +323,8 @@ async function fixture({
   });
   const cachedPricing = await cachedRequest;
   const context = module.namespace.createOrderContext({
+    authentication,
+    accountPaymentsEnabled,
     state,
     currencyService: currency,
     pricing,
@@ -287,6 +342,7 @@ async function fixture({
   if (initialize) await initialization;
   return {
     context,
+    authentication,
     billing,
     pricing,
     initialization,
@@ -320,6 +376,14 @@ async function fixture({
       lifecycleListeners.get('visibilitychange')?.({ type: 'visibilitychange' });
     },
     app: () => app,
+    payment: (patch) => {
+      app = { ...app, payment: { ...app.payment, ...patch } };
+      [...stateListeners].forEach((listener) => listener(app));
+    },
+    commerce: (patch) => {
+      app = { ...app, commerce: { ...app.commerce, ...patch } };
+      [...stateListeners].forEach((listener) => listener(app));
+    },
     details: (patch) => {
       app = { ...app, checkoutDetails: { ...app.checkoutDetails, ...patch } };
       [...stateListeners].forEach((listener) => listener(app));
@@ -340,6 +404,89 @@ async function fixture({
   };
 }
 
+test('Payment restores its signal after session re-verification without discarding committed COD evidence', async () => {
+  let epoch = 1;
+  let allowed = true;
+  let notify;
+  const access = {
+    canAccess: () => allowed,
+    getEpoch: () => epoch,
+    subscribe(listener) { notify = listener; listener({ epoch }); return () => {}; },
+  };
+  const f = await fixture({ access });
+  try {
+    f.details({ billingSameAsDelivery: true });
+    const cod = {
+      status: 'pending',
+      challengeId: '11111111-1111-4111-8111-111111111111',
+      intent: f.context.codIntentIdentity(),
+      expiresAt: Date.now() + 300000,
+    };
+    f.payment({ codVerification: cod });
+    epoch += 1;
+    allowed = false;
+    notify({ epoch });
+    assert.equal(f.context.getSnapshot().paymentEntry.ready, false);
+    assert.equal(f.app().payment.codVerification, cod);
+    await assert.rejects(f.context.preparePaymentReview(), { code: 'PAYMENT_DISABLED' });
+    allowed = true;
+    notify({ epoch });
+    await f.context.preparePaymentEntry();
+    assert.equal(f.context.getSnapshot().paymentEntry.ready, true);
+    assert.equal(f.app().payment.codVerification, cod);
+    assert.equal((await f.context.preparePaymentReview()).order.source, 'local');
+    assert.equal(f.app().payment.codVerification, cod);
+    f.details({ billingSameAsDelivery: false });
+    assert.equal(f.app().payment.codVerification, null);
+  } finally { f.dispose(); }
+});
+
+test('COD evidence survives pending pricing but not changed settled financial amounts', async () => {
+  const f = await fixture({ targetCurrency: 'INR' });
+  try {
+    f.details({ billingSameAsDelivery: true });
+    f.payment({
+      codVerification: {
+        status: 'verified',
+        intent: f.context.codIntentIdentity(),
+        challengeId: '11111111-1111-4111-8111-111111111111',
+      },
+    });
+    f.setFreshRate(async () => 95);
+    assert.equal((await f.context.preparePaymentReview()).status, 'order_changed');
+    assert.equal(f.app().payment.codVerification, null);
+  } finally { f.dispose(); }
+});
+
+test('Payment clears in-flight COD evidence during re-verification and private evidence on logout', async () => {
+  let epoch = 1;
+  let allowed = true;
+  let notify;
+  const access = {
+    canAccess: () => allowed,
+    getEpoch: () => epoch,
+    subscribe(listener) { notify = listener; listener({ epoch }); return () => {}; },
+  };
+  const f = await fixture({ access });
+  try {
+    f.payment({ codVerification: { status: 'sending' } });
+    allowed = false;
+    epoch += 1;
+    notify({ epoch });
+    assert.equal(f.app().payment.codVerification, null);
+    allowed = true;
+    notify({ epoch });
+    await f.context.preparePaymentEntry();
+    f.payment({ codVerification: { status: 'pending', challengeId: 'private-challenge' } });
+    f.authentication.setIdentity('anonymous', 'logout');
+    allowed = false;
+    epoch += 1;
+    notify({ epoch });
+    assert.equal(f.app().payment.codVerification, null);
+    await assert.rejects(f.context.preparePaymentReview(), { code: 'PAYMENT_DISABLED' });
+  } finally { f.dispose(); }
+});
+
 async function mountPayment(context) {
   const { document } = parseHTML('<html lang="en"><body></body></html>');
   const events = new Map();
@@ -348,9 +495,13 @@ async function mountPayment(context) {
       MutationObserver: MutationObserverStub,
       addEventListener: (name, callback) => events.set(name, callback),
       removeEventListener: (name) => events.delete(name),
+      setInterval: () => 1,
+      clearInterval() {},
     },
   });
   const dependencies = {
+    '../../scripts/controllers/protected-navigation.js': { default: () => ({ canAccess: () => true }) },
+    '../../scripts/events/application-events.js': eventContracts,
     '../../scripts/controllers/order-context.js': {
       default: () => context,
       resolveCommerceRoute: () => context.getSnapshot().route,
@@ -675,6 +826,59 @@ test('the last-moment input guard still prevents submission after preparation', 
   setup.dispose();
 });
 
+test('account payment preparation captures authoritative full-Cart IDs and revision', async (t) => {
+  const setup = await fixture({ account: true });
+  t.after(() => setup.dispose());
+  setup.details({ billingSameAsDelivery: true });
+  const prepared = [];
+  await setup.context.submitPayment(
+    { method: 'card', outcome: 'success' },
+    '11111111-1111-4111-8111-111111111111',
+    {
+      onPrepared: (lines, revision) => prepared.push({ lines, revision }),
+    },
+  );
+  assert.equal(setup.submitted.length, 1);
+  const { input } = setup.submitted[0];
+  assert.equal(input.version, 2);
+  assert.equal(Object.hasOwn(input, 'items'), false);
+  assert.equal(input.cart.revision, 4);
+  assert.equal(input.cart.entries.length, 1);
+  assert.equal(input.cart.entries[0].entryId, setup.app().cart[0].entryId);
+  assert.equal(input.cart.entries[0].productId, 'item');
+  assert.equal(input.cart.entries[0].variantId, null);
+  assert.equal(input.cart.entries[0].quantity, 1);
+  assert.equal(prepared[0].revision, 4);
+  setup.dispose();
+});
+
+test('default-off account payment cannot fall back to legacy admission', async () => {
+  const setup = await fixture({ account: true, accountPaymentsEnabled: false });
+  setup.details({ billingSameAsDelivery: true });
+  assert.equal(setup.context.getSnapshot().order.canProceed, false);
+  await assert.rejects(setup.context.submitPayment(
+    { method: 'card', outcome: 'success' },
+    '11111111-1111-4111-8111-111111111111',
+  ), { code: 'CHECKOUT_INVALID' });
+  assert.equal(setup.submitted.length, 0);
+  setup.dispose();
+});
+
+test('account revision changes after preparation invalidate final admission without rebasing', async (t) => {
+  const setup = await fixture({ account: true });
+  t.after(() => setup.dispose());
+  setup.details({ billingSameAsDelivery: true });
+  const prepared = setup.context.preparePaymentReview();
+  const changed = prepared.then(() => setup.commerce({ backendRevision: 5 }));
+  await assert.rejects(setup.context.submitPayment(
+    { method: 'card', outcome: 'success' },
+    '11111111-1111-4111-8111-111111111111',
+  ), { code: 'ORDER_CHANGED' });
+  await changed;
+  assert.equal(setup.submitted.length, 0);
+  setup.dispose();
+});
+
 test('fresh re-entry verification between preparation and submission preserves the last-moment guard', async () => {
   const setup = await fixture();
   setup.details({ billingSameAsDelivery: true });
@@ -856,6 +1060,7 @@ test('retired payment preparation cannot submit or clear a new activation reques
     off?.();
     setup.dispose();
   });
+
   setup.details({ billingSameAsDelivery: true });
   setup.setRefresh(async () => { retiredStarted.resolve(); await retiredCatalogue.promise; });
   const payment = { method: 'cod', outcome: 'success' };
@@ -884,6 +1089,31 @@ test('retired payment preparation cannot submit or clear a new activation reques
   assert.equal(setup.submitted[0].id, id);
 });
 
+for (const changedIdentity of [false, true]) {
+  test(`authentication ${changedIdentity ? 'identity change' : 'loss'} during preparation blocks final submission`, async (t) => {
+    let allowed = true;
+    let epoch = 0;
+    const setup = await fixture({
+      access: {
+        canAccess: () => allowed,
+        getEpoch: () => epoch,
+        subscribe(listener) { listener({ epoch }); return () => {}; },
+      },
+    });
+    t.after(() => setup.dispose());
+    setup.details({ billingSameAsDelivery: true });
+    setup.setRefresh(async () => {
+      await Promise.resolve();
+      allowed = changedIdentity;
+      epoch += 1;
+    });
+    await assert.rejects(setup.context.submitPayment({ method: 'cod' }, 'synthetic-submission'), {
+      code: changedIdentity ? 'PAYMENT_DISABLED' : 'AUTHENTICATION_REQUIRED',
+    });
+    assert.equal(setup.submitted.length, 0);
+  });
+}
+
 test('Payment view retirement during fresh pricing blocks the actual state submission', async (t) => {
   const setup = await fixture();
   t.after(setup.dispose);
@@ -893,8 +1123,11 @@ test('Payment view retirement during fresh pricing blocks the actual state submi
   t.after(() => gate.resolve());
   setup.setRefresh(async () => { started.resolve(); await gate.promise; });
   let current = true;
-  const request = setup.context.submitPayment({ method: 'cod', outcome: 'success' },
-    '11111111-1111-4111-8111-111111111111', { canSubmit: () => current });
+  const request = setup.context.submitPayment(
+    { method: 'cod', outcome: 'success' },
+    '11111111-1111-4111-8111-111111111111',
+    { canSubmit: () => current },
+  );
   await started.promise;
   current = false;
   gate.resolve();
@@ -906,12 +1139,17 @@ test('Payment view retirement during fresh pricing blocks the actual state submi
 for (const mismatch of ['source', 'order', 'submission']) {
   test(`inconsistent completed ${mismatch} cannot associate current customer details`, async (t) => {
     const id = '11111111-1111-4111-8111-111111111111';
-    const setup = await fixture({ submit: async () => ({
-      status: 'successful', orderId: 'completed-order',
-      submissionId: mismatch === 'submission' ? 'other-submission' : id,
-      order: { orderId: mismatch === 'order' ? 'other-order' : 'completed-order',
-        source: mismatch === 'source' ? 'dummyjson' : 'local' },
-    }) });
+    const setup = await fixture({
+      submit: async () => ({
+        status: 'successful',
+        orderId: 'completed-order',
+        submissionId: mismatch === 'submission' ? 'other-submission' : id,
+        order: {
+          orderId: mismatch === 'order' ? 'other-order' : 'completed-order',
+          source: mismatch === 'source' ? 'dummyjson' : 'local',
+        },
+      }),
+    });
     t.after(setup.dispose);
     setup.details({ billingSameAsDelivery: true });
     const result = await setup.context.submitPayment({ method: 'cod', outcome: 'success' }, id);
@@ -950,8 +1188,12 @@ for (const scenario of ['unchanged', 'changed', 'replaced', 'expired', 'supersed
       assert.equal(setup.app().checkoutDraft, before.checkoutDraft);
       assert.equal(setup.app().checkoutDetails, before.checkoutDetails);
     }
-    pending.resolve({ status: 'successful', submissionId: id, orderId,
-      order: { orderId, source: 'local' } });
+    pending.resolve({
+      status: 'successful',
+      submissionId: id,
+      orderId,
+      order: { orderId, source: 'local' },
+    });
     const result = await request;
     const associated = scenario === 'unchanged' || scenario === 'retired-unchanged';
     assert.equal(result.status, 'successful');

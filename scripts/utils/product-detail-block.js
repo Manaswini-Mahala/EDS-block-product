@@ -7,13 +7,15 @@ const messages = {
   'invalid-id': 'This product link is invalid.',
   'not-found': 'Product not found.',
   'loading-error': 'Product could not be loaded.',
+  'invalid-configuration': 'The requested product configuration is not available.',
 };
 
 export const productDemonstrationDisclosure = 'Demonstration configurations and supplementary details are not manufacturer-verified. Confirm specifications and policies with the seller.';
 
 export function hasProductDemonstration(product) {
   return product.pdpContentProvenance?.kind === 'demonstration'
-    || product.variantGroups?.some((group) => group.provenance === 'demonstration') === true;
+    || (product.variants?.groups ?? product.variantGroups)
+      ?.some((group) => group.provenance === 'demonstration') === true;
 }
 
 export function productSpecificationLabel(key) {
@@ -71,6 +73,14 @@ function synchronizePresentation(registration) {
 }
 
 export function productDetailMessage(snapshot) {
+  if (snapshot.status === 'configuration-required') {
+    if (!snapshot.variantGroups.length) {
+      return 'This configuration is no longer available. Reload the product page to review current options.';
+    }
+    return snapshot.variantStatus === 'nonexistent'
+      ? 'This configuration is not offered. Choose different options.'
+      : 'Choose an option for each group to see this configuration.';
+  }
   return messages[snapshot.status] || '';
 }
 

@@ -341,6 +341,51 @@ header nav .nav-tools a:not(.nav-cart) {
   display: none;
 }
 
+header nav .nav-account {
+  display: none;
+  position: relative;
+}
+
+header nav[aria-expanded='true'] .nav-account {
+  display: block;
+  grid-column: 1 / -1;
+  margin-top: var(--ds-space-2);
+}
+
+header nav .nav-account .nav-account-destinations {
+  list-style: none;
+  padding: var(--ds-space-2);
+  margin: 0;
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-color-surface);
+  overflow-wrap: anywhere;
+}
+
+header nav .nav-account .nav-drop > button[aria-expanded='false'] + ul {
+  display: none;
+}
+
+header nav .nav-account li :is(a, button) {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--ds-control-height);
+  align-items: center;
+  padding: var(--ds-space-2);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+header nav .nav-account-name {
+  padding: var(--ds-space-2);
+  font-weight: var(--ds-font-weight-medium);
+}
+
 header nav .nav-cart {
   grid-area: tools;
   position: relative;
@@ -353,6 +398,27 @@ header nav .nav-tools .ds-button-icon {
 header nav .nav-tools .nav-action {
   color: var(--ds-color-on-action);
   white-space: nowrap;
+}
+
+header nav .nav-tools .nav-account .nav-account-profile {
+  width: auto;
+  padding-inline: var(--ds-space-2);
+  gap: var(--ds-space-1);
+  color: var(--ds-color-commerce-text);
+}
+
+header nav .nav-account-profile::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+header nav .nav-account-profile[aria-expanded='true']::after {
+  transform: translateY(2px) rotate(225deg);
 }
 
 header nav .nav-cart-count {
@@ -413,6 +479,18 @@ header nav[aria-expanded='true'] .nav-tools a:not(.nav-cart) {
     flex: none;
     align-items: center;
     gap: 0;
+  }
+
+  header nav .nav-account {
+    display: block;
+  }
+
+  header nav .nav-account ul {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    width: 240px;
+    max-width: calc(100vw - 2 * var(--ds-gutter-desktop));
   }
 
   header nav .nav-tools a:not(.nav-cart) {

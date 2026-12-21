@@ -75,11 +75,9 @@ export default function decorate(block) {
       }
       const { product } = line;
       view.name.textContent = product?.name ?? `Unavailable product (${line.productId})`;
-      const group = product?.variantGroups?.[0];
-      const option = group?.options.find((value) => (
-        value.id === (line.variantId ?? group.defaultVariantId)
-      ));
-      if (option) view.name.textContent += ` - ${option.label} (${option.sku})`;
+      if (line.selectionSummary) {
+        view.name.textContent += ` - ${line.selectionSummary} (${product.sku})`;
+      }
       const specifications = Object.entries(product?.specifications ?? {}).slice(0, 2)
         .map(([key, value]) => `${key}: ${value}`).join('. ');
       view.description.textContent = specifications || product?.subtitle?.trim()
@@ -422,7 +420,7 @@ export default function decorate(block) {
       if (header) resizeObserver.observe(header);
       win.addEventListener('resize', layout);
     }
-    off = getOrderContext(doc).subscribe(render);
+    off = getOrderContext(doc).subscribeView(render);
     observer = new win.MutationObserver(() => {
       if (!block.isConnected || !block.contains(content)) disconnect();
     });

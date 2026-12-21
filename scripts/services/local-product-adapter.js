@@ -7,6 +7,7 @@ import { normalizeLocalCatalogue } from './product-normalizer.js';
 export default function createLocalProductService() {
   /** @type {Promise<readonly import('../models/product').Product[]> | null} */
   let catalogueRequest = null;
+  /** @type {Promise<readonly import('../models/product').Product[]> | null} */
   let refreshRequest = null;
 
   function refreshProducts() {

@@ -1,5 +1,8 @@
 import readProductSource from '../config/product-source.js';
-import { PRODUCT_SORT_VALUES as sortValues } from '../constants/product-constants.js';
+import {
+  PRODUCT_SORT_VALUES as sortValues, DISCOVERY_FILTER_KEYS as filterKeys,
+} from '../constants/product-constants.js';
+import { applicationEvents, APPLICATION_EVENTS } from '../events/application-events.js';
 import currencyConfig from '../config/currency.js';
 import createCurrencyPreferenceService from '../services/currency-preference-service.js';
 import createCommercePersistenceService from '../services/commerce-persistence-service.js';
@@ -7,81 +10,49 @@ import createProductServiceResolver from '../services/product-service-resolver.j
 import { ProductServiceError } from '../services/product-service.js';
 import {
   canonicalPriceMinor, cartIdentity, normalizeCartVariantId, resolveCartProduct,
-  selectProductCartQuantity,
+  selectInventoryCartQuantity, canPurchaseProduct,
 } from '../selectors/cart-selectors.js';
-import createCheckoutPersistenceService from '../services/checkout-persistence-service.js';
-import checkoutConfig, { shippingMethods, draftFieldTypes, draftLifetimeMs } from '../config/checkout.js';
-import createCheckoutDraftService from '../services/checkout-draft-service.js';
-import createCouponService, {
-  cartFingerprint, validateCouponEligibility,
-} from '../services/coupon-service.js';
-import { isCouponCode } from '../config/coupons.js';
-import { calculateOrderTotals } from '../selectors/order-selectors.js';
-import { initializeValues, isRecord } from '../forms/validation.js';
-import { formSchemaKey } from '../forms/schema.js';
-import {
-  contactSchemaKey, prepareContactSchema, validateContactDetails, contactFullName,
-} from '../checkout/contact.js';
-import {
-  prepareAddressSchema, assertAddressGeography, applyAddressPatch, validateAddressDetails,
-} from '../checkout/address.js';
-import createPaymentService, { PaymentServiceError } from '../services/payment-service.js';
+import checkoutConfig from '../config/checkout.js';
+import { isRecord } from '../forms/validation.js';
+import createPaymentCommands from './internal/payment-commands.js';
+import { accountCartPaymentsEnabled } from '../config/payment.js';
+import { selectAccountCartCheckout } from '../selectors/commerce-selectors.js';
+import { captureCustomerAccess, authState } from './auth-state.js';
+import createCheckoutDetailsCommands from './internal/checkout-details-commands.js';
+import createCheckoutPreferencesCommands from './internal/checkout-preferences-commands.js';
+import createCommerceCommands from './internal/commerce-commands.js';
+import { initialCommerceLifecycle } from '../config/commerce.js';
+import { CommerceServiceError } from '../services/commerce-service.js';
+
+/** @typedef {import('../models/product-discovery').ProductDiscoveryState} AppState */
+/** @typedef {import('../models/product-discovery').ProductFilters} ProductFilters */
+/** @typedef {import('../models/product').Product} Product */
+/** @typedef {import('../models/commerce').CartEntry} CartEntry */
 
 const productServiceResolver = createProductServiceResolver(readProductSource);
 const currencyPreference = createCurrencyPreferenceService();
-const commercePersistence = createCommercePersistenceService();
-const checkoutPersistence = createCheckoutPersistenceService();
-const couponService = createCouponService();
-const draftPersistence = createCheckoutDraftService();
-let draftSource = null;
-let pendingDraft = null;
-let draftCreatedAt = null;
-let draftOrderId = null;
-let legacyContactName = '';
-let draftTimer;
-let draftSuppressed = false;
-let lastDraft = '';
-let draftClearPending = false;
-const restoredBranches = new Set();
-const editedBranches = new Set();
-let restoreDraftBranch;
+/** @type {((source: import('../models/product').ProductSource) => boolean) | null} */
+let commerceWriter = null;
+let commerceWriterInstalled = false;
+const commercePersistence = createCommercePersistenceService({
+  canWrite: (source) => !commerceWriter || commerceWriter(source),
+});
 
+/** @type {readonly never[]} */
 const emptyValues = Object.freeze([]);
-const filterKeys = [
-  'searchQuery', 'selectedCategories', 'selectedBrands', 'selectedAvailability',
-  'minPrice', 'maxPrice',
-];
+/** @type {Set<(snapshot: AppState) => boolean>} */
 const subscribers = new Set();
-/** @type {Set<symbol>} */
-const contactOwners = new Set();
-/** @type {import('../models/forms').FormSchema | null} */
-let contactSchema = null;
-const addressConfigurations = {
-  delivery: { branch: 'deliveryAddress', schema: null, owners: new Set() },
-  billing: { branch: 'billingAddress', schema: null, owners: new Set() },
-};
-function addressConfiguration(type) {
-  if (!Object.hasOwn(addressConfigurations, type)) throw new TypeError('Invalid Address type.');
-  return addressConfigurations[type];
-}
+/** @type {Promise<AppState> | null} */
 let initialization = null;
 let publishing = false;
 let commerceHydrated = false;
 let cartClearedBeforeHydration = false;
 let wishlistClearedBeforeHydration = false;
+/** @type {Promise<AppState> | null} */
 let refreshRequest = null;
 let persistenceBlocked = false;
 let unsavedCommerce = false;
-let checkoutHydrated = false;
-let checkoutBlocked = false;
-let checkoutUnsaved = false;
-let savedCouponCode = null;
-let couponRevision = 0;
-let couponRequest = null;
-let paymentService;
-const paymentRequests = new Map();
-let paymentGeneration = 0;
-let paymentProjection = null;
+/** @type {Readonly<AppState>} */
 let state = Object.freeze({
   products: emptyValues,
   status: 'idle',
@@ -98,6 +69,7 @@ let state = Object.freeze({
   cart: emptyValues,
   wishlistIds: emptyValues,
   savedForLater: emptyValues,
+  commerce: initialCommerceLifecycle(),
   catalogueRefresh: Object.freeze({ status: 'idle', error: null }),
   commercePersistence: Object.freeze({ readStatus: 'idle', writeStatus: 'idle' }),
   selectedCurrency: currencyConfig.fallbackCurrency,
@@ -128,14 +100,39 @@ let state = Object.freeze({
   }),
 });
 
+function requireGuestCommerce() {
+  if (state.commerce.mode !== 'guest') throw new CommerceServiceError('COMMERCE_GUEST_COMMAND_BLOCKED');
+  const source = productServiceResolver.getSourceSelection()?.source;
+  if (commerceWriter && (!source || !commerceWriter(source))) {
+    throw new CommerceServiceError('COMMERCE_COORDINATION_UNAVAILABLE');
+  }
+}
+
+/** @param {(source: import('../models/product').ProductSource) => boolean} guard */
+export function installCommerceWriter(guard) {
+  if (commerceWriterInstalled) throw new CommerceServiceError('COMMERCE_ALREADY_ACTIVE');
+  commerceWriter = guard;
+  commerceWriterInstalled = true;
+  return () => {
+    if (commerceWriter === guard) {
+      commerceWriter = () => false;
+      commerceWriterInstalled = false;
+    }
+  };
+}
+
+/** @param {AppState} snapshot */
 function notifySubscribers(snapshot) {
   [...subscribers].forEach((subscriber) => {
     if (state === snapshot && subscribers.has(subscriber)) subscriber(snapshot);
   });
 }
 
+/** @param {AppState} snapshot @returns {AppState['commercePersistence']} */
 function persistCommerce(snapshot) {
+  requireGuestCommerce();
   const selection = productServiceResolver.getSourceSelection();
+  /** @type {import('../models/services').CommerceWriteResult} */
   const result = selection && !persistenceBlocked ? commercePersistence.write(selection.source, {
     version: 3,
     source: selection.source,
@@ -149,11 +146,93 @@ function persistCommerce(snapshot) {
     : Object.freeze({ ...snapshot.commercePersistence, writeStatus: result.status });
 }
 
-function publish(changes, persist = false) {
-  if (!Object.keys(changes).some((key) => changes[key] !== state[key])) return state;
+/**
+ * @param {readonly {productId: string, variantId?: string, quantity?: number,
+ * referenceUnitPriceMinor?: number | null}[]} first
+ * @param {readonly {productId: string, variantId?: string, quantity?: number,
+ * referenceUnitPriceMinor?: number | null}[]} second
+ */
+function sameCartEntries(first, second) {
+  return first.length === second.length && first.every((entry, index) => (
+    entry.productId === second[index].productId && entry.variantId === second[index].variantId
+    && entry.quantity === second[index].quantity
+    && entry.referenceUnitPriceMinor === second[index].referenceUnitPriceMinor
+    && Object.getOwnPropertyDescriptor(entry, 'entryId')?.value
+      === Object.getOwnPropertyDescriptor(second[index], 'entryId')?.value
+    && Object.getOwnPropertyDescriptor(entry, 'reservedQuantity')?.value
+      === Object.getOwnPropertyDescriptor(second[index], 'reservedQuantity')?.value
+  ));
+}
+
+/** @template {keyof import('../events/application-events.types').ApplicationEvents} Name
+ * @param {Name} name
+ * @param {import('../events/application-events.types').ApplicationEvents[Name]} payload */
+function queueCommerceEvent(name, payload) {
+  const { owner } = state.commerce;
+  const { mode } = state.commerce;
+  queueMicrotask(() => {
+    if (state.commerce.mode !== mode || state.commerce.owner !== owner) return;
+    try { applicationEvents.publish(name, payload); } catch {
+      try { console.error('Commerce notification failed.'); } catch {
+        // State and persistence do not depend on notification diagnostics.
+      }
+    }
+  });
+}
+
+/** @param {Partial<AppState>} changes @param {boolean} [persist]
+ * @param {boolean} [initialCommerce] */
+function publish(changes, persist = false, initialCommerce = false) {
+  if (!Object.keys(changes).some((key) => (
+    (/** @type {Readonly<Record<string, unknown>>} */ (changes))[key]
+      !== (/** @type {Readonly<Record<string, unknown>>} */ (state))[key]
+  ))) return state;
   const next = { ...state, ...changes };
-  if (persist && commerceHydrated) next.commercePersistence = persistCommerce(next);
+  const changedKeys = filterKeys.filter((key) => next[key] !== state[key]);
+  const source = changedKeys.length
+    ? productServiceResolver.resolveSourceSelection().source : null;
+  const cartChanged = !initialCommerce && (!sameCartEntries(next.cart, state.cart)
+    || !sameCartEntries(next.savedForLater, state.savedForLater));
+  const shippingChanged = state.checkout.persistence.readStatus !== 'idle'
+    && next.checkout.shippingMethodId !== state.checkout.shippingMethodId;
+  const paymentChanged = next.payment.status !== state.payment.status;
+  const commerceSource = productServiceResolver.getSourceSelection()?.source;
+  if (next.commerce.mode === 'guest' && commerceWriter
+    && (cartChanged || next.wishlistIds !== state.wishlistIds)
+    && (!commerceSource || !commerceWriter(commerceSource))) {
+    throw new CommerceServiceError('COMMERCE_COORDINATION_UNAVAILABLE');
+  }
+  if (persist && commerceHydrated && next.commerce.mode === 'guest') {
+    next.commercePersistence = persistCommerce(next);
+  }
   state = Object.freeze(next);
+  if (commerceSource && (cartChanged || shippingChanged || paymentChanged)) {
+    if (cartChanged) {
+      queueCommerceEvent(APPLICATION_EVENTS.CART_CHANGED, { source: commerceSource });
+    }
+    if (shippingChanged) {
+      queueCommerceEvent(APPLICATION_EVENTS.SHIPPING_CHANGED, {
+        source: commerceSource, methodId: next.checkout.shippingMethodId,
+      });
+    }
+    if (paymentChanged) {
+      queueCommerceEvent(APPLICATION_EVENTS.PAYMENT_STATE_CHANGED, {
+        source: commerceSource, status: next.payment.status,
+      });
+    }
+  }
+  if (source) {
+    // Committed facts start outside any active delivery, including reentrant commands.
+    queueMicrotask(() => {
+      try {
+        applicationEvents.publish(APPLICATION_EVENTS.FILTERS_CHANGED, { source, changedKeys });
+      } catch {
+        try { console.error('Discovery filter notification failed.'); } catch {
+          // Reporting must not interrupt subsequent committed notifications.
+        }
+      }
+    });
+  }
   if (publishing) return state;
 
   publishing = true;
@@ -171,6 +250,9 @@ function publish(changes, persist = false) {
 
 /** @param {import('../models/product').Product} product @param {number} quantity */
 function requireCartStock(product, quantity) {
+  if (!canPurchaseProduct(product)) {
+    throw new RangeError('SKU purchasing is not available yet.');
+  }
   if (!Number.isSafeInteger(quantity)) throw new RangeError('Aggregate cart quantity is unsafe.');
   if (product.availability === false) throw new RangeError('Product is unavailable.');
   if (product.stock !== undefined && quantity > product.stock) {
@@ -178,18 +260,33 @@ function requireCartStock(product, quantity) {
   }
 }
 
+/** @param {readonly Product[]} products */
 function hydrateCommerce(products) {
+  const writerSource = productServiceResolver.getSourceSelection()?.source;
+  if (state.commerce.mode !== 'guest' || (commerceWriter
+    && (!writerSource || !commerceWriter(writerSource)))) {
+    return publish({
+      products,
+      status: 'ready',
+      error: null,
+      catalogueRefresh: Object.freeze({ status: 'ready', error: null }),
+    });
+  }
+  const initialCommerce = !commerceHydrated;
   const selection = productServiceResolver.getSourceSelection();
+  /** @type {import('../models/services').CommerceReadResult} */
   const result = selection ? commercePersistence.read(selection.source)
     : { status: 'invalid-data', data: null };
   const catalogue = new Map(products.map((product) => [product.id, product]));
   const saved = result.data;
   let baselineChanged = false;
+  /** @type {CartEntry[]} */
   const cartEntries = [];
   if (saved && !cartClearedBeforeHydration) {
     saved.cart.forEach((entry) => {
       const baseProduct = catalogue.get(entry.productId);
       let { variantId } = entry;
+      /** @type {Product | null | undefined} */
       let effectiveProduct = baseProduct;
       if (baseProduct) {
         try {
@@ -258,24 +355,31 @@ function hydrateCommerce(products) {
   wishlistClearedBeforeHydration = false;
   commerceHydrated = true;
   persistenceBlocked = !['success', 'empty'].includes(result.status);
-  return publish({
-    products,
-    status: 'ready',
-    error: null,
-    cart,
-    wishlistIds,
-    savedForLater: Object.freeze(savedForLater),
-    catalogueRefresh: Object.freeze({ status: 'ready', error: null }),
-    commercePersistence: Object.freeze({ readStatus: result.status, writeStatus: 'idle' }),
-  }, Boolean(persist || result.migrated || baselineChanged));
+  return publish(
+    {
+      products,
+      status: 'ready',
+      error: null,
+      cart,
+      wishlistIds,
+      savedForLater: Object.freeze(savedForLater),
+      catalogueRefresh: Object.freeze({ status: 'ready', error: null }),
+      commercePersistence: Object.freeze({ readStatus: result.status, writeStatus: 'idle' }),
+      commerce: Object.freeze({ ...state.commerce, status: 'ready', source: selection?.source ?? null }),
+    },
+    Boolean(persist || (result.status === 'success' && result.migrated) || baselineChanged),
+    initialCommerce,
+  );
 }
 
 export function resumeCommerce() {
+  requireGuestCommerce();
   if (state.status !== 'ready' || unsavedCommerce || persistenceBlocked) return state;
   return hydrateCommerce(state.products);
 }
 
 export function retryCommercePersistence(replaceUnreadable = false) {
+  requireGuestCommerce();
   if (!commerceHydrated) throw new Error('Initialize the catalogue first.');
   if (persistenceBlocked && replaceUnreadable !== true) {
     throw new Error('Confirm replacement of unreadable saved data first.');
@@ -285,6 +389,7 @@ export function retryCommercePersistence(replaceUnreadable = false) {
   return publish({ commercePersistence: diagnostics });
 }
 
+/** @param {unknown} values @param {readonly string[]} previous */
 function normalizeOptions(values, previous) {
   if (!Array.isArray(values)
     || Object.prototype.hasOwnProperty.call(values, 'map')) {
@@ -294,7 +399,8 @@ function normalizeOptions(values, previous) {
   if (options.some((value) => typeof value !== 'string' || !value.trim())) {
     throw new TypeError('Filter selections must be arrays of nonblank strings.');
   }
-  const normalized = [...new Set(options.map((value) => value.trim()))];
+  const normalized = [...new Set((/** @type {string[]} */ (options))
+    .map((value) => value.trim()))];
   if (normalized.length === previous.length
     && normalized.every((value, index) => value === previous[index])) return previous;
   return Object.freeze(normalized);
@@ -304,527 +410,75 @@ export function getState() {
   return state;
 }
 
-function publishPayment(changes) {
-  return publish({
-    payment: Object.freeze({ ...state.payment, ...changes }),
-  });
-}
+export const {
+  activateAccountCommerce, activateGuestCommerce, retireCommerce,
+  setCommerceLoading, replaceAccountCommerce, setCommerceFailure, setCommerceOperation,
+  blockCommerce, setCommerceRecoveryStatus, prepareGuestMerge,
+  readGuestCommerce, writeGuestCommerce,
+  hasGuestCart,
+} = createCommerceCommands({
+  getState,
+  publish,
+  getSource: () => productServiceResolver.getSourceSelection(),
+  captureAccess: () => captureCustomerAccess(),
+  isAnonymous: () => authState.getSnapshot().status === 'anonymous',
+  canUseEstablishedSource: () => commerceWriterInstalled,
+  readGuest: (source) => commercePersistence.read(source),
+  writeGuest: (source, data) => commercePersistence.write(source, data),
+});
 
-function paymentClient(service) {
-  if (service && paymentService && service !== paymentService) {
-    throw new PaymentServiceError('PAYMENT_BUSY');
-  }
-  paymentService ??= service ?? createPaymentService();
-  return paymentService;
-}
+export const {
+  submitPayment, checkPaymentSubmission, discoverPaymentSubmission,
+  loadCompletedOrder, loadUpiQr, resetPayment,
+  clearCodVerification, loadCodProfile, requestCodVerification,
+} = createPaymentCommands({
+  getCustomerAccess: () => captureCustomerAccess(),
+  canSubmitCart: (input) => {
+    const access = captureCustomerAccess();
+    const { commerce } = state;
+    return selectAccountCartCheckout({ ...state, payment: { status: 'idle' } }, accountCartPaymentsEnabled)
+      && state.payment.status !== 'unknown' && !!access?.isCurrent()
+      && commerce.owner?.customerId === access.customerId
+      && commerce.owner.authEpoch === access.epoch
+      && commerce.source === input.source && commerce.backendRevision === input.cart.revision
+      && input.cart.entries.length === state.cart.length && input.cart.entries.every((entry) => (
+      state.cart.some((line) => 'entryId' in line && line.entryId === entry.entryId
+          && line.productId === entry.productId && (line.variantId ?? null) === entry.variantId
+          && line.quantity === entry.quantity)
+    ));
+  },
+  onUnauthorized: () => applicationEvents.publish(APPLICATION_EVENTS.AUTH_RECONCILIATION_REQUESTED, { reason: 'payment' }),
+  getState,
+  publishPayment: (payment) => publish({ payment }),
+  resolveSourceSelection: () => productServiceResolver.resolveSourceSelection(),
+  canSubmitItems: (items) => state.commerce.mode === 'guest' && items.every((item) => {
+    const product = state.products.find((value) => value.id === item.productId);
+    if (!product) return item.variantId === undefined;
+    if (!canPurchaseProduct(product)) return false;
+    try {
+      normalizeCartVariantId(product, item.variantId);
+      return true;
+    } catch { return false; }
+  }),
+});
 
-function applySubmission(result) {
-  const payment = Object.freeze({
-    ...state.payment,
-    status: result.status,
-    submissionId: result.submissionId,
-    orderId: result.orderId,
-    order: result.order ?? null,
-    errorCode: null,
-  });
-  publish({ payment });
-  return result;
-}
-
-function validatePaymentSubmission(result, submissionId, source, uncertain, expectedOrderId) {
-  if (result?.submissionId !== submissionId
-    || (expectedOrderId !== undefined && result.orderId !== expectedOrderId)
-    || (result.status === 'successful' && (!result.order
-      || result.orderId !== result.order.orderId || result.order.source !== source))) {
-    throw new PaymentServiceError('INVALID_DATA', uncertain);
-  }
-  return result;
-}
-
-function trackPaymentRequest(identity, start, apply, {
-  onStart, onError, projectsOrder = true,
-} = {}) {
-  const generation = paymentGeneration;
-  const owner = {};
-  if (projectsOrder) paymentProjection = owner;
-  let request;
-  const ownsPublication = () => generation === paymentGeneration
-    && paymentRequests.get(identity) === request
-    && (!projectsOrder || paymentProjection === owner);
-  let resolveRequest;
-  let rejectRequest;
-  const response = new Promise((resolve, reject) => {
-    resolveRequest = resolve;
-    rejectRequest = reject;
-  });
-  request = response.then((result) => {
-    if (ownsPublication()) apply(result);
-    return result;
-  }, (error) => {
-    if (ownsPublication()) onError?.(error);
-    throw error;
-  }).finally(() => {
-    if (paymentRequests.get(identity) === request) paymentRequests.delete(identity);
-  });
-  paymentRequests.set(identity, request);
-  try {
-    onStart?.();
-    resolveRequest(start());
-  } catch (error) {
-    rejectRequest(error);
-  }
-  return request;
-}
-
-export function submitPayment(input, submissionId, {
-  service,
-  signal,
-  canSubmit,
-} = {}) {
-  const selection = productServiceResolver.resolveSourceSelection();
-  if (!selection.explicit) return Promise.reject(new PaymentServiceError('PAYMENT_DISABLED'));
-  if (input.source !== selection.source) return Promise.reject(new PaymentServiceError('SOURCE_MISMATCH'));
-  const identity = `submit:${submissionId}`;
-  if (paymentRequests.has(identity)) return paymentRequests.get(identity);
-  const client = paymentClient(service);
-  const generation = paymentGeneration;
-  const request = trackPaymentRequest(
-    identity,
-    () => {
-      if (canSubmit && (generation !== paymentGeneration || !canSubmit())) {
-        throw new PaymentServiceError('PAYMENT_DISABLED');
-      }
-      return client.submitOrder(input, submissionId, { signal }).then((result) => (
-        validatePaymentSubmission(result, submissionId, selection.source, true)
-      ));
-    },
-    applySubmission,
-    {
-      onStart: () => publishPayment({
-        status: 'processing',
-        method: input.payment.method,
-        submissionId,
-        orderId: null,
-        order: null,
-        errorCode: null,
-      }),
-      onError: (error) => publishPayment({
-        status: error.uncertain ? 'unknown' : 'failed',
-        submissionId,
-        errorCode: error.code ?? 'PAYMENT_UNAVAILABLE',
-      }),
-    },
-  );
-  return request;
-}
-
-export function checkPaymentSubmission(submissionId, {
-  service,
-  signal,
-  expectedOrderId,
-} = {}) {
-  const identity = `submission:${submissionId}`;
-  if (paymentRequests.has(identity)) return paymentRequests.get(identity);
-  const client = paymentClient(service);
-  const { source } = productServiceResolver.resolveSourceSelection();
-  return trackPaymentRequest(
-    identity,
-    () => client.getSubmission(submissionId, { signal }).then((result) => (
-      validatePaymentSubmission(result, submissionId, source, false, expectedOrderId)
-    )),
-    applySubmission,
-  );
-}
-
-export function loadCompletedOrder(orderId, {
-  service,
-  signal,
-} = {}) {
-  const identity = `order:${orderId}`;
-  if (paymentRequests.has(identity)) return paymentRequests.get(identity);
-  const client = paymentClient(service);
-  const { source } = productServiceResolver.resolveSourceSelection();
-  return trackPaymentRequest(identity, () => client.getOrder(orderId, { signal }).then((order) => {
-    if (order?.orderId !== orderId || order.source !== source) {
-      throw new PaymentServiceError('INVALID_DATA');
-    }
-    return order;
-  }), (order) => {
-    publishPayment({
-      status: 'successful',
-      method: order.paymentMethod,
-      orderId,
-      order,
-      submissionId: null,
-      errorCode: null,
-    });
-  });
-}
-
-export function loadUpiQr({
-  service,
-  signal,
-} = {}) {
-  const identity = 'upi-qr';
-  if (paymentRequests.has(identity)) return paymentRequests.get(identity);
-  const client = paymentClient(service);
-  return trackPaymentRequest(
-    identity,
-    () => client.getUpiQr({ signal }),
-    (upiQr) => publishPayment({ upiQr }),
-    { projectsOrder: false },
-  );
-}
-
-export function resetPayment() {
-  paymentGeneration += 1;
-  paymentProjection = null;
-  paymentRequests.clear();
-  return publish({
-    payment: Object.freeze({
-      upiQr: state.payment.upiQr,
-      status: 'idle',
-      method: null,
-      submissionId: null,
-      orderId: null,
-      order: null,
-      errorCode: null,
-    }),
-  });
-}
-
-function draftDiagnostic(changes) {
-  return publish({ checkoutDraft: Object.freeze({ ...state.checkoutDraft, ...changes }) });
-}
-function expireDraft() {
-  if (!draftSource || draftCreatedAt === null) return;
-  if (Date.now() < draftCreatedAt + draftLifetimeMs) return;
-  const result = draftPersistence.clear(draftSource);
-  draftClearPending = result.status !== 'success';
-  pendingDraft = null;
-  legacyContactName = '';
-  draftCreatedAt = null;
-  draftOrderId = null;
-  lastDraft = '';
-  draftDiagnostic({ readStatus: 'expired', writeStatus: result.status, expiresAt: null });
-}
-function scheduleDraftExpiry() {
-  clearTimeout(draftTimer);
-  if (draftCreatedAt === null) return;
-  draftTimer = setTimeout(expireDraft, Math.max(0, draftCreatedAt + draftLifetimeMs - Date.now()));
-  draftTimer.unref?.();
-}
-function draftBranch(branch, schema) {
-  if (!schema) return pendingDraft?.[branch] ?? null;
-  const allowed = draftFieldTypes[branch];
-  const fields = schema.fields.filter((field) => allowed[field.id] === field.type);
-  const result = {
-    fieldTypes: Object.fromEntries(fields.map((field) => [field.id, field.type])),
-    values: Object.fromEntries(fields.map((field) => [
-      field.id, state.checkoutDetails[branch][field.id],
-    ])),
-  };
-  if (branch === 'contact' && legacyContactName) {
-    result.fieldTypes.fullName = 'text';
-    result.values.fullName = legacyContactName;
-  }
-  return result;
-}
-function saveCustomerDraft(associatedOrderId) {
-  if (!draftSource || draftSuppressed) return;
-  expireDraft();
-  if (associatedOrderId !== undefined && draftCreatedAt === null) return;
-  const orderId = associatedOrderId === undefined ? draftOrderId : associatedOrderId;
-  if (draftCreatedAt === null) draftCreatedAt = Date.now();
-  const value = {
-    version: 3,
-    source: draftSource,
-    checkoutId: orderId,
-    createdAt: draftCreatedAt,
-    expiresAt: draftCreatedAt + draftLifetimeMs,
-    contact: draftBranch('contact', contactSchema),
-    deliveryAddress: draftBranch('deliveryAddress', addressConfigurations.delivery.schema),
-    billingAddress: draftBranch('billingAddress', addressConfigurations.billing.schema),
-    billingSameAsDelivery: state.checkoutDetails.billingSameAsDelivery,
-  };
-  const serialized = JSON.stringify(value);
-  if (serialized === lastDraft) { draftOrderId = orderId; return; }
-  const result = draftPersistence.write(draftSource, value);
-  if (result.status === 'success') {
-    draftOrderId = orderId;
-    lastDraft = serialized;
-    draftClearPending = false;
-  }
-  scheduleDraftExpiry();
-  draftDiagnostic({ writeStatus: result.status, expiresAt: value.expiresAt });
-}
-export function initializeCheckoutDraft() {
-  if (draftSource) { expireDraft(); return state; }
-  const selection = productServiceResolver.resolveSourceSelection();
-  if (!selection.explicit) throw new Error('Explicit source required for Checkout recovery.');
-  draftSource = selection.source;
-  const result = draftPersistence.read(draftSource);
-  pendingDraft = result.data;
-  legacyContactName = typeof pendingDraft?.contact?.values.fullName === 'string'
-    ? pendingDraft.contact.values.fullName : '';
-  draftCreatedAt = pendingDraft?.createdAt ?? null;
-  draftOrderId = pendingDraft?.checkoutId ?? null;
-  draftDiagnostic({ readStatus: result.status, expiresAt: pendingDraft?.expiresAt ?? null });
-  restoreDraftBranch('contact', contactSchema);
-  if (pendingDraft && !editedBranches.has('billingSameAsDelivery')) {
-    publish({
-      checkoutDetails: Object.freeze({
-        ...state.checkoutDetails, billingSameAsDelivery: pendingDraft.billingSameAsDelivery,
-      }),
-    });
-  }
-  restoreDraftBranch('deliveryAddress', addressConfigurations.delivery.schema);
-  restoreDraftBranch('billingAddress', addressConfigurations.billing.schema);
-  scheduleDraftExpiry();
-  return state;
-}
-export function retryCheckoutDraft() {
-  if (draftClearPending) {
-    const result = draftPersistence.clear(draftSource);
-    draftClearPending = result.status !== 'success';
-    return draftDiagnostic({ writeStatus: result.status });
-  }
-  if (draftCreatedAt === null && !editedBranches.size
-    && ['storage-error', 'storage-unavailable'].includes(state.checkoutDraft.readStatus)) {
-    restoredBranches.clear();
-    draftSource = null;
-    return initializeCheckoutDraft();
-  }
-  if (draftCreatedAt !== null || editedBranches.size) saveCustomerDraft();
-  return state;
-}
-
-export function associateOrderDraft(orderId) {
-  if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(orderId)) return false;
-  if (!draftSource || draftCreatedAt === null) return false;
-  expireDraft();
-  if (draftCreatedAt === null) return false;
-  if (draftOrderId === orderId) return true;
-  saveCustomerDraft(orderId);
-  return draftOrderId === orderId && state.checkoutDraft.writeStatus === 'success';
-}
-
-export function getConfirmedDeliveryDetails(orderId) {
-  if (!draftSource || draftOrderId !== orderId || draftCreatedAt === null) return null;
-  expireDraft();
-  if (draftCreatedAt === null) return null;
-  const branch = addressConfigurations.delivery.schema
-    ? draftBranch('deliveryAddress', addressConfigurations.delivery.schema)
-    : pendingDraft?.deliveryAddress;
-  return branch?.values ?? null;
-}
-
-export function getConfirmedContactDetails(orderId) {
-  if (!draftSource || draftOrderId !== orderId || draftCreatedAt === null) return null;
-  expireDraft();
-  if (draftCreatedAt === null) return null;
-  const branch = contactSchema ? draftBranch('contact', contactSchema) : pendingDraft?.contact;
-  if (!branch?.values) return null;
-  return Object.freeze({
-    fullName: contactFullName(branch.values),
-  });
-}
-
-export function getLegacyContactName() {
-  return legacyContactName;
-}
-/** @param {import('../models/forms').FormSchema} source @param {symbol} owner */
-export function initializeContactDetails(source, owner) {
-  if (typeof owner !== 'symbol') throw new TypeError('A Contact instance token is required.');
-  if (!productServiceResolver.resolveSourceSelection().explicit) {
-    throw new TypeError('Contact requires an explicit catalogue source.');
-  }
-  const schema = prepareContactSchema(source);
-  const same = contactSchema && contactSchemaKey(contactSchema) === contactSchemaKey(schema);
-  if (!same && [...contactOwners].some((token) => token !== owner)) {
-    throw new TypeError('Conflicting Contact configurations are active.');
-  }
-  const previous = state.checkoutDetails.contact;
-  if (typeof previous.fullName === 'string' && previous.fullName) legacyContactName = previous.fullName;
-  const retained = Object.fromEntries(schema.fields.filter(
-    (field) => Object.hasOwn(previous, field.id),
-  ).map((field) => [field.id, previous[field.id]]));
-  const values = initializeValues(schema, retained);
-  contactSchema = schema;
-  contactOwners.add(owner);
-  const unchanged = Object.keys(previous).length === Object.keys(values).length
-    && Object.keys(values).every((id) => values[id] === previous[id]);
-  if (!unchanged) {
-    publish({
-      checkoutDetails: Object.freeze({ ...state.checkoutDetails, contact: values }),
-    });
-  }
-  restoreDraftBranch('contact', schema);
-  return state;
-}
-
-/** @param {symbol} owner */
-export function releaseContactDetails(owner) {
-  contactOwners.delete(owner);
-}
-
-export function getContactSchema() {
-  return contactSchema;
-}
-
-/** @param {import('../models/forms').FormValues} patch */
-export function setContactDetails(patch) {
-  if (!contactSchema) throw new Error('Initialize Contact configuration first.');
-  if (!isRecord(patch)) throw new TypeError('Contact updates must be a value record.');
-  if (Reflect.ownKeys(patch).some((id) => typeof id !== 'string'
-    || !contactSchema.fields.some((field) => field.id === id))) {
-    throw new TypeError('Unknown Contact field.');
-  }
-  const previous = state.checkoutDetails.contact;
-  const values = initializeValues(contactSchema, { ...previous, ...patch });
-  if (Object.keys(values).every((id) => values[id] === previous[id])) return state;
-  if (!draftSuppressed) draftOrderId = null;
-  publish({ checkoutDetails: Object.freeze({ ...state.checkoutDetails, contact: values }) });
-  if (!draftSuppressed) { editedBranches.add('contact'); saveCustomerDraft(); }
-  return state;
-}
-
-export function resetContactDetails() {
-  if (!contactSchema) return state;
-  legacyContactName = '';
-  return setContactDetails(initializeValues(contactSchema));
-}
-
-/** @param {import('../models/forms').FormSchema} source @param {symbol} owner */
-export function initializeDeliveryAddressDetails(source, owner, type = 'delivery') {
-  const configuration = addressConfiguration(type);
-  const { branch, owners, schema: previousSchema } = configuration;
-  if (typeof owner !== 'symbol') throw new TypeError('An Address instance token is required.');
-  if (!productServiceResolver.resolveSourceSelection().explicit) {
-    throw new TypeError('Address requires an explicit catalogue source.');
-  }
-  const schema = prepareAddressSchema(source);
-  const same = previousSchema && formSchemaKey(previousSchema) === formSchemaKey(schema);
-  if (!same && [...owners].some((token) => token !== owner)) {
-    throw new TypeError('Conflicting Address configurations are active.');
-  }
-  const previous = state.checkoutDetails[branch];
-  const retained = Object.fromEntries(
-    schema.fields.filter((field) => Object.hasOwn(previous, field.id))
-      .map((field) => [field.id, previous[field.id]]),
-  );
-  const values = initializeValues(schema, retained);
-  assertAddressGeography(values, false);
-  configuration.schema = schema;
-  owners.add(owner);
-  const unchanged = Object.keys(previous).length === Object.keys(values).length
-    && Object.keys(values).every((id) => values[id] === previous[id]);
-  if (!unchanged) {
-    publish({
-      checkoutDetails: Object.freeze({ ...state.checkoutDetails, [branch]: values }),
-    });
-  }
-  restoreDraftBranch(branch, schema);
-  return state;
-}
-
-/** @param {symbol} owner */
-export function releaseDeliveryAddressDetails(owner, type = 'delivery') {
-  addressConfiguration(type).owners.delete(owner);
-}
-
-export function getDeliveryAddressSchema(type = 'delivery') {
-  return addressConfiguration(type).schema;
-}
-
-/** @param {import('../models/forms').FormValues} patch */
-export function setDeliveryAddressDetails(patch, type = 'delivery') {
-  const { branch, schema } = addressConfiguration(type);
-  if (!schema) throw new Error('Initialize Address configuration first.');
-  const previous = state.checkoutDetails[branch];
-  const values = applyAddressPatch(schema, previous, patch, !draftSuppressed);
-  if (Object.keys(values).every((id) => values[id] === previous[id])) return state;
-  if (!draftSuppressed) draftOrderId = null;
-  publish({
-    checkoutDetails: Object.freeze({ ...state.checkoutDetails, [branch]: values }),
-  });
-  if (!draftSuppressed) { editedBranches.add(branch); saveCustomerDraft(); }
-  return state;
-}
-
-export function resetDeliveryAddressDetails(type = 'delivery') {
-  const schema = getDeliveryAddressSchema(type);
-  return schema ? setDeliveryAddressDetails(initializeValues(schema), type) : state;
-}
-
-export function setBillingSameAsDelivery(value) {
-  if (typeof value !== 'boolean') throw new TypeError('Billing preference must be boolean.');
-  if (value === state.checkoutDetails.billingSameAsDelivery) return state;
-  if (!draftSuppressed) draftOrderId = null;
-  publish({
-    checkoutDetails: Object.freeze({ ...state.checkoutDetails, billingSameAsDelivery: value }),
-  });
-  if (!draftSuppressed) { editedBranches.add('billingSameAsDelivery'); saveCustomerDraft(); }
-  return state;
-}
-
-restoreDraftBranch = (branch, schema) => {
-  if (!draftSource || !schema || restoredBranches.has(branch)) return;
-  restoredBranches.add(branch);
-  const saved = pendingDraft?.[branch];
-  if (!saved || editedBranches.has(branch)) return;
-  const values = {};
-  let partial = false;
-  Object.entries(saved.values).forEach(([id, value]) => {
-    if (branch === 'contact' && id === 'fullName') return;
-    const field = schema.fields.find((item) => item.id === id);
-    if (!field || field.type !== saved.fieldTypes[id]) { partial = true; return; }
-    const options = field.optionsRef ? schema.optionSets[field.optionsRef] : null;
-    const dynamicGeography = branch !== 'contact' && ['country', 'state', 'city'].includes(id);
-    values[id] = !dynamicGeography && options && value
-      && !options.some((option) => option.value === value) ? '' : value;
-    if (values[id] !== value) partial = true;
-  });
-  draftSuppressed = true;
-  try {
-    if (branch === 'contact') {
-      setContactDetails(values);
-      validateContactDetails(state.checkoutDetails.contact, schema);
-    } else {
-      const type = branch === 'billingAddress' ? 'billing' : 'delivery';
-      const {
-        country, state: region, city, ...other
-      } = values;
-      setDeliveryAddressDetails(other, type);
-      [['country', country], ['state', region], ['city', city]].forEach(([id, value]) => {
-        if (value === undefined) return;
-        try { setDeliveryAddressDetails({ [id]: value }, type); } catch { partial = true; }
-      });
-      validateAddressDetails(state.checkoutDetails[branch], schema);
-    }
-  } finally { draftSuppressed = false; }
-  if (partial) draftDiagnostic({ readStatus: 'partial' });
-};
-
-export function clearCheckoutDetails() {
-  if (!draftSource) return state;
-  draftOrderId = null;
-  draftSuppressed = true;
-  try {
-    resetContactDetails(); resetDeliveryAddressDetails(); resetDeliveryAddressDetails('billing');
-    setBillingSameAsDelivery(true);
-  } finally { draftSuppressed = false; }
-  clearTimeout(draftTimer);
-  pendingDraft = null;
-  legacyContactName = '';
-  draftCreatedAt = null;
-  draftOrderId = null;
-  lastDraft = '';
-  editedBranches.clear();
-  const result = draftPersistence.clear(draftSource);
-  draftClearPending = result.status !== 'success';
-  return draftDiagnostic({ readStatus: 'empty', writeStatus: result.status, expiresAt: null });
-}
+export const {
+  initializeCheckoutDraft, suspendCheckoutDraft, clearCustomerCheckoutData,
+  retryCheckoutDraft, associateOrderDraft,
+  getConfirmedDeliveryDetails, getConfirmedContactDetails, getLegacyContactName,
+  initializeContactDetails, releaseContactDetails, getContactSchema,
+  setContactDetails, resetContactDetails, initializeDeliveryAddressDetails,
+  captureContactTarget, populateContactDetails,
+  releaseDeliveryAddressDetails, getDeliveryAddressSchema, setDeliveryAddressDetails,
+  captureDeliveryAddressTarget, replaceDeliveryAddressDetails,
+  resetDeliveryAddressDetails, setBillingSameAsDelivery, clearCheckoutDetails,
+} = createCheckoutDetailsCommands({
+  getState,
+  publishDetails: ({
+    checkoutDetails = state.checkoutDetails, checkoutDraft = state.checkoutDraft,
+  }) => publish({ checkoutDetails, checkoutDraft }),
+  resolveSourceSelection: () => productServiceResolver.resolveSourceSelection(),
+});
 
 export function getProductSourceSelection() {
   return productServiceResolver.getSourceSelection();
@@ -834,8 +488,10 @@ export function resolveProductSourceSelection() {
   return productServiceResolver.resolveSourceSelection();
 }
 
+/** @param {(snapshot: AppState) => void} listener */
 export function subscribe(listener) {
   if (typeof listener !== 'function') throw new TypeError('A subscriber must be a function.');
+  /** @param {AppState} snapshot */
   const subscriber = (snapshot) => {
     try {
       listener(snapshot);
@@ -891,18 +547,21 @@ export function refreshProducts() {
     .then((products) => {
       const catalogue = new Map(products.map((product) => [product.id, product]));
       let changed = false;
-      const cart = state.cart.map((entry) => {
-        const product = catalogue.get(entry.productId);
-        let price = null;
-        if (product) {
-          try {
-            price = canonicalPriceMinor(resolveCartProduct(product, entry.variantId).price);
-          } catch { /* Keep unresolved lines for review. */ }
-        }
-        if (entry.referenceUnitPriceMinor !== null || price === null) return entry;
-        changed = true;
-        return Object.freeze({ ...entry, referenceUnitPriceMinor: price });
-      });
+      const guestSource = productServiceResolver.getSourceSelection()?.source;
+      const readonlyGuest = commerceWriter && (!guestSource || !commerceWriter(guestSource));
+      const cart = state.commerce.mode !== 'guest' || readonlyGuest
+        ? state.cart : state.cart.map((entry) => {
+          const product = catalogue.get(entry.productId);
+          let price = null;
+          if (product) {
+            try {
+              price = canonicalPriceMinor(resolveCartProduct(product, entry.variantId).price);
+            } catch { /* Keep unresolved lines for review. */ }
+          }
+          if (entry.referenceUnitPriceMinor !== null || price === null) return entry;
+          changed = true;
+          return Object.freeze({ ...entry, referenceUnitPriceMinor: price });
+        });
       refreshRequest = null;
       return publish({
         products,
@@ -937,14 +596,21 @@ export function clearCurrencyPreference() {
   });
 }
 
+/** @param {unknown} criteria */
 export function applyFilters(criteria) {
   if (criteria === null || typeof criteria !== 'object' || Array.isArray(criteria)
-    || Reflect.ownKeys(criteria).some((key) => !filterKeys.includes(key))) {
+    || Reflect.ownKeys(criteria).some((key) => (
+      !(/** @type {readonly PropertyKey[]} */ (filterKeys)).includes(key)
+    ))) {
     throw new TypeError('Filters must be an object containing supported filter fields.');
   }
-  const filters = Object.fromEntries(filterKeys.map((key) => [key, state[key]]));
+  const filters = /** @type {Record<keyof ProductFilters, unknown>} */ (
+    Object.fromEntries(filterKeys.map((key) => [key, state[key]]))
+  );
   filterKeys.forEach((key) => {
-    if (Object.prototype.propertyIsEnumerable.call(criteria, key)) filters[key] = criteria[key];
+    if (Object.prototype.propertyIsEnumerable.call(criteria, key)) {
+      filters[key] = (/** @type {Record<string, unknown>} */ (criteria))[key];
+    }
   });
   if (typeof filters.searchQuery !== 'string') throw new TypeError('Search query must be a string.');
   filters.searchQuery = filters.searchQuery.trim();
@@ -957,20 +623,22 @@ export function applyFilters(criteria) {
     filters.selectedAvailability,
     state.selectedAvailability,
   );
-  if (filters.selectedAvailability.some((value) => !['in-stock', 'out-of-stock'].includes(value))) {
+  if ((/** @type {readonly string[]} */ (filters.selectedAvailability))
+    .some((value) => !['in-stock', 'out-of-stock'].includes(value))) {
     throw new TypeError('Availability selections must be in-stock or out-of-stock.');
   }
-  ['minPrice', 'maxPrice'].forEach((key) => {
+  (/** @type {const} */ (['minPrice', 'maxPrice'])).forEach((key) => {
     const value = filters[key];
-    if (value !== null && (!Number.isFinite(value) || value < 0)) {
+    if (value !== null && (!Number.isFinite(value) || (/** @type {number} */ (value)) < 0)) {
       throw new TypeError('Price bounds must be null or finite nonnegative numbers.');
     }
   });
   if (filters.minPrice !== null && filters.maxPrice !== null
-    && filters.minPrice > filters.maxPrice) {
+    && (/** @type {number} */ (filters.minPrice)) > (/** @type {number} */ (filters.maxPrice))) {
     throw new RangeError('Minimum price cannot exceed maximum price.');
   }
-  return publish(filters);
+  // Every filter field has been normalized and validated above.
+  return publish(/** @type {ProductFilters} */ (filters));
 }
 
 export function clearFilters() {
@@ -984,11 +652,13 @@ export function clearFilters() {
   });
 }
 
+/** @param {import('../models/product-discovery').SortOrder} value */
 export function setSort(value) {
   if (!sortValues.includes(value)) throw new RangeError('Unsupported sorting preference.');
   return publish({ sort: value });
 }
 
+/** @param {string} id @param {boolean} selected */
 export function setComparisonSelected(id, selected) {
   if (typeof id !== 'string' || !id.trim() || id !== id.trim()) {
     throw new TypeError('Product ID must be a nonblank string without surrounding whitespace.');
@@ -1034,6 +704,7 @@ function requireCartQuantity(quantity) {
 
 /** @param {string} productId @param {number} quantity @param {string} [variantId] */
 export function addToCart(productId, quantity, variantId) {
+  requireGuestCommerce();
   const base = requireCommerceProduct(productId);
   const normalized = normalizeCartVariantId(base, variantId);
   const product = resolveCartProduct(base, normalized);
@@ -1044,7 +715,7 @@ export function addToCart(productId, quantity, variantId) {
   ));
   const total = (previous?.quantity ?? 0) + quantity;
   if (!Number.isSafeInteger(total)) throw new RangeError('Aggregate cart quantity is unsafe.');
-  requireCartStock(product, selectProductCartQuantity(state.cart, productId) + quantity);
+  requireCartStock(product, selectInventoryCartQuantity(state.cart, base, normalized) + quantity);
   const entry = Object.freeze({
     productId,
     ...(normalized === undefined ? {} : { variantId: normalized }),
@@ -1065,6 +736,7 @@ export function addToCart(productId, quantity, variantId) {
 
 /** @param {string} productId @param {number} quantity @param {string} [variantId] */
 export function setCartQuantity(productId, quantity, variantId) {
+  requireGuestCommerce();
   if (typeof productId !== 'string' || !productId.trim() || productId !== productId.trim()) {
     throw new TypeError('Invalid product ID.');
   }
@@ -1080,7 +752,7 @@ export function setCartQuantity(productId, quantity, variantId) {
     if (!product) throw new RangeError('Product is unavailable.');
     requireCartStock(
       resolveCartProduct(product, variantId),
-      selectProductCartQuantity(state.cart, productId) - previous.quantity + quantity,
+      selectInventoryCartQuantity(state.cart, product, variantId) - previous.quantity + quantity,
     );
   }
   if (previous.quantity === quantity) return state;
@@ -1092,6 +764,7 @@ export function setCartQuantity(productId, quantity, variantId) {
 
 /** @param {string} productId @param {string} [variantId] */
 export function removeFromCart(productId, variantId) {
+  requireGuestCommerce();
   if (typeof productId !== 'string' || !productId.trim() || productId !== productId.trim()) {
     throw new TypeError('Invalid product ID.');
   }
@@ -1108,7 +781,11 @@ export function removeFromCart(productId, variantId) {
   }, true);
 }
 
+/** @param {string} orderId @param {readonly import('../models/commerce').CartItem[]} lines */
 export function clearPurchasedCartOnce(orderId, lines) {
+  if (state.commerce.mode !== 'guest') return false;
+  const writerSource = productServiceResolver.getSourceSelection()?.source;
+  if (commerceWriter && (!writerSource || !commerceWriter(writerSource))) return false;
   if (typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(orderId)
     || !Array.isArray(lines) || !lines.length
     || lines.some((line) => typeof line?.productId !== 'string'
@@ -1131,6 +808,7 @@ export function clearPurchasedCartOnce(orderId, lines) {
   const saved = commerceHydrated ? null : commercePersistence.read(selection.source);
   if (saved && !['success', 'empty'].includes(saved.status)) return false;
   const sourceCart = commerceHydrated ? state.cart : (saved?.data?.cart ?? []);
+  /** @param {unknown} first @param {unknown} second */
   const sameCart = (first, second) => JSON.stringify(first) === JSON.stringify(second);
   let order = marker.orders[orderId];
   if (order) {
@@ -1159,13 +837,14 @@ export function clearPurchasedCartOnce(orderId, lines) {
     try { storage.setItem(markerKey, JSON.stringify(marker)); } catch { return false; }
   }
 
-  if (!sameCart(sourceCart, order.after)) {
+  const pending = /** @type {{after: readonly unknown[], completed: boolean}} */ (order);
+  if (!sameCart(sourceCart, pending.after)) {
     const wishlistIds = commerceHydrated ? state.wishlistIds : saved?.data?.wishlistIds ?? [];
     const savedForLater = commerceHydrated ? state.savedForLater : saved?.data?.savedForLater ?? [];
     const payload = {
       version: 3,
       source: selection.source,
-      cart: order.after,
+      cart: pending.after,
       wishlistIds,
       savedForLater,
     };
@@ -1174,7 +853,8 @@ export function clearPurchasedCartOnce(orderId, lines) {
     if (commerceHydrated) {
       unsavedCommerce = false;
       publish({
-        cart: Object.freeze(order.after),
+        // A successful write has validated the complete persisted cart, not just its array shape.
+        cart: Object.freeze(/** @type {readonly CartEntry[]} */ (pending.after)),
         commercePersistence: Object.freeze({
           readStatus: state.commercePersistence.readStatus,
           writeStatus: 'success',
@@ -1182,7 +862,7 @@ export function clearPurchasedCartOnce(orderId, lines) {
       });
     }
   }
-  order.completed = true;
+  pending.completed = true;
   try {
     storage.setItem(markerKey, JSON.stringify(marker));
   } catch { return false; }
@@ -1190,6 +870,7 @@ export function clearPurchasedCartOnce(orderId, lines) {
 }
 
 export function clearCart() {
+  requireGuestCommerce();
   if (!commerceHydrated) cartClearedBeforeHydration = true;
   if (state.cart.length === 0) return state;
   return publish({ cart: emptyValues }, true);
@@ -1197,9 +878,11 @@ export function clearCart() {
 
 /** @param {string} productId @param {boolean} selected */
 export function setWishlistSelected(productId, selected) {
+  requireGuestCommerce();
   if (typeof selected !== 'boolean') throw new TypeError('Selected must be a boolean.');
   requireCommerceProduct(productId);
   if (state.wishlistIds.includes(productId) === selected) return state;
+  if (selected) throw new CommerceServiceError('COMMERCE_WISHLIST_LOGIN_REQUIRED');
   const wishlistIds = selected
     ? [...state.wishlistIds, productId]
     : state.wishlistIds.filter((id) => id !== productId);
@@ -1207,12 +890,15 @@ export function setWishlistSelected(productId, selected) {
 }
 
 export function clearWishlist() {
+  requireGuestCommerce();
   if (!commerceHydrated) wishlistClearedBeforeHydration = true;
   if (state.wishlistIds.length === 0) return state;
   return publish({ wishlistIds: emptyValues }, true);
 }
 
+/** @param {string} productId @param {string} [variantId] */
 export function moveCartItemToSaved(productId, variantId) {
+  requireGuestCommerce();
   const identity = cartIdentity(productId, variantId);
   const entry = state.cart.find((value) => (
     cartIdentity(value.productId, value.variantId) === identity
@@ -1228,7 +914,9 @@ export function moveCartItemToSaved(productId, variantId) {
   }, true);
 }
 
+/** @param {string} productId @param {string} [variantId] */
 export function restoreSavedItem(productId, variantId) {
+  requireGuestCommerce();
   const identity = cartIdentity(productId, variantId);
   if (!state.savedForLater.some((entry) => (
     cartIdentity(entry.productId, entry.variantId) === identity
@@ -1236,8 +924,13 @@ export function restoreSavedItem(productId, variantId) {
   return addToCart(productId, 1, variantId);
 }
 
+/** @param {string} productId @param {string} [variantId] */
 export function removeSavedItem(productId, variantId) {
+  requireGuestCommerce();
   const identity = cartIdentity(productId, variantId);
+  if (!state.savedForLater.some((entry) => (
+    cartIdentity(entry.productId, entry.variantId) === identity
+  ))) return state;
   return publish({
     savedForLater: Object.freeze(state.savedForLater.filter((entry) => (
       cartIdentity(entry.productId, entry.variantId) !== identity
@@ -1245,7 +938,9 @@ export function removeSavedItem(productId, variantId) {
   }, true);
 }
 
+/** @param {string} productId @param {number} expectedPriceMinor @param {string} [variantId] */
 export function acknowledgeCartPriceChange(productId, expectedPriceMinor, variantId) {
+  requireGuestCommerce();
   const product = resolveCartProduct(requireCommerceProduct(productId), variantId);
   const price = canonicalPriceMinor(product.price);
   if (price === null || price !== expectedPriceMinor) throw new RangeError('The price changed again. Please review it.');
@@ -1260,211 +955,15 @@ export function acknowledgeCartPriceChange(productId, expectedPriceMinor, varian
   }, true);
 }
 
-function saveCheckout(preferences) {
-  const selection = productServiceResolver.getSourceSelection();
-  const result = selection && !checkoutBlocked ? checkoutPersistence.write(selection.source, {
-    version: 1,
-    source: selection.source,
-    shippingMethodId: preferences.shippingMethodId,
-    couponCode: savedCouponCode,
-  }) : { status: 'invalid-data' };
-  checkoutUnsaved = result.status !== 'success';
-  return Object.freeze({
-    ...preferences,
-    persistence: Object.freeze({ ...preferences.persistence, writeStatus: result.status }),
-  });
-}
+const checkoutPreferencesCommands = createCheckoutPreferencesCommands({
+  getState,
+  publishCheckout: (checkout) => publish({ checkout }),
+  getSourceSelection: () => productServiceResolver.getSourceSelection(),
+});
 
-export function initializeCheckoutPreferences(resume = false) {
-  if (state.status !== 'ready') throw new Error('Initialize the catalogue first.');
-  if (checkoutHydrated && (!resume || checkoutBlocked || checkoutUnsaved)) return state;
-  const selection = productServiceResolver.getSourceSelection();
-  if (!selection?.explicit) throw new Error('Explicit catalogue metadata is required.');
-  const result = checkoutPersistence.read(selection.source);
-  checkoutHydrated = true;
-  checkoutBlocked = !['empty', 'success'].includes(result.status);
-  savedCouponCode = result.data?.couponCode ?? null;
-  couponRevision += 1;
-  return publish({
-    checkout: Object.freeze({
-      shippingMethodId: result.data?.shippingMethodId ?? checkoutConfig.defaultShippingMethodId,
-      appliedCoupon: null,
-      coupon: Object.freeze({
-        code: result.data?.couponCode ?? null,
-        status: result.data?.couponCode ? 'idle' : 'none',
-        fingerprint: null,
-        message: '',
-      }),
-      persistence: Object.freeze({ readStatus: result.status, writeStatus: 'idle' }),
-    }),
-  });
-}
+export const {
+  initializeCheckoutPreferences, setShippingMethod, removeCoupon,
+  retryCheckoutPersistence, applyCoupon, revalidateCoupon,
+} = checkoutPreferencesCommands;
 
-export function setShippingMethod(id) {
-  if (typeof id !== 'string') throw new TypeError('Shipping method must be an identifier.');
-  if (!shippingMethods.some((method) => method.id === id)) {
-    throw new RangeError('Unsupported shipping method.');
-  }
-  if (state.status !== 'ready' || !checkoutHydrated
-    || !productServiceResolver.getSourceSelection()?.explicit) {
-    throw new Error('Initialize the catalogue and checkout preferences first.');
-  }
-  if (state.checkout.shippingMethodId === id) return state;
-  return publish({ checkout: saveCheckout({ ...state.checkout, shippingMethodId: id }) });
-}
-
-export function removeCoupon() {
-  initializeCheckoutPreferences();
-  couponRevision += 1;
-  couponRequest = null;
-  savedCouponCode = null;
-  return publish({
-    checkout: saveCheckout({
-      ...state.checkout,
-      appliedCoupon: null,
-      coupon: Object.freeze({
-        code: null, status: 'none', fingerprint: null, message: '',
-      }),
-    }),
-  });
-}
-
-export function retryCheckoutPersistence(replaceUnreadable = false) {
-  initializeCheckoutPreferences();
-  if (checkoutBlocked && replaceUnreadable !== true) {
-    throw new Error('Confirm replacement of unreadable checkout preferences first.');
-  }
-  checkoutBlocked = false;
-  return publish({ checkout: saveCheckout(state.checkout) });
-}
-
-function validateCouponAttempt(code, fingerprint, revalidating = false) {
-  const previousApplied = state.checkout.appliedCoupon;
-  const { source } = productServiceResolver.getSourceSelection();
-  couponRevision += 1;
-  const revision = couponRevision;
-  const hasItems = state.cart.length > 0;
-  const calculation = calculateOrderTotals(state, null, state.checkout.shippingMethodId);
-  const subtotalMinor = calculation.totals?.subtotal.minorUnits;
-  const keepApplied = previousApplied?.fingerprint === fingerprint
-    && validateCouponEligibility(previousApplied.definition, subtotalMinor).status === 'valid';
-  couponRequest = Promise.resolve().then(() => couponService.validateCoupon(code, {
-    source,
-    fingerprint,
-    hasItems,
-    ...(subtotalMinor === undefined ? {} : { subtotalMinor }),
-  })).then((result) => {
-    if (revision !== couponRevision) return state;
-    const appliedCoupon = result.status === 'valid'
-      ? Object.freeze({
-        definition: result.definition,
-        fingerprint,
-      }) : state.checkout.appliedCoupon;
-    const preferences = {
-      ...state.checkout,
-      appliedCoupon,
-      coupon: Object.freeze({
-        code,
-        status: result.status,
-        fingerprint,
-        message: result.status === 'invalid' && revalidating && previousApplied
-          ? `${code} is no longer eligible. ${result.message} Review your updated total.`
-          : result.message,
-        ...(result.status === 'invalid' ? {
-          reason: result.reason,
-          ...(result.minimumSubtotalMinor === undefined ? {}
-            : { minimumSubtotalMinor: result.minimumSubtotalMinor }),
-        } : {}),
-      }),
-    };
-    if (result.status === 'valid' || revalidating) {
-      savedCouponCode = appliedCoupon?.definition.code ?? null;
-    }
-    return publish({
-      checkout: result.status === 'valid' || revalidating
-        ? saveCheckout(preferences) : Object.freeze(preferences),
-    });
-  }, () => {
-    if (revision !== couponRevision) return state;
-    return publish({
-      checkout: Object.freeze({
-        ...state.checkout,
-        coupon: Object.freeze({
-          code,
-          status: 'error',
-          fingerprint,
-          message: 'Coupon verification failed. Please apply it again to retry.',
-        }),
-      }),
-    });
-  });
-  publish({
-    checkout: Object.freeze({
-      ...state.checkout,
-      appliedCoupon: keepApplied ? previousApplied : null,
-      coupon: Object.freeze({
-        code, status: 'pending', fingerprint, message: 'Verifying coupon...',
-      }),
-    }),
-  });
-  return couponRequest;
-}
-
-export function applyCoupon(value) {
-  initializeCheckoutPreferences();
-  if (typeof value !== 'string') throw new TypeError('Enter a valid coupon code.');
-  const code = value.trim().toUpperCase();
-  const { source } = productServiceResolver.getSourceSelection();
-  const fingerprint = cartFingerprint(state, source);
-  if (!isCouponCode(code)) {
-    couponRevision += 1;
-    couponRequest = null;
-    return Promise.resolve(publish({
-      checkout: Object.freeze({
-        ...state.checkout,
-        coupon: Object.freeze({
-          code: value,
-          status: 'invalid',
-          fingerprint,
-          message: 'Enter a valid coupon code.',
-        }),
-      }),
-    }));
-  }
-  if (state.checkout.coupon.code === code && state.checkout.coupon.status === 'pending'
-    && state.checkout.coupon.fingerprint === fingerprint) {
-    return couponRequest;
-  }
-  return validateCouponAttempt(code, fingerprint);
-}
-
-export function revalidateCoupon() {
-  if (!checkoutHydrated || state.status !== 'ready') return Promise.resolve(state);
-  const { appliedCoupon, coupon } = state.checkout;
-  const code = appliedCoupon?.definition.code ?? coupon.code;
-  if (!code) return Promise.resolve(state);
-  const { source } = productServiceResolver.getSourceSelection();
-  const fingerprint = cartFingerprint(state, source);
-  if (coupon.code === code && coupon.status === 'pending' && coupon.fingerprint === fingerprint) {
-    return couponRequest;
-  }
-  return validateCouponAttempt(code, fingerprint, true);
-}
-
-function reconcileCoupon(snapshot) {
-  if (!checkoutHydrated || snapshot.status !== 'ready') return;
-  const { source } = productServiceResolver.getSourceSelection();
-  const fingerprint = cartFingerprint(snapshot, source);
-  const { appliedCoupon, coupon } = snapshot.checkout;
-  const calculation = appliedCoupon
-    ? calculateOrderTotals(snapshot, null, snapshot.checkout.shippingMethodId) : null;
-  const subtotalMinor = calculation?.totals?.subtotal.minorUnits;
-  if (appliedCoupon && (appliedCoupon.fingerprint !== fingerprint
-    || validateCouponEligibility(appliedCoupon.definition, subtotalMinor).status !== 'valid')) {
-    validateCouponAttempt(appliedCoupon.definition.code, fingerprint, true);
-  } else if (coupon.code && (coupon.fingerprint !== fingerprint || coupon.status === 'idle')) {
-    validateCouponAttempt(coupon.code, fingerprint, coupon.status === 'idle');
-  }
-}
-
-subscribe(reconcileCoupon);
+subscribe(checkoutPreferencesCommands.reconcileCoupon);

@@ -7,7 +7,7 @@ import { MAX_FORM_FIELDS, DEFAULT_FORM_OPTION_LIMIT } from '../constants/form-co
 /** @typedef {import('../models/forms').FormSchema} FormSchema */
 /** @typedef {import('../models/forms').OptionSets} OptionSets */
 
-const types = ['text', 'email', 'tel', 'select', 'checkbox', 'radio'];
+const types = ['text', 'email', 'tel', 'password', 'date', 'select', 'checkbox', 'radio'];
 const requiredColumns = ['id', 'label', 'type', 'required', 'order'];
 export const fieldColumns = Object.freeze([...requiredColumns, 'placeholder', 'defaultValue',
   'minLength', 'maxLength', 'validator', 'validatorParams', 'requiredMessage', 'invalidMessage',
@@ -15,7 +15,8 @@ export const fieldColumns = Object.freeze([...requiredColumns, 'placeholder', 'd
 export const requiredFieldColumns = Object.freeze(requiredColumns);
 const autocomplete = ['on', 'off', 'name', 'given-name', 'family-name', 'organization', 'email',
   'tel', 'tel-national', 'tel-country-code', 'street-address', 'address-line1', 'address-line2',
-  'country', 'country-name', 'address-level1', 'address-level2', 'postal-code'];
+  'country', 'country-name', 'address-level1', 'address-level2', 'postal-code',
+  'username', 'current-password', 'new-password', 'bday'];
 
 /** @param {FormSchema} schema */
 export function formSchemaKey(schema) {
@@ -82,7 +83,7 @@ function normalizeField(input) {
   if (input.autocomplete !== undefined && !autocomplete.includes(String(input.autocomplete))) {
     throw new TypeError('Unsupported autocomplete token.');
   }
-  const entry = input.type === 'text' || input.type === 'email' || input.type === 'tel';
+  const entry = ['text', 'email', 'tel', 'password'].includes(input.type);
   ['minLength', 'maxLength'].forEach((key) => {
     if (Object.hasOwn(input, key) && (!entry || !Number.isSafeInteger(input[key])
       || Number(input[key]) < 0 || Number(input[key]) > 10000)) {
@@ -119,10 +120,12 @@ function normalizeField(input) {
       || (typeof input.defaultValue === 'string' && !text(input.defaultValue))) {
       throw new TypeError('Invalid field default.');
     }
-    const personal = ['text', 'email', 'tel'].includes(input.type)
+    const personal = ['text', 'email', 'tel', 'date'].includes(input.type)
       && input.autocomplete !== undefined
       && !['on', 'off', 'organization'].includes(String(input.autocomplete));
-    if ((input.type === 'email' || input.type === 'tel' || personal) && input.defaultValue !== '') {
+    if ((input.type === 'email' || input.type === 'tel' || input.type === 'password'
+      || input.type === 'date' || personal)
+      && input.defaultValue !== '') {
       throw new TypeError('Personal fields cannot have public nonempty defaults.');
     }
   }

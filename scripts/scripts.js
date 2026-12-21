@@ -10,7 +10,21 @@ import {
   loadSections,
   loadCSS,
   buildBlock,
+  sampleRUM,
 } from './aem.js';
+import getProtectedNavigation from './controllers/protected-navigation.js';
+import createAccessStatus from '../components/access-status/access-status.js';
+import { authState } from './state/auth-state.js';
+import prepareAccountLayout from './utils/account-layout.js';
+import createCommerceLifecycle from './controllers/commerce-lifecycle.js';
+import { commerceLifecycleEnabled } from './config/commerce.js';
+import { initializeAuthentication as initializeCommerceAuthentication } from './controllers/auth-controller.js';
+
+let headerRequest;
+function loadPageHeader(doc) {
+  headerRequest ??= loadHeader(doc.querySelector('body > header'));
+  return headerRequest;
+}
 
 if (window.trustedTypes && window.trustedTypes.createPolicy) {
   const innerTT = window.trustedTypes.createPolicy('tt-inner', {
@@ -152,6 +166,7 @@ export function decorateMain(main) {
   buildAutoBlocks(main);
   decorateSections(main);
   decorateBlocks(main);
+  prepareAccountLayout(main);
   decorateButtons(main);
 }
 
@@ -165,8 +180,27 @@ async function loadEager(doc) {
   const main = doc.querySelector('main');
   if (main) {
     decorateMain(main);
+    const firstSection = main.querySelector('.section');
+    let productReady;
+    let releaseProduct;
+    if (firstSection?.matches('.product-image-gallery-container.product-information-container.product-actions-container')) {
+      const { getProductDetailContext } = await import('./controllers/product-discovery-context.js');
+      productReady = new Promise((resolve) => {
+        releaseProduct = getProductDetailContext(doc).subscribe((snapshot) => {
+          if (snapshot.status !== 'loading') resolve();
+        });
+      });
+    }
     document.body.classList.add('appear');
-    await loadSection(main.querySelector('.section'), waitForFirstImage);
+    try {
+      await loadSection(firstSection, async (section) => {
+        // Reveal the real PDP geometry, not loading rows that expand or relocate its title.
+        await productReady;
+        await waitForFirstImage(section);
+      });
+    } finally {
+      releaseProduct?.();
+    }
   }
 
   try {
@@ -183,11 +217,24 @@ async function loadEager(doc) {
  * Loads everything that doesn't need to be delayed.
  * @param {Element} doc The container element
  */
-async function loadLazy(doc) {
-  loadHeader(doc.querySelector('body > header'));
+async function loadLazy(doc, admit = () => true) {
+  import('./controllers/auth-controller.js')
+    .then(({ initializeAuthentication }) => initializeAuthentication(document))
+    // eslint-disable-next-line no-console
+    .catch(() => { console.error('Authentication initialization unavailable.'); });
+  loadPageHeader(doc);
 
   const main = doc.querySelector('main');
-  await loadSections(main);
+  if (getProtectedNavigation(doc).policy.kind === 'public') await loadSections(main);
+  else {
+    const sections = [...main.querySelectorAll('.section')];
+    for (let index = 0; index < sections.length && admit(); index += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await loadSection(sections[index]);
+      if (index === 0 && sampleRUM.enhance) sampleRUM.enhance();
+    }
+  }
+  if (!admit()) return;
 
   const { hash } = window.location;
   const element = hash ? doc.getElementById(hash.substring(1)) : false;
@@ -208,7 +255,107 @@ function loadDelayed() {
   // load anything that can be postponed to the latest here
 }
 
+async function loadProtectedPage(navigation) {
+  const main = document.querySelector('main');
+  if (!main) return;
+  const { display } = main.style;
+  const host = document.createElement('div');
+  main.before(host);
+  let activated = false;
+  let retired = false;
+  let loading = false;
+  let navigating = false;
+  let activationEpoch;
+  let activationIdentityEpoch;
+  let eagerLoaded = false;
+  const view = createAccessStatus(host, {
+    onRetry() { navigation.verify(); },
+    onSignIn() { if (!navigating) { navigating = true; navigation.login(); } },
+  });
+  async function activate() {
+    if (loading || navigating || navigation.getSnapshot().kind !== 'allowed') return;
+    if (retired) {
+      navigating = true;
+      window.location.replace(window.location.href);
+      return;
+    }
+    if (activated) {
+      main.hidden = false;
+      main.inert = false;
+      main.style.display = display;
+      view.update(navigation.getSnapshot());
+      return;
+    }
+    loading = true;
+    const epoch = navigation.getEpoch();
+    activationEpoch = epoch;
+    activationIdentityEpoch = authState.getIdentityEpoch();
+    const admit = () => navigation.getSnapshot().kind === 'allowed' && navigation.getEpoch() === epoch;
+    if (!eagerLoaded) { await loadEager(document); eagerLoaded = true; }
+    if (admit()) {
+      main.hidden = false;
+      main.inert = false;
+      main.style.display = display;
+      activated = true;
+      view.update(navigation.getSnapshot());
+      await loadLazy(document, admit);
+      if (admit()) loadDelayed();
+    }
+    loading = false;
+    if (retired && navigation.getSnapshot().kind === 'allowed') await activate();
+  }
+  navigation.subscribe((decision) => {
+    if ((loading && activationEpoch !== decision.epoch)
+      || (activated && activationIdentityEpoch !== authState.getIdentityEpoch())) retired = true;
+    if (decision.kind !== 'allowed') {
+      main.hidden = true;
+      main.inert = true;
+      main.style.display = 'none';
+    }
+    view.update(decision);
+    if (decision.kind === 'allowed') {
+      activate().catch(() => {
+        loading = false;
+        retired = true;
+        main.hidden = true;
+        main.inert = true;
+        main.style.display = 'none';
+        // eslint-disable-next-line no-console
+        console.error('Protected content initialization failed.');
+        view.update({ kind: 'unavailable', reason: 'configuration', epoch: navigation.getEpoch() });
+      });
+    } else if (decision.kind === 'signin-required' && !navigating) {
+      navigating = true;
+      if (navigation.policy.step === 'checkout'
+        && navigation.getSnapshot().reason !== 'privacy'
+        && navigation.isConfirmedLogout()) navigation.leaveCheckout();
+      else navigation.login();
+    }
+  });
+  document.body.classList.add('appear');
+  loadCSS(`${window.hlx.codeBasePath}/components/access-status/access-status.css`);
+  loadPageHeader(document);
+  await navigation.initialize();
+}
+
 async function loadPage() {
+  const commerce = commerceLifecycleEnabled ? createCommerceLifecycle({ doc: document }) : null;
+  await commerce?.start();
+  if (commerce) {
+    initializeCommerceAuthentication(document).catch(() => {
+    // eslint-disable-next-line no-console
+      console.error('Authentication initialization unavailable.');
+    });
+  }
+  const navigation = getProtectedNavigation(document);
+  if (navigation.policy.kind !== 'public') {
+    await loadProtectedPage(navigation);
+    return;
+  }
+  if (commerce) {
+    await navigation.initialize();
+    await commerce.reconcile();
+  } else navigation.initialize();
   await loadEager(document);
   await loadLazy(document);
   loadDelayed();

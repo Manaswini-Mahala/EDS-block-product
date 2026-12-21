@@ -1,0 +1,56 @@
+name: Pinned frontend/backend integration
+
+on:
+  workflow_dispatch:
+    inputs:
+      frontend_sha:
+        description: Compatible frontend full commit SHA (including integration scripts)
+        required: true
+        type: string
+      backend_sha:
+        description: Compatible published backend full commit SHA (not an implicit main)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require immutable revision pins
+        env:
+          FRONTEND_SHA: ${{ inputs.frontend_sha }}
+          BACKEND_SHA: ${{ inputs.backend_sha }}
+        run: |
+          [[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::frontend_sha must be a full lowercase commit SHA"; exit 1; }
+          [[ "$BACKEND_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::backend_sha must be a full lowercase commit SHA"; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.frontend_sha }}
+          path: EDS-block-product
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Manaswini-Mahala/EDS-payment-backend
+          ref: ${{ inputs.backend_sha }}
+          path: EDS-payment-backend
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Verify checked-out revisions
+        env:
+          FRONTEND_SHA: ${{ inputs.frontend_sha }}
+          BACKEND_SHA: ${{ inputs.backend_sha }}
+        run: |
+          test "$(git -C EDS-block-product rev-parse HEAD)" = "$FRONTEND_SHA"
+          test "$(git -C EDS-payment-backend rev-parse HEAD)" = "$BACKEND_SHA"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: EDS-block-product
+      - run: npm ci
+        working-directory: EDS-payment-backend
+      - run: npm run validate:integration
+        working-directory: EDS-block-product

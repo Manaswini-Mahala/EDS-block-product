@@ -1,0 +1,218 @@
+@import url('../../styles/forms.css');
+
+.saved-addresses .saved-addresses-card {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--ds-space-4);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-color-surface);
+  color: var(--ds-color-commerce-text);
+  overflow-wrap: anywhere;
+}
+
+.saved-addresses .saved-addresses-header,
+.saved-addresses .saved-addresses-title,
+.saved-addresses .saved-addresses-row-actions,
+.saved-addresses .saved-addresses-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-3);
+}
+
+.saved-addresses .saved-addresses-header {
+  justify-content: space-between;
+  margin-bottom: var(--ds-space-4);
+}
+
+.saved-addresses .saved-addresses-heading {
+  margin: 0;
+  color: var(--ds-color-action-primary);
+  font-size: var(--ds-font-size-heading-s);
+}
+
+.saved-addresses .saved-addresses-list {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.saved-addresses .saved-addresses-legend,
+.saved-addresses .saved-addresses-selection-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.saved-addresses .saved-addresses-rows {
+  display: grid;
+  gap: var(--ds-space-3);
+}
+
+.saved-addresses .saved-addresses-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-width: 0;
+  padding: var(--ds-space-3);
+  border: 1px solid var(--ds-color-divider);
+  border-radius: var(--ds-radius-card);
+  overflow-wrap: anywhere;
+}
+
+.saved-addresses .saved-addresses-default {
+  border-color: var(--ds-color-action-primary);
+  background: color-mix(in srgb, var(--ds-color-action-primary) 5%, var(--ds-color-surface));
+}
+
+.saved-addresses .saved-addresses-title {
+  margin: 0;
+  font-size: var(--ds-font-size-body-m);
+  line-height: 1.4;
+  gap: var(--ds-space-2);
+}
+
+.saved-addresses .saved-addresses-leading {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
+.saved-addresses .saved-addresses-location {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-color-surface-soft);
+  color: var(--ds-color-action-primary);
+}
+
+.saved-addresses .saved-addresses-summary {
+  display: grid;
+  min-width: 0;
+  gap: var(--ds-space-1);
+}
+
+.saved-addresses .saved-addresses-detail,
+.saved-addresses .saved-addresses-phone {
+  margin: 0;
+  font-size: var(--ds-font-size-body-s);
+  line-height: 1.4;
+}
+
+.saved-addresses .saved-addresses-row-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+}
+
+.saved-addresses .saved-addresses-badge {
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-color-action-primary);
+  color: var(--ds-color-surface);
+  font-size: var(--ds-font-size-caption);
+}
+
+.saved-addresses .saved-addresses-selection {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--ds-space-2);
+  cursor: pointer;
+}
+
+.saved-addresses .saved-addresses-selection input {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  accent-color: var(--ds-color-action-primary);
+}
+
+.saved-addresses .saved-addresses-actions {
+  justify-content: flex-end;
+}
+
+.saved-addresses .saved-addresses-form {
+  margin-top: var(--ds-space-4);
+}
+
+.saved-addresses .saved-addresses-error {
+  color: var(--ds-color-error);
+}
+
+.saved-addresses .saved-addresses-status {
+  color: var(--ds-color-commerce-muted);
+}
+
+.saved-addresses .saved-addresses-confirmation {
+  grid-column: 1 / -1;
+}
+
+.saved-addresses .saved-addresses-confirmation button {
+  margin: var(--ds-space-1);
+}
+
+.saved-addresses .saved-addresses-icon {
+  display: inline-block;
+  width: var(--ds-icon-size);
+  height: var(--ds-icon-size);
+  flex: 0 0 var(--ds-icon-size);
+  background: currentcolor;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+}
+
+.saved-addresses .saved-addresses-icon-location {
+  mask-image: url('../../icons/location.svg');
+}
+
+.saved-addresses .saved-addresses-icon-edit {
+  mask-image: url('../../icons/edit.svg');
+}
+
+.saved-addresses .saved-addresses-icon-trash {
+  mask-image: url('../../icons/trash.svg');
+}
+
+.saved-addresses .ds-button {
+  max-width: 100%;
+  gap: var(--ds-space-2);
+}
+
+.saved-addresses :focus-visible {
+  outline: 2px solid var(--ds-color-action-primary);
+  outline-offset: 3px;
+}
+
+.saved-addresses [hidden] {
+  display: none;
+}
+
+@media (width >= 768px) {
+  .saved-addresses .saved-addresses-card {
+    padding: var(--ds-space-6);
+  }
+
+  .saved-addresses .generic-form-field {
+    grid-column: span var(--form-span, 12);
+  }
+
+  .saved-addresses .saved-addresses-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .saved-addresses .saved-addresses-row-actions {
+    grid-column: auto;
+  }
+}

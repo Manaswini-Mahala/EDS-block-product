@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import createAccountState from '../scripts/state/account-state.js';
+import { address, customerId, now, tick } from './account-fixtures.mjs';
+import { APPLICATION_EVENTS } from '../scripts/events/application-events.js';
+
+const owner = { customerId, authEpoch: 1, generation: 1 };
+test('account snapshots are immutable, extended-fields-only and notify immediate subscriptions with cleanup', () => {
+  const state = createAccountState({ now: () => now });
+  const seen = [];
+  const off = state.subscribe((value) => seen.push(value));
+  assert.equal(seen.length, 1);
+  state.setOwner(owner);
+  state.setProfile({ mobile: null, dateOfBirth: null });
+  state.setAddresses([address()]);
+  const snapshot = state.getSnapshot();
+  assert.equal(Object.isFrozen(snapshot.addresses.data[0].deliveryAddress), true);
+  assert.equal(Object.keys(snapshot.profile.data).join(','), 'mobile,dateOfBirth');
+  assert.throws(() => { snapshot.addresses.data[0].label = 'changed'; }, TypeError);
+  off();
+  const count = seen.length;
+  state.setOwner(null);
+  assert.equal(seen.length, count);
+  assert.equal(snapshot.addresses.data.length, 1);
+  assert.equal(state.getSnapshot().addresses.data, null);
+});
+test('resource errors/loading are independent and mark retained information stale', () => {
+  const state = createAccountState({ now: () => now });
+  state.setOwner(owner);
+  state.setAddresses([address()]);
+  state.setLoading('profile');
+  assert.equal(state.getSnapshot().addresses.status, 'ready');
+  state.setLoading('addresses');
+  state.setFailure('addresses', { code: 'ACCOUNT_NETWORK_ERROR', httpStatus: 0, uncertain: false, retryAfter: 0 });
+  assert.equal(state.getSnapshot().addresses.stale, true);
+  assert.equal(state.getSnapshot().addresses.data.length, 1);
+  assert.equal(state.getSnapshot().profile.status, 'loading');
+});
+test('reentrant notification delivers the latest snapshot and rejects sparse address lists', () => {
+  const state = createAccountState({ now: () => now });
+  state.setOwner(owner);
+  state.subscribe((value) => {
+    if (value.profile.status === 'ready' && value.addresses.status === 'idle') state.setAddresses([]);
+  });
+  const seen = [];
+  state.subscribe((value) => seen.push(value));
+  state.setProfile({ mobile: null, dateOfBirth: null });
+  assert.equal(seen.at(-1).addresses.status, 'ready');
+  assert.equal(seen.every((value, index) => !index || value.revision > seen[index - 1].revision), true);
+  const sparse = [address()];
+  sparse.length = 2;
+  assert.throws(() => state.setAddresses(sparse), TypeError);
+});
+test('only actual authoritative data changes publish minimal events; retirement drops queued notifications', async () => {
+  const published = [];
+  const state = createAccountState({ now: () => now, events: { publish(name, payload) { published.push([name, payload]); } } });
+  state.setOwner(owner);
+  state.setProfile({ mobile: null, dateOfBirth: null });
+  state.setAddresses([]);
+  await tick();
+  assert.equal(published.length, 2);
+  assert.equal(published[0][0], APPLICATION_EVENTS.ACCOUNT_PROFILE_CHANGED);
+  for (const [, payload] of published) assert.equal(Object.keys(payload).join(','), 'revision');
+  state.setProfile({ mobile: null, dateOfBirth: null });
+  state.setAddresses([]);
+  state.setLoading('addresses');
+  await tick();
+  assert.equal(published.length, 2);
+  state.setAddresses([address()]);
+  state.setOwner(null);
+  await tick();
+  assert.equal(published.length, 2);
+});

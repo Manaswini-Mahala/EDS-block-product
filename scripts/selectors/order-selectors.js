@@ -4,10 +4,19 @@ import { isCouponDefinition } from '../config/coupons.js';
 import { canonicalPriceMinor, resolveCartProduct, selectCart } from './cart-selectors.js';
 import { validateCouponEligibility } from '../services/coupon-service.js';
 
+/** @typedef {import('../models/currency').Money} Money */
+/** @typedef {import('../models/services').CurrencyServiceContract} CurrencyService */
+
 const maximum = BigInt(Number.MAX_SAFE_INTEGER);
+/** @param {number} minorUnits @returns {Money} */
 const money = (minorUnits) => Object.freeze({ currency: 'USD', fractionDigits: 2, minorUnits });
+/** @param {bigint} amount @param {number} basisPoints */
 const halfUp = (amount, basisPoints) => (amount * BigInt(basisPoints) + 5000n) / 10000n;
 
+/** @param {import('../models/commerce').MerchandiseInput} snapshot
+ * @param {import('../models/order').CouponDefinition | null} [coupon]
+ * @param {string} [shippingMethodId] @param {number} [now]
+ * @returns {import('../models/order').OrderCalculation} */
 export function calculateOrderTotals(snapshot, coupon = null, shippingMethodId = 'standard', now = Date.now()) {
   const shipping = shippingMethods.find((method) => method.id === shippingMethodId);
   if (!shipping) return Object.freeze({ status: 'invalid', reason: 'Invalid shipping selection.', totals: null });
@@ -62,10 +71,15 @@ export function calculateOrderTotals(snapshot, coupon = null, shippingMethodId =
   });
 }
 
+/** @param {readonly {readonly lineTotal: Money | null}[]} lines
+ * @param {import('../models/order').OrderTotals} totals
+ * @param {import('../models/currency').ExchangeRate} quote
+ * @param {Pick<CurrencyService, 'convertMoney'>} currencyService */
 export function calculateDisplayTotals(lines, totals, quote, currencyService) {
   if (lines.some((line) => !line.lineTotal
     || line.lineTotal.currency !== quote.target)) throw new Error('Prices unavailable');
-  const subtotal = lines.reduce((sum, line) => sum + BigInt(line.lineTotal.minorUnits), 0n);
+  const subtotal = lines.reduce((sum, line) => sum
+    + BigInt((/** @type {NonNullable<typeof line.lineTotal>} */ (line.lineTotal)).minorUnits), 0n);
   const discount = currencyService.convertMoney(totals.discount, quote);
   const shipping = currencyService.convertMoney(totals.shipping, quote);
   const tax = currencyService.convertMoney(totals.tax, quote);
@@ -83,8 +97,18 @@ export function calculateDisplayTotals(lines, totals, quote, currencyService) {
   });
 }
 
-export function selectOrder(snapshot, pricing, preferences, currencyService) {
-  const cart = selectCart(snapshot, pricing);
+/** @param {import('../models/order').OrderSelectionInput} snapshot
+ * @param {import('../models/currency').OrderPricingInput | null | undefined} pricing
+ * @param {import('../models/order').OrderSelectionPreferences} preferences
+ * @param {Pick<CurrencyService, 'convertMoney'>} currencyService */
+export function selectOrder(
+  snapshot,
+  pricing,
+  preferences,
+  currencyService,
+  accountPaymentsEnabled = false,
+) {
+  const cart = selectCart(snapshot, pricing, accountPaymentsEnabled);
   const { coupon, appliedCoupon } = preferences;
   const calculation = calculateOrderTotals(
     snapshot,
@@ -109,7 +133,8 @@ export function selectOrder(snapshot, pricing, preferences, currencyService) {
     } catch { reasons.push('Display prices cannot be calculated safely.'); }
   }
   if (!display) reasons.push('Current order prices are unavailable.');
-  const diagnostics = [snapshot.commercePersistence, preferences.persistence];
+  const diagnostics = snapshot.commerce?.mode === 'account'
+    ? [preferences.persistence] : [snapshot.commercePersistence, preferences.persistence];
   const persistenceReady = diagnostics.every((value) => (
     value.writeStatus === 'success' || (['empty', 'success'].includes(value.readStatus)
     && value.writeStatus === 'idle')

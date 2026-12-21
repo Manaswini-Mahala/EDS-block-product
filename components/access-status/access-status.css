@@ -1,0 +1,19 @@
+.access-status {
+  max-width: var(--ds-container-content);
+  margin: var(--ds-space-8) auto;
+  padding: var(--ds-space-4) var(--ds-gutter-mobile);
+}
+
+.access-status[hidden] {
+  display: none;
+}
+
+.access-status .access-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-3);
+}
+
+.access-status [hidden] {
+  display: none !important;
+}

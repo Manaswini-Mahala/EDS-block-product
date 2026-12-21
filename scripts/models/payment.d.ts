@@ -1,41 +1,35 @@
-import type { Money } from './currency';
-import type { CompletedOrderSnapshot, ShippingMethodId } from './order';
-import type { ProductSource } from './product-discovery';
+import type { CompletedOrderSnapshot } from './order';
+import type { ProductSource } from './product';
+import type { PaymentMethod } from './api';
+import type { CustomerPaymentInput as PaymentSubmissionInput,
+  CustomerPaymentResult as PaymentSubmissionResult, CustomerOrderSnapshot } from './customer-payment';
+import type { CustomerHttpOptions } from './customer-http';
+import type { CartItem } from './commerce';
+import type { AccountCartPaymentInput } from './customer-payment';
 
-export type PaymentStatus = 'idle' | 'processing' | 'successful' | 'failed' | 'timed_out' | 'unknown';
-export type PaymentMethod = 'card' | 'upi' | 'cod';
-export type PaymentOutcome = 'success' | 'failure' | 'timeout';
+export type { PaymentMethod, PaymentOutcome } from './api';
+export type { CustomerPaymentInput as PaymentSubmissionInput,
+  CustomerPaymentResult as PaymentSubmissionResult } from './customer-payment';
+export type PaymentStatus = 'idle' | PaymentSubmissionResult['status'];
 
-export interface PaymentSubmissionInput {
-  readonly source: ProductSource;
-  readonly items: readonly {
-    readonly productId: string; readonly variantId?: string; readonly quantity: number;
-  }[];
-  readonly shippingMethodId: ShippingMethodId;
-  readonly couponCode: string | null;
-  readonly expectedMoney: Money;
-  readonly payment: {
-    readonly method: 'card';
-    readonly outcome: PaymentOutcome;
-  } | {
-    readonly method: 'upi';
-    readonly option: 'qr' | 'id';
-    readonly outcome: PaymentOutcome;
-  } | {
-    readonly method: 'cod';
-    readonly outcome: 'success' | 'failure';
-  };
+export interface CodVerification {
+  readonly challengeId: string;
+  readonly maskedMobile: string;
+  readonly expiresAt: number;
+  readonly resendAt: number;
+  readonly verified: boolean;
 }
-
-export interface PaymentSubmissionResult {
-  readonly submissionId: string;
-  readonly status: Exclude<PaymentStatus, 'idle'>;
-  readonly orderId: string | null;
-  readonly updatedAt: number;
-  readonly order?: CompletedOrderSnapshot;
+export interface CodVerificationState {
+  readonly status: 'idle' | 'loading' | 'sending' | 'verifying' | 'pending' | 'verified' | 'missing' | 'error';
+  readonly maskedMobile?: string | null;
+  readonly challengeId?: string;
+  readonly expiresAt?: number;
+  readonly resendAt?: number;
+  readonly intent?: string;
+  readonly errorCode?: string | null;
 }
-
 export interface PaymentState {
+  readonly codVerification?: CodVerificationState | null;
   readonly upiQr: string | null;
   readonly status: PaymentStatus;
   readonly method: PaymentMethod | null;
@@ -45,14 +39,22 @@ export interface PaymentState {
   readonly errorCode: string | null;
 }
 
-export interface PaymentRequestOptions { readonly signal?: AbortSignal }
+export interface PaymentRequestOptions extends CustomerHttpOptions {
+  readonly customerId?: string;
+  readonly onUnauthorized?: () => void;
+}
 
 export type PaymentRecoveryStatus = 'success' | 'empty' | 'storage-unavailable'
-  | 'storage-error' | 'invalid-data' | 'superseded';
+  | 'storage-error' | 'invalid-data' | 'superseded' | 'unauthorized';
 
 export interface PaymentRecoveryTicket {
+  readonly version: 2 | 3;
+  readonly customerId: string;
   readonly source: ProductSource;
   readonly submissionId: string;
+  readonly purchasedLines: readonly CartItem[] | null;
+  readonly mode?: 'legacy' | 'account-cart';
+  readonly cartRevision?: number | null;
 }
 
 export interface PaymentRecoverySnapshot {
@@ -65,7 +67,8 @@ export interface PaymentRecoveryService {
   read(): PaymentRecoverySnapshot;
   peek(): PaymentRecoverySnapshot;
   owns(ticket: PaymentRecoveryTicket): boolean;
-  remember(id: string): PaymentRecoverySnapshot;
+  remember(id: string, purchasedLines?: readonly CartItem[] | null,
+    scope?: { readonly mode: 'legacy' | 'account-cart'; readonly cartRevision?: number | null }): PaymentRecoverySnapshot;
   acknowledge(
     ticket: PaymentRecoveryTicket, options?: { readonly allowMemoryOnly?: boolean },
   ): PaymentRecoverySnapshot;
@@ -96,23 +99,36 @@ export type PaymentWorkflowOutcome = (PaymentCompletionOutcome & {
 
 export interface PaymentWorkflowDependencies {
   readonly source: ProductSource;
+  readonly mode?: 'legacy' | 'account-cart';
   readonly recovery: PaymentRecoveryService;
   readonly createSubmissionId: () => string;
   readonly submitPayment: (
-    payment: PaymentSubmissionInput['payment'], id: string, options: { canSubmit: () => boolean },
+    payment: PaymentSubmissionInput['payment'], id: string, options: {
+      canSubmit: () => boolean; onPrepared: (lines: readonly CartItem[], cartRevision?: number) => void;
+      onDispatch: () => boolean;
+    },
   ) => Promise<PaymentSubmissionResult | { readonly status: 'order_changed' }>;
   readonly checkPaymentSubmission: (
-    id: string, options?: { readonly expectedOrderId: string },
+    id: string, options?: { readonly expectedOrderId?: string; readonly mode?: 'legacy' | 'account-cart' },
   ) => Promise<PaymentSubmissionResult>;
-  readonly clearPurchasedCartOnce: (id: string, lines: CompletedOrderSnapshot['lines']) => boolean;
+  readonly discoverPaymentSubmission: () => Promise<PaymentSubmissionResult | null>;
+  readonly clearPurchasedCartOnce: (id: string, lines: readonly CartItem[]) => boolean;
+  readonly refreshAccountCart?: (isCurrent: () => boolean) => Promise<void>;
   readonly onRecoveryChange?: () => void;
 }
 
 export interface PaymentService {
+  codVerification(action: 'send' | 'resend' | 'verify', input: unknown,
+    options?: PaymentRequestOptions): Promise<CodVerification>;
   submitOrder(input: PaymentSubmissionInput, submissionId: string, options?: PaymentRequestOptions):
     Promise<PaymentSubmissionResult>;
+  submitCartOrder(input: AccountCartPaymentInput, submissionId: string, options?: PaymentRequestOptions):
+    Promise<PaymentSubmissionResult>;
+  getCartSubmission(submissionId: string, options?: PaymentRequestOptions): Promise<PaymentSubmissionResult>;
+  getCartUnresolved(source: ProductSource, options?: PaymentRequestOptions): Promise<PaymentSubmissionResult | null>;
   getSubmission(submissionId: string, options?: PaymentRequestOptions): Promise<PaymentSubmissionResult>;
-  getOrder(orderId: string, options?: PaymentRequestOptions): Promise<CompletedOrderSnapshot>;
+  getUnresolved(source: ProductSource, options?: PaymentRequestOptions): Promise<PaymentSubmissionResult | null>;
+  getOrder(orderId: string, options?: PaymentRequestOptions): Promise<CustomerOrderSnapshot>;
   getUpiQr(options?: PaymentRequestOptions): Promise<string>;
   dispose(): void;
 }

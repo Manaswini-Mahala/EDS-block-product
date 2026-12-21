@@ -6,7 +6,7 @@ import { normalizeConfigurationDocuments } from '../scripts/forms/loader.js';
 import { initializeValues } from '../scripts/forms/validation.js';
 import { dialCountryOptions } from '../scripts/config/countries.js';
 import {
-  prepareContactSchema, validateContactDetails, contactFullName,
+  prepareContactSchema, validateContactDetails, contactFullName, customerContactValues,
 } from '../scripts/checkout/contact.js';
 import { seedLocationOptions } from './fixtures/location-options.js';
 
@@ -18,6 +18,22 @@ const schema = prepareContactSchema(normalized);
 const valid = {
   firstName: 'Zo\u00eb', lastName: 'O\u2019Brien', email: 'person@example.test', dialCountry: 'IN', mobile: '9876543210',
 };
+
+test('customer contact mapping preserves identity and uses supported profile mobile validation', () => {
+  const customer = { fullName: ' Ada   Lovelace Byron ', email: 'ada@example.test' };
+  assert.deepEqual(customerContactValues(customer, '+919876543210'), {
+    firstName: 'Ada',
+    lastName: 'Lovelace Byron',
+    email: customer.email,
+    dialCountry: 'IN',
+    mobile: '9876543210',
+  });
+  assert.deepEqual(customerContactValues({ ...customer, fullName: 'Ada' }, null), {
+    firstName: 'Ada', lastName: '', email: customer.email,
+  });
+  assert.equal(customerContactValues(customer, '+14155552671').dialCountry, 'US');
+  assert.equal(customerContactValues(customer, 'invalid').mobile, undefined);
+});
 
 test('Contact enforces mandatory fields without limiting additional supported fields', () => {
   ['firstName', 'lastName', 'email', 'dialCountry', 'mobile'].forEach((id) => {
@@ -119,7 +135,9 @@ test('Contact rejects duplicates and prohibited collection purposes without an o
     assert.deepEqual(prepareContactSchema(schema), schema);
     assert.throws(() => prepareContactSchema({
       ...normalized,
-      fields: [...normalized.fields, { id: 'firstName', label: 'First Name', type: 'text', required: true, order: 100 }],
+      fields: [...normalized.fields, {
+        id: 'firstName', label: 'First Name', type: 'text', required: true, order: 100,
+      }],
     }));
   });
   assert.equal(extra.fields.at(-1).autocomplete, 'tel-national');

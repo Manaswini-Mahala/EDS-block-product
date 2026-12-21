@@ -1,6 +1,30 @@
 /* eslint-env node, es2021 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { productSources } from '../scripts/config/product-sources.js';
+import {
+  buildProductUrl, readProductRoute, buildCartUrl, buildHomepageUrl, cartSourceForPath,
+  buildCommerceUrl, readCommerceRoute, buildOrderConfirmationUrl, commerceSteps,
+} from '../scripts/utils/product-navigation.js';
+
+test('registered sources round trip through source-matched navigation', () => {
+  Object.entries(productSources).forEach(([source, definition]) => {
+    const metadata = { count: 1, value: source };
+    const selection = { source, explicit: true };
+    assert.equal(buildHomepageUrl(source), definition.homepagePath);
+    assert.equal(cartSourceForPath(buildCartUrl(source)), source);
+    commerceSteps.forEach(({ id }) => {
+      const url = id === 'order-confirmation'
+        ? buildOrderConfirmationUrl(source, 'order-1') : buildCommerceUrl(id, source);
+      assert.equal(readCommerceRoute(url, metadata, selection).source, source);
+    });
+  });
+  ['__proto__', 'constructor', 'toString', 'local ', 'LOCAL', 'other'].forEach((source) => {
+    assert.throws(() => buildCommerceUrl('cart', source), TypeError);
+    assert.throws(() => buildHomepageUrl(source), TypeError);
+    assert.equal(readProductRoute(`/product?productId=1&source=${source}`).status, 'invalid');
+  });
+});
 
 test('Payment and Order Confirmation routes are source-safe and require one order ID', () => {
   ['local', 'dummyjson'].forEach((source) => {
@@ -14,10 +38,6 @@ test('Payment and Order Confirmation routes are source-safe and require one orde
     assert.equal(readCommerceRoute(`${confirmation}&other=x`, metadata).status, 'invalid');
   });
 });
-import {
-  buildProductUrl, readProductRoute, buildCartUrl, buildHomepageUrl, cartSourceForPath,
-  buildCommerceUrl, readCommerceRoute, buildOrderConfirmationUrl,
-} from '../scripts/utils/product-navigation.js';
 
 test('Checkout destinations preserve exact source and never accept URL source overrides', () => {
   ['local', 'dummyjson'].forEach((source) => {
@@ -52,6 +72,25 @@ test('builds the shared route for local and API-style string IDs', () => {
   assert.equal(buildProductUrl('00101', 'local'), '/product?productId=00101&source=local');
 });
 
+test('optional SKU tokens round trip without changing product and source identity', () => {
+  const url = buildProductUrl('001', 'local', 'blue-large');
+  assert.equal(url, '/product?productId=001&source=local&skuId=blue-large');
+  assert.deepEqual(readProductRoute(url), {
+    status: 'selected', productId: '001', source: 'local', skuId: 'blue-large',
+  });
+  assert.equal(readProductRoute('/product?productId=001&source=local&sku%49d=blue-large').skuId, 'blue-large');
+});
+
+test('malformed, prototype, duplicate and oversized SKU tokens are rejected exactly', () => {
+  ['', ' bad', 'bad ', '../sku', '__proto__', 'constructor', 'prototype', 'x'.repeat(81)]
+    .forEach((value) => {
+      assert.throws(() => buildProductUrl('001', 'local', value), TypeError);
+      assert.equal(readProductRoute(`/product?productId=001&source=local&skuId=${encodeURIComponent(value)}`).status, 'invalid');
+    });
+  ['&skuId=a&skuId=a', '&skuId=a&sku%49d=b'].forEach((query) => {
+    assert.equal(readProductRoute(`/product?productId=001&source=local${query}`).status, 'invalid');
+  });
+});
 test('encodes reserved and Unicode characters with the ID and exact source parameters', () => {
   const id = 'sku /?&=#+%\u00e9';
   const url = new URL(buildProductUrl(id, 'local'), 'https://example.com');
