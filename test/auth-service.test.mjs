@@ -119,7 +119,7 @@ test('timeout and cancellation settle stalled transports, preserve uncertainty a
 });
 
 test('unsupported hosted origins never send credentials or contact the backend', async () => {
-  assert.equal(resolveAuthConfig('https://main--eds-block-product--manaswini-mahala.aem.page'), null);
+  assert.equal(resolveAuthConfig('https://unapproved--eds-block-product--manaswini-mahala.aem.page'), null);
   let called = false;
   const service = createAuthService({
     origin: () => 'https://unapproved.example',

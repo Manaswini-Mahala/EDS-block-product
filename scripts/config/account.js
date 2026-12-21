@@ -1,4 +1,4 @@
-import customerHttp from './customer-http.js';
+import customerHttp, { resolveCustomerHttpConfig } from './customer-http.js';
 
 export const accountPolicy = Object.freeze({
   maximumAddresses: 20,
@@ -19,6 +19,7 @@ export const accountErrorCodes = Object.freeze([
 const local = Object.freeze({ ...customerHttp, maximumBytes: 65536 });
 /** @param {string} origin */
 export function resolveAccountConfig(origin) {
-  return local.allowedOrigins.includes(origin) ? local : null;
+  const selected = resolveCustomerHttpConfig(origin);
+  return selected ? Object.freeze({ ...selected, maximumBytes: local.maximumBytes }) : null;
 }
 export default local;

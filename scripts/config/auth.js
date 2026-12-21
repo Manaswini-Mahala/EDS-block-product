@@ -1,4 +1,4 @@
-import customerHttp, { customerPaths } from './customer-http.js';
+import customerHttp, { customerPaths, resolveCustomerHttpConfig } from './customer-http.js';
 
 export const authStatuses = Object.freeze(['unknown', 'anonymous', 'authenticated', 'unavailable']);
 export const authOperations = Object.freeze(['restore', 'register', 'login', 'rotate', 'logout', 'forgot', 'reset']);
@@ -19,7 +19,8 @@ const local = Object.freeze({
 
 /** @param {string} origin */
 export function resolveAuthConfig(origin) {
-  return local.allowedOrigins.includes(origin) ? local : null;
+  const selected = resolveCustomerHttpConfig(origin);
+  return selected ? Object.freeze({ ...local, ...selected }) : null;
 }
 
 export default local;
