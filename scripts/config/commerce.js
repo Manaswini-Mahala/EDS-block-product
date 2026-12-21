@@ -1,5 +1,5 @@
 /* eslint-env es2021 */
-import customerHttp from './customer-http.js';
+import customerHttp, { resolveCustomerHttpConfig } from './customer-http.js';
 
 export const commercePolicy = Object.freeze({
   maximumRecoveryTickets: 8,
@@ -18,9 +18,7 @@ export const commercePolicy = Object.freeze({
   maximumReceiptBytes: 65536,
 });
 
-const developmentOrigin = globalThis.location?.origin;
-export const commerceLifecycleEnabled = developmentOrigin === 'http://localhost:3000'
-  || developmentOrigin === 'http://localhost:4191';
+export const commerceLifecycleEnabled = resolveCustomerHttpConfig(globalThis.location?.origin ?? '') !== null;
 export const commerceRecoveryKey = 'product-discovery.commerce-recovery.v1';
 
 export const commerceMessages = Object.freeze({
@@ -138,6 +136,6 @@ export const commerceRetryableCodes = Object.freeze([
 
 /** @param {string} origin */
 export function resolveCommerceConfig(origin) {
-  return customerHttp.allowedOrigins.includes(origin) ? customerHttp : null;
+  return resolveCustomerHttpConfig(origin);
 }
 export default customerHttp;

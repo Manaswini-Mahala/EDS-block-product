@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
-import customerHttp from '../scripts/config/customer-http.js';
+import customerHttp, { resolveCustomerHttpConfig } from '../scripts/config/customer-http.js';
 
-test('commerce and account payment activate only on the two approved localhost origins', async () => {
+test('commerce and account payment activate only on centrally enabled origins', async () => {
   const modules = await Promise.all(['commerce', 'payment'].map((name) => readFile(new URL(`../scripts/config/${name}.js`, import.meta.url), 'utf8')));
   const origins = [
     undefined, 'http://localhost:3000', 'http://localhost:4191',
@@ -26,14 +26,15 @@ test('commerce and account payment activate only on the two approved localhost o
           }, { context });
         }
         assert.equal(specifier, './customer-http.js');
-        return new SyntheticModule(['default'], function evaluate() {
+        return new SyntheticModule(['default', 'resolveCustomerHttpConfig'], function evaluate() {
           this.setExport('default', customerHttp);
+          this.setExport('resolveCustomerHttpConfig', resolveCustomerHttpConfig);
         }, { context });
       });
       await module.evaluate();
       values.push(module.namespace);
     }
-    const expected = customerHttp.allowedOrigins.includes(origin);
+    const expected = resolveCustomerHttpConfig(origin ?? '') !== null;
     assert.equal(values[0].commerceLifecycleEnabled, expected, origin);
     assert.equal(values[1].accountCartPaymentsEnabled, expected, origin);
     assert.equal(values[1].default.accountCartEnabled, expected, origin);

@@ -1,5 +1,5 @@
 /* eslint-env es2021 */
-import customerHttp from './customer-http.js';
+import customerHttp, { resolveCustomerHttpConfig } from './customer-http.js';
 import { commerceLifecycleEnabled } from './commerce.js';
 
 export const accountCartPaymentsEnabled = commerceLifecycleEnabled;
@@ -14,8 +14,14 @@ const local = Object.freeze({
 
 /** @param {string} origin */
 export function resolvePaymentConfig(origin) {
-  if (local.allowedOrigins.includes(origin)) return local;
-  return null;
+  const selected = resolveCustomerHttpConfig(origin);
+  return selected ? Object.freeze({
+    ...selected,
+    mode: local.mode,
+    accountCartEnabled: true,
+    timeoutMs: local.timeoutMs,
+    maximumBytes: local.maximumBytes,
+  }) : null;
 }
 
 export default local;

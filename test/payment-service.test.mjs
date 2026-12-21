@@ -301,11 +301,11 @@ test('timeout, cancellation and transport loss never replay or manufacture a pay
   await assert.rejects(offline.service.submitOrder(paymentInput(), submissionId), { code: 'PAYMENT_UNAVAILABLE', uncertain: true });
 });
 
-test('hosted integration and anonymous default transport are disabled without fallback', async () => {
+test('unapproved origins and anonymous default transport are disabled without fallback', async () => {
   const unverified = createPaymentService();
   await assert.rejects(unverified.getOrder(orderId), { code: 'AUTHENTICATION_REQUIRED' });
-  for (const origin of ['https://main--eds-block-product--manaswini-mahala.aem.page',
-    'https://main--eds-block-product--manaswini-mahala.aem.live', 'http://localhost:3001',
+  for (const origin of ['https://unapproved--eds-block-product--manaswini-mahala.aem.page',
+    'https://main--eds-block-product--manaswini-mahala.aem.live.evil.test', 'http://localhost:3001',
     'http://localhost:4191.evil.test']) {
     assert.equal(resolvePaymentConfig(origin), null);
     const f = fixture(undefined, { configuration: undefined, origin: () => origin });
